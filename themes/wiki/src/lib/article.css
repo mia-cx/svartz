@@ -12,6 +12,11 @@
 	overflow: hidden;
 }
 
+/* An image on its own line starts where the text does, as on Wikipedia, instead of centring in the column. */
+.wiki-prose .sv-prose p > img:only-child {
+	margin-inline: 0;
+}
+
 /* A rule under each second-level heading; flow-root keeps it beside a floated infobox, not under it. */
 .wiki-prose .sv-prose h2 {
 	display: flow-root;
