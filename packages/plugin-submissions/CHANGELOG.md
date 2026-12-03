@@ -1,5 +1,13 @@
 # @svartz/plugin-submissions
 
+## 2.7.1
+
+### Patch Changes
+
+- @svartz/auth@2.7.1
+  - @svartz/core@2.7.1
+  - @svartz/plugins@2.7.1
+
 ## 2.7.0
 
 ### Patch Changes

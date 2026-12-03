@@ -1,5 +1,11 @@
 # @svartz/config
 
+## 2.7.1
+
+### Patch Changes
+
+- @svartz/core@2.7.1
+
 ## 2.7.0
 
 ### Minor Changes

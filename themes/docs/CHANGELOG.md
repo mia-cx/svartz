@@ -1,5 +1,15 @@
 # @svartz/theme-docs
 
+## 2.7.1
+
+### Patch Changes
+
+- 95b8990: Docs' search bar lines up with the page column, as it already does on API docs. API and MCP reference pages narrow to a 40rem reading width, which leaves their request and response examples about 454px, enough to fit a typical curl request on one line.
+- Updated dependencies [95b8990]
+  - @svartz/ui@2.7.1
+  - @svartz/theme-minimal@2.7.1
+  - @svartz/core@2.7.1
+
 ## 2.7.0
 
 ### Minor Changes
