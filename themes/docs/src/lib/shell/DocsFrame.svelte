@@ -42,9 +42,11 @@
 		position: sticky;
 		inset-block-start: 0;
 		z-index: var(--sv-z-sticky);
-		display: flex;
+		/* The columns below, so search spans the page column: sidebar, page, rail. */
+		display: grid;
+		grid-template-columns: minmax(var(--sv-side-width), max-content) minmax(0, 1fr) minmax(var(--sv-side-width), max-content);
 		align-items: center;
-		gap: var(--sv-space-3);
+		column-gap: var(--sv-space-7);
 		block-size: 3.5rem;
 		/* Edges line up with the centred page below on wide screens. */
 		padding-inline: max(var(--sv-space-5), (100% - var(--sv-frame-width)) / 2 + var(--sv-space-5));
@@ -91,6 +93,11 @@
 	}
 
 	@media (max-width: 75rem) {
+		/* The rail drops under the page, so the bar's last column only needs its links. */
+		.top-bar {
+			grid-template-columns: minmax(var(--sv-side-width), max-content) minmax(0, 1fr) max-content;
+		}
+
 		.docs {
 			grid-template-columns: var(--sv-side-width) minmax(0, 1fr);
 		}
@@ -110,6 +117,8 @@
 
 	@media (max-width: 50rem) {
 		.top-bar {
+			display: flex;
+			gap: var(--sv-space-3);
 			padding-inline: var(--sv-space-3);
 		}
 

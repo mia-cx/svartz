@@ -74,7 +74,8 @@
 	:global(:root) {
 		--sv-density: 0.85;
 		--sv-ratio: 1.15;
-		--sv-measure: 44rem;
+		/* Narrower than minimal's, so code examples beside it keep about 28rem. */
+		--sv-measure: 40rem;
 		/* The right column's narrowest width, which the top bar also reserves so search spans the page column. */
 		--sv-rail-min: var(--sv-side-width);
 	}

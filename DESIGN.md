@@ -103,4 +103,4 @@ How much accent a theme uses is a layout choice, not a new colour. A theme that 
 | wiki | 0.85 | 1.18 | 52rem | Dense, text-first, rules between sections |
 | blog | 1.15 | 1.26 | 40rem | Open, large display type, images lead |
 | docs | 0.9 | 1.17 | 48rem | Structured, badges carry kind |
-| api-docs | 0.85 | 1.15 | 44rem + example pane | Dense, mono-heavy right pane |
+| api-docs | 0.85 | 1.15 | 40rem + example pane | Dense, mono-heavy right pane |
