@@ -1,5 +1,14 @@
 # @svartz/plugin-moderation
 
+## 2.7.1
+
+### Patch Changes
+
+- @svartz/plugin-submissions@2.7.1
+  - @svartz/auth@2.7.1
+  - @svartz/core@2.7.1
+  - @svartz/plugin-annotations@2.7.1
+
 ## 2.7.0
 
 ### Patch Changes

@@ -1,5 +1,13 @@
 # @svartz/vite
 
+## 2.7.1
+
+### Patch Changes
+
+- @svartz/theme-minimal@2.7.1
+  - @svartz/core@2.7.1
+  - @svartz/plugins@2.7.1
+
 ## 2.7.0
 
 ### Minor Changes

@@ -1,6 +1,6 @@
 {
   "name": "@svartz/plugin-history",
-  "version": "2.7.0",
+  "version": "2.7.1",
   "files": [
     "dist"
   ],
