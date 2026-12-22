@@ -88,7 +88,7 @@ export interface Media {
 }
 
 export type UploadRefusal =
-  /** Not a type the site stores, or an image whose header can't be read. */
+  /** Not a type the site stores, or an image whose size can't be found. */
   | "unsupported_type"
   /** A type these limits don't allow. */
   | "type_not_allowed"
@@ -105,8 +105,10 @@ export type UploadResult =
 
 const refuse = (refused: UploadRefusal, message: string): UploadResult => ({ refused, message });
 
-/** How much of a file is read before any is stored: past the camera data and colour profile ahead of a photo's size. */
+/** How much of a file is read to tell what it is: past the camera data and colour profile ahead of most photos' sizes. */
 const HEAD_BYTES = 512 * 1024;
+/** How much of an image the account may upload is read to find its size, when that isn't in {@link HEAD_BYTES}. */
+const MEASURED_BYTES = 16 * MEGABYTE;
 
 const PLURALS = { image: "images", video: "videos", file: "PDFs" } as const satisfies Record<MediaKind, string>;
 
@@ -183,13 +185,21 @@ export async function storeUpload({ database, bucket }: MediaStorage, upload: Up
     // Another bucket's copy isn't this one's, and a bucket can lose an object: then store it as if it were new.
     if (known && held && await bucket.head(held)) return { media: mediaOf(known), created: false };
 
-    const { bytes: head, ended } = await readUpTo(reader, HEAD_BYTES);
-    const identified = identify(head);
-    if (!identified) return refuse("unsupported_type", "Upload a PNG, JPEG, GIF, WebP or AVIF image, an MP4 or WebM video, or a PDF.");
+    let { bytes: head, ended } = await readUpTo(reader, HEAD_BYTES);
+    let identified = identify(head);
+    const unsupported = () => refuse("unsupported_type", "Upload a PNG, JPEG, GIF, WebP or AVIF image, an MP4 or WebM video, or a PDF.");
+    if (!identified) return unsupported();
     const { type, kind } = MEDIA_TYPES[identified.extension];
     const limit = limits[kind];
     if (!limit) return refuse("type_not_allowed", `Your account can't upload ${PLURALS[kind]}.`);
     if (bytes > limit * MEGABYTE) return refuse("too_large", `Your account can upload ${PLURALS[kind]} of up to ${limit} MB.`);
+    if (kind === "image" && !identified.size && !ended) {
+      const more = await readUpTo(reader, Math.min(bytes, MEASURED_BYTES) - head.byteLength);
+      head = concat([head, more.bytes]);
+      ended = more.ended;
+      identified = identify(head);
+    }
+    if (!identified || (kind === "image" && !identified.size)) return unsupported();
     const mismatch = () => refuse("wrong_hash", "The file didn't arrive as it was sent. Try again.");
     const { FixedLengthStream } = globalThis as { FixedLengthStream?: FixedLength };
     // Node, under `svartz dev` or in a script, can't stream to R2, so there the rest is read now that the file is

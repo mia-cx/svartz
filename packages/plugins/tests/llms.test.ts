@@ -533,3 +533,18 @@ describe("Markdown copies for LLM agents", () => {
     expect(ctx.index!.entries.some((entry) => entry.markdownHref)).toBe(false);
   });
 });
+
+// Proves a video or PDF that labels a link leaves one link, with the same words, whatever its description holds: read
+// back with a Markdown parser, as an agent does.
+it("keeps a link whole when an upload labels it", async () => {
+  const video = `media:${"b".repeat(64)}.mp4`;
+  const asset = await emit(build([file("films.md", [
+    `[![Trailer&#92;](${video})](https://film.test/a)`,
+    `| Film |\n| - |\n| [![Part 1 &#124; \\*Dawn\\* \\[HD\\]](${video})](https://film.test/b) |`,
+  ].join("\n\n"))]));
+  const copy = asset("films.md")!.split("\n# ")[1]!;
+  const links: [string, string][] = [];
+  visit(unified().use(remarkParse).use(remarkGfm).parse(copy), "link", (link) => void links.push([toString(link), link.url]));
+
+  expect(links).toEqual([["Trailer\\", "https://film.test/a"], ["Part 1 | *Dawn* [HD]", "https://film.test/b"]]);
+});

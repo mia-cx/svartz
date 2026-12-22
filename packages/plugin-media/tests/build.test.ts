@@ -114,6 +114,22 @@ describe("a note that names uploads", () => {
     expect(copy).not.toContain("media:");
   });
 
+  it("rewrites each upload in a srcset in its Markdown copy, keeping descriptors and other images", async () => {
+    const { contents } = await build({
+      "page.md": `<img srcset="media:${IMAGE}.png 1x, media:${VIDEO}.webp#640x480 2x, https://cdn.test/a.png 800w" src="media:${IMAGE}.png">\n`,
+    });
+    const at = (name: string) => `https://wiki.test${url(name)}`;
+
+    expect(contents("assets/page.md")).toContain(`<img srcset="${at(`${IMAGE}.png`)} 1x, ${at(`${VIDEO}.webp`)} 2x, https://cdn.test/a.png 800w" src="${at(`${IMAGE}.png`)}">`);
+    expect(contents("pages/page.svelte")).toContain(`${url(`${IMAGE}.png`)} 1x, ${url(`${VIDEO}.webp`)} 2x, https://cdn.test/a.png 800w`);
+  });
+
+  it("rewrites an attribute on a quoted line of its own in its Markdown copy", async () => {
+    const { contents } = await build({ "page.md": `> <img alt=Mural\n>    src=media:${IMAGE}.png>\n` });
+
+    expect(contents("assets/page.md")).toContain(`> <img alt=Mural\n>    src="https://wiki.test${url(`${IMAGE}.png`)}">`);
+  });
+
   it("keeps references in code, prose and other URLs as written in its Markdown copy", async () => {
     const lines = [
       `Write \`![A mural](media:${IMAGE}.png)\`, naming it media:${IMAGE}.png.`,

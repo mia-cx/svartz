@@ -29,17 +29,22 @@ it.each([["clip.mp4", "mp4"], ["clip.webm", "webm"]])("knows %s", async (name, e
 
 it.each([
   ["nothing", ""],
-  ["a PNG cut off before its size", "\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0"],
   ["a PNG that claims to be 100,000 pixels wide", "\x89PNG\r\n\x1a\n\0\0\0\rIHDR\x00\x01\x86\xa0\x00\x00\x00\x01"],
-  ["a JPEG with a segment of no length", "\xff\xd8\xff\xe0\0\0\xff\xe0\0\0"],
-  ["a JPEG with nothing but padding", `\xff\xd8${"\xff".repeat(2000)}`],
   ["a Matroska video", "\x1a\x45\xdf\xa3\x93\x42\x82\x88matroska"],
   ["a QuickTime video", "\0\0\0\x14ftypqt  \0\0\0\0qt  "],
   ["a HEIC photo", "\0\0\0\x14ftypheic\0\0\0\0mif1"],
-  ["an AVIF whose boxes run in circles", "\0\0\0\x10ftypavif\0\0\0\0\0\0\0\0meta"],
   ["XML", '<?xml version="1.0"?><svg/>'],
 ])("refuses %s", (_case, text) => {
   expect(identify(Buffer.from(text, "latin1"))).toBeUndefined();
+});
+
+it.each([
+  ["a PNG cut off before its size", "\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0", "png"],
+  ["a JPEG with a segment of no length", "\xff\xd8\xff\xe0\0\0\xff\xe0\0\0", "jpg"],
+  ["a JPEG with nothing but padding", `\xff\xd8${"\xff".repeat(2000)}`, "jpg"],
+  ["an AVIF whose boxes run in circles", "\0\0\0\x10ftypavif\0\0\0\0\0\0\0\0meta", "avif"],
+])("finds no size in %s", (_case, text, extension) => {
+  expect(identify(Buffer.from(text, "latin1"))).toEqual({ extension });
 });
 
 it("gives up on an AVIF that hides its size behind thousands of boxes", async () => {
@@ -48,5 +53,5 @@ it("gives up on an AVIF that hides its size behind thousands of boxes", async ()
   const start = avif.readUInt32BE(0);
   const padding = Buffer.from("\0\0\0\x08free".repeat(20_000), "latin1");
 
-  expect(identify(Buffer.concat([avif.subarray(0, start), padding, avif.subarray(start)]))).toBeUndefined();
+  expect(identify(Buffer.concat([avif.subarray(0, start), padding, avif.subarray(start)]))).toEqual({ extension: "avif" });
 });

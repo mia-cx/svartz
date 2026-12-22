@@ -233,6 +233,13 @@ describe("uploads", () => {
     expect(html).toContain(`<a href="/docs/wiki/_svartz/media/${pdf}.pdf/" download>Report</a>`);
   });
 
+  it("label another link without breaking it: a PDF there is its name, not a link of its own", async () => {
+    const html = await render(`[![Report](media:${pdf}.pdf)](https://example.test/overview) [![A mural](media:${image}.png)](https://example.test/art)`);
+
+    expect(html).toContain(`<a href="https://example.test/overview"><span>Report</span></a>`);
+    expect(html).toContain(`<a href="https://example.test/art"><img src="/docs/wiki/_svartz/media/${image}.png/" alt="A mural"></a>`);
+  });
+
   it("keep the size an author gave an image", async () => {
     const html = await render(`<img src="media:${image}.png#640x480" width="300">`);
 

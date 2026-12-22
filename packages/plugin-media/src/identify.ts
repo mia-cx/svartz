@@ -1,5 +1,5 @@
 /**
- * What a file is, read from its own bytes: the name and `Content-Type` its sender gave never count. A file that
+ * What a file is, read from its own first bytes: the name and `Content-Type` its sender gave never count. A file that
  * matches none of the types here is refused, so SVG, HTML and anything unknown never reach storage. Every offset
  * comes from a hostile file, so each read is bounds-checked by `DataView`, and every loop moves forward.
  */
@@ -8,6 +8,7 @@ import type { MediaExtension } from "@svartz/plugins/media";
 /** A file's type, and an image's size as a browser shows it. */
 export interface Identified {
   readonly extension: MediaExtension;
+  /** Missing on an image whose size isn't in the bytes read, as when a photo's camera data comes first. */
   readonly size?: { readonly width: number; readonly height: number };
 }
 
@@ -112,35 +113,37 @@ function avifSize(view: DataView): Size | undefined {
   return size && sideways ? { width: size.height, height: size.width } : size;
 }
 
-function image(extension: MediaExtension, size: Size | undefined): Identified | undefined {
-  const shown = size && Math.min(size.width, size.height) > 0 && Math.max(size.width, size.height) <= MAX_SIDE;
-  return shown ? { extension, size } : undefined;
+/** An image's type, with its size when `measure` finds it. `undefined` for a size no browser shows. */
+function image(extension: MediaExtension, measure: () => Size | undefined): Identified | undefined {
+  let size: Size | undefined;
+  try {
+    size = measure();
+  } catch (error) {
+    // The header points past the bytes read.
+    if (!(error instanceof RangeError)) throw error;
+  }
+  if (!size) return { extension };
+  return Math.min(size.width, size.height) > 0 && Math.max(size.width, size.height) <= MAX_SIDE ? { extension, size } : undefined;
 }
 
-function read(view: DataView): Identified | undefined {
+/**
+ * What the file starting with `head` is, or `undefined` for a type the site doesn't store. An image without a `size`
+ * may have one further on: ask again with more of it.
+ */
+export function identify(head: Uint8Array): Identified | undefined {
+  const view = new DataView(head.buffer, head.byteOffset, head.byteLength);
   const start = ascii(view, 0, Math.min(view.byteLength, 64));
-  if (start.startsWith("\x89PNG\r\n\x1a\n") && start.slice(12, 16) === "IHDR") return image("png", { width: view.getUint32(16), height: view.getUint32(20) });
-  if (/^GIF8[79]a/.test(start)) return image("gif", { width: view.getUint16(6, true), height: view.getUint16(8, true) });
-  if (start.startsWith("\xff\xd8\xff")) return image("jpg", jpegSize(view));
-  if (start.startsWith("RIFF") && start.slice(8, 12) === "WEBP") return image("webp", webpSize(view));
+  if (start.startsWith("\x89PNG\r\n\x1a\n") && start.slice(12, 16) === "IHDR") return image("png", () => ({ width: view.getUint32(16), height: view.getUint32(20) }));
+  if (/^GIF8[79]a/.test(start)) return image("gif", () => ({ width: view.getUint16(6, true), height: view.getUint16(8, true) }));
+  if (start.startsWith("\xff\xd8\xff")) return image("jpg", () => jpegSize(view));
+  if (start.startsWith("RIFF") && start.slice(8, 12) === "WEBP") return image("webp", () => webpSize(view));
   if (start.slice(4, 8) === "ftyp") {
     const brand = start.slice(8, 12);
-    if (brand === "avif" || brand === "avis") return image("avif", avifSize(view));
+    if (brand === "avif" || brand === "avis") return image("avif", () => avifSize(view));
     return MP4_BRANDS.test(brand) ? { extension: "mp4" } : undefined;
   }
   // An EBML header whose DocType is `webm`; Matroska's is `matroska`.
   if (start.startsWith("\x1a\x45\xdf\xa3") && start.includes("\x42\x82\x84webm")) return { extension: "webm" };
   if (start.startsWith("%PDF-")) return { extension: "pdf" };
   return undefined;
-}
-
-/** What the file starting with `head` is, or `undefined` for a type the site doesn't store or an image it can't measure. */
-export function identify(head: Uint8Array): Identified | undefined {
-  try {
-    return read(new DataView(head.buffer, head.byteOffset, head.byteLength));
-  } catch (error) {
-    // A header that points past its own end.
-    if (error instanceof RangeError) return undefined;
-    throw error;
-  }
 }

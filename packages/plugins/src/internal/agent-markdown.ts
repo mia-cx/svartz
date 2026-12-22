@@ -51,13 +51,16 @@ const assetUrl = (links: AgentMarkdownLinks, target: string): string | undefined
   return url && `${url}${/[?#].*$/.exec(target)?.[0] ?? ""}`;
 };
 
+/** Plain text as a link's label that reads back the same, inside a table too. */
+const literalLabel = (text: string): string => text.replace(/[\\`*_[\]<|]/g, "\\$&");
+
 /**
  * An image that names an upload: readers of the copy have no player or download link, so only an image stays one. A link
  * can't hold another, so `inLink` anything else is its words alone, and the link around it keeps working.
  */
 function mediaMarkdown(media: MediaReference, alt: string | null | undefined, links: AgentMarkdownLinks, inLink = false): string {
-  if (media.kind === "image") return `![${escapeLabel(alt ?? "")}](${links.media(media.name)})`;
-  const label = escapeLabel(alt || media.name);
+  const label = literalLabel(alt || (media.kind === "image" ? "" : media.name));
+  if (media.kind === "image") return `![${label}](${links.media(media.name)})`;
   return inLink ? label : `[${label}](${links.media(media.name)})`;
 }
 
@@ -112,13 +115,23 @@ function embedReplacements(source: string, links: AgentMarkdownLinks): Replaceme
       return;
     }
     if (node.type === "html") {
+      const inSource = sourceOffsets(source.slice(start, node.position!.end.offset!), node.value);
+      const rewritten: Replacement[] = [];
       for (const { name, value, start: from, end: to } of node.value.includes("media:") ? urlAttributes(node.value) : []) {
-        const media = parseMediaReference(value);
-        if (!media || source.slice(start + from, start + to) !== node.value.slice(from, to)) continue;
-        replacements.push({ start: start + from, end: start + to, text: `${name}="${writeAttribute(links.media(media.name))}"` });
+        const url = (reference: string) => {
+          const media = parseMediaReference(reference);
+          return media && links.media(media.name);
+        };
+        const text = name === "srcset" ? mapSrcset(value, (each) => url(each) ?? assetUrl(links, each) ?? each) : url(value);
+        const [first, last] = [inSource(from), inSource(to)];
+        if (text === undefined || text === value || first === undefined || last === undefined) continue;
+        rewritten.push({ start: start + first, end: start + last, text: `${name}="${writeAttribute(text)}"` });
       }
+      replacements.push(...rewritten);
       for (const span of htmlAssetSpans(node.value)) {
-        const url = parseMediaReference(span.target) ? undefined : assetUrl(links, span.target);
+        // An attribute with an upload in it is rewritten whole above, its attachments too.
+        if (rewritten.some(({ start: from, end: to }) => from <= start + span.start && start + span.end <= to)) continue;
+        const url = assetUrl(links, span.target);
         // A tag inside a blockquote or list loses its markers in `value`, so its offsets may not match the source.
         if (!url || source.slice(start + span.start, start + span.end) !== span.target) continue;
         replacements.push({ start: start + span.start, end: start + span.end, text: url });
@@ -247,6 +260,30 @@ function labelEnd(markdown: string, start: number): number {
 
 type HtmlNode = DefaultTreeAdapterMap["childNode"];
 
+/** A `srcset` with each image's URL replaced by what `url` gives for it, its descriptors kept. */
+const mapSrcset = (value: string, url: (url: string) => string): string =>
+  srcsetCandidates(value).map((candidate) => [url(candidate.url), candidate.descriptors].filter(Boolean).join(" ")).join(", ");
+
+/**
+ * Where an offset into an HTML node's `value` is in `raw`, its source. Inside a blockquote or a list each source line
+ * starts with markers its value lacks. Answers `undefined` when the two don't line up.
+ */
+function sourceOffsets(raw: string, value: string): (offset: number) => number | undefined {
+  const lines = value.split("\n");
+  const rawLines = raw.split("\n");
+  if (lines.length !== rawLines.length || !lines.every((line, index) => rawLines[index]!.endsWith(line))) return () => undefined;
+  return (offset) => {
+    let [at, rawAt] = [0, 0];
+    for (const [index, line] of lines.entries()) {
+      const rawLine = rawLines[index]!;
+      if (offset <= at + line.length) return rawAt + rawLine.length - line.length + offset - at;
+      at += line.length + 1;
+      rawAt += rawLine.length + 1;
+    }
+    return undefined;
+  };
+}
+
 /** The attributes in `html` that hold URLs, quoted or not, with each one's span. */
 function* urlAttributes(html: string): Generator<{ name: string; value: string; start: number; end: number }> {
   const elements = (nodes: readonly HtmlNode[]): HtmlNode[] =>
@@ -320,14 +357,13 @@ export function rebaseLinks(markdown: string, from: URL, format: (url: URL) => s
         if (markdown[start] === "[" && markdown[close] === "]" && markdown[close + 1] === "(") replacements.push({ start: close + 1, end, text: `(${target})` });
       }
     } else if (node.type === "html") {
+      const inSource = sourceOffsets(markdown.slice(start, end), node.value);
       for (const { name, value, start: from, end: to } of urlAttributes(node.value)) {
-        // A tag inside a blockquote or list loses its markers in `value`, so its offsets may not match the source.
-        if (markdown.slice(start + from, start + to) !== node.value.slice(from, to)) continue;
-        const rebased = name === "srcset"
-          ? srcsetCandidates(value).map(({ url, descriptors }) => [rebase(url) ?? url, descriptors].filter(Boolean).join(" ")).join(", ")
-          : rebase(value);
+        const [first, last] = [inSource(from), inSource(to)];
+        if (first === undefined || last === undefined) continue;
+        const rebased = name === "srcset" ? mapSrcset(value, (url) => rebase(url) ?? url) : rebase(value);
         if (rebased !== undefined && rebased !== value) {
-          replacements.push({ start: start + from, end: start + to, text: `${name}="${writeAttribute(rebased)}"` });
+          replacements.push({ start: start + first, end: start + last, text: `${name}="${writeAttribute(rebased)}"` });
         }
       }
     }
