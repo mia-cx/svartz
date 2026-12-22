@@ -12,15 +12,16 @@ import { unified } from "unified";
 import { visit } from "unist-util-visit";
 import { hiddenCommentSpans, htmlAssetSpans, maskHiddenComments, referenceDefinitionSpans } from "./asset-references";
 import { parseMediaReference, type MediaReference } from "../media";
+import { writtenId } from "./footnotes";
 import remarkGfm from "./gfm";
 import { escapeOutsideCode, findHtmlNoteLinks, findProseEmbeds, htmlAddress, linkDestination } from "./link-spans";
 import { findLinkSpans } from "./parse";
 import { mapSrcset } from "./srcset";
-import { IMAGE_EXTENSIONS, splitEmbedInner } from "./attachments";
+import { IMAGE_EXTENSIONS, splitEmbedInner, urlSuffix } from "./attachments";
+import { elementSpans, replaceSpans } from "./spans";
 import type { NoteLink } from "./resolve";
 
 const markdownParser = unified().use(remarkParse);
-const SVX_BLOCK = /<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi;
 // `![[photo.png|300]]` sizes an image; it is not alt text.
 const IMAGE_SIZE = /^\d+(?:x\d+)?$/;
 const NOTE_FILE = /\.(?:md|mdx|svx)$/i;
@@ -50,7 +51,7 @@ const escapeLabel = (label: string): string => escapeOutsideCode(label, /[[\]]/g
 /** An attachment keeps its authored `?query#fragment` verbatim, such as `manual.pdf#page=3`. Only note sections are heading slugs. */
 const assetUrl = (links: AgentMarkdownLinks, target: string): string | undefined => {
   const url = links.asset(target);
-  return url && `${url}${/[?#].*$/.exec(target)?.[0] ?? ""}`;
+  return url && `${url}${urlSuffix(target)}`;
 };
 
 /** Plain text as a link's label that reads back the same, inside a table too. */
@@ -185,7 +186,7 @@ function tidyOutsideCode(markdown: string): string {
  */
 export function portableMarkdown(file: ProcessedFile, source: string, links: AgentMarkdownLinks): string {
   const executable = file.extension === ".svx";
-  const shown = executable ? source.replace(SVX_BLOCK, "") : source;
+  const shown = executable ? replaceSpans(source, elementSpans(source, "script|style"), () => "") : source;
   const visible = maskHiddenComments(shown, executable);
   const replacements: Replacement[] = [
     // Comments go entirely, so text after one stays where it was instead of behind a run of spaces.
@@ -370,7 +371,7 @@ export function rebaseLinks(markdown: string, from: URL, format: (url: URL) => s
 /** A reference or footnote label at the start of its definition: `[doc]:` or `[^1]:`. */
 const DEFINITION_LABEL = /^\[\^?(?:\\.|[^\\\]])+\]/;
 /** A footnote's mark that the parser left as text. */
-const LOOSE_MARK = /(?<!\\)\[\^[^\]\s]+\]/g;
+const LOOSE_MARK = /(?<!\\)\[\^[^[\]\s]+\]/g;
 /** A link to a footnote in raw HTML, as in an imported table with merged cells. */
 const HTML_MARK = /\shref=["']#user-content-fn-([^"'\s>]+)/g;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
@@ -412,7 +413,7 @@ export function selfContained(markdown: string, scope: string): string {
     } else if (node.type === "html") {
       for (const { index, 0: before, 1: identifier } of markdown.slice(start, end).matchAll(HTML_MARK)) {
         const at = start + index + before.length - identifier!.length;
-        if (footnotes.has(identifier!)) replacements.push({ start: at, end: at, text: label("") });
+        if (footnotes.has(writtenId(identifier!))) replacements.push({ start: at, end: at, text: label("") });
       }
     } else if (node.type === "text") {
       for (const { index } of markdown.slice(start, end).matchAll(LOOSE_MARK)) replacements.push({ start: start + index, end: start + index, text: "\\" });

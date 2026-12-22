@@ -4,10 +4,11 @@ import { unified } from "unified";
 import { visit } from "unist-util-visit";
 import { attachmentResolver, splitEmbedInner } from "./attachments";
 import { extractRawLinks, findEmbeds } from "./link-spans";
+import { isInSpans, replaceSpans, tagPattern } from "./spans";
 
-const HTML_TAG = /<(?:a|audio|iframe|img|link|source|video)\b[^>]*>/gi;
+const HTML_TAG = tagPattern("a|audio|iframe|img|link|source|video");
 const HTML_ASSET = /\b(?:href|src|poster|srcset)\s*=\s*(["'])(.*?)\1/gi;
-const ROAM_MEDIA = /\{\{\[\[(?:audio|video|pdf)\]\]:\s*([^}\r\n]+)\}\}/gi;
+const ROAM_MEDIA = /\{\{\[\[(?:audio|video|pdf)\]\]:\s*(?!\s)((?:(?!\{\{)[^}\r\n])+)\}\}/gi;
 const markdown = unified().use(remarkParse);
 
 /**
@@ -35,20 +36,23 @@ export function hiddenCommentSpans(source: string, executable = false): { start:
   // Like the page renderer, `%%` opens and closes a comment anywhere outside code, image alt text included.
   const obsidianDelimiters = [...source.matchAll(/%%/g)]
     .map((marker) => marker.index!)
-    .filter((offset) => !code.some(({ start, end }) => offset >= start && offset < end));
+    .filter((offset) => !isInSpans(offset, code));
   for (let index = 0; index + 1 < obsidianDelimiters.length; index += 2) {
     hidden.push({ start: obsidianDelimiters[index]!, end: obsidianDelimiters[index + 1]! + 2 });
   }
-  return hidden.sort((left, right) => left.start - right.start);
+  // One kind of comment can reach into the other, and they hide what both hold.
+  const spans: { start: number; end: number }[] = [];
+  for (const span of hidden.sort((left, right) => left.start - right.start)) {
+    const last = spans.at(-1);
+    if (last && span.start < last.end) last.end = Math.max(last.end, span.end);
+    else spans.push(span);
+  }
+  return spans;
 }
 
 /** Hide non-rendered comments without changing source offsets. */
 export function maskHiddenComments(source: string, executable = false): string {
-  let masked = source;
-  for (const { start, end } of hiddenCommentSpans(source, executable).reverse()) {
-    masked = masked.slice(0, start) + masked.slice(start, end).replace(/[^\r\n]/g, " ") + masked.slice(end);
-  }
-  return masked;
+  return replaceSpans(source, hiddenCommentSpans(source, executable), (comment) => comment.replace(/[^\r\n]/g, " "));
 }
 
 /** Source spans for local Roam media outside code and HTML. */

@@ -12,6 +12,7 @@ import { SKIP, visit } from "unist-util-visit";
 import { mediaReference, parseMediaReference } from "../media";
 import { splitAlias } from "./attachments";
 import remarkGfm from "./gfm";
+import { elementSpans, isInSpans, replaceSpans, spansWithin } from "./spans";
 
 // The renderer's grammar, GFM tables included, so a backtick in one table cell never pairs with one in the next.
 const markdownParser = unified().use(remarkParse).use(remarkGfm);
@@ -39,10 +40,10 @@ export interface EmbedSpan {
 }
 
 /**
- * `![[inner]]`. Inline code in it may hold a `]`, though no `]]`. A backtick that opens no such code is a character like
- * any other, and says so itself, so there is one way to read each and a long line stays quick.
+ * `![[inner]]`, without another `[[` in it. Inline code in it may hold one, and a `]`, though no `]]`. A backtick that
+ * opens no such code is a character like any other, and says so itself, so there is one way to read each.
  */
-const EMBED = /!\[\[((?:`(?:(?!\]\])[^`])*`|[^\]`]|`(?!(?:(?!\]\])[^`])*`))+)\]\]/g;
+const EMBED = /!\[\[((?:`(?:(?!\]\])[^`])*`|(?!\[\[)[^\]`]|`(?!(?:(?!\]\])[^`])*`))+)\]\]/g;
 
 /** Each `![[…]]` that no parsed node of a `kept` type holds or cuts. Its label may be formatted, inline code included. */
 function embedsOutside(markdown: string, kept: ReadonlySet<string>): EmbedSpan[] {
@@ -52,13 +53,12 @@ function embedsOutside(markdown: string, kept: ReadonlySet<string>): EmbedSpan[]
     .map(({ index, 0: raw, 1: inner }) => ({ start: index, end: index + raw.length, inner: inner! }))
     .filter((embed) => {
       const separator = markdown.indexOf("|", embed.start);
-      return !spans.some(({ start, end }) => embed.start < end && embed.end > start && !(markdown[start] === "`" && separator >= 0 && separator < start && end < embed.end));
+      return !spansWithin(spans, embed).some(({ start, end }) => !(markdown[start] === "`" && separator >= 0 && separator < start && end < embed.end));
     });
 }
 
 function replaceEmbedsOutside(markdown: string, kept: ReadonlySet<string>, render: (raw: string, inner: string, offset: number) => string): string {
-  return embedsOutside(markdown, kept).reduceRight((content, { start, end, inner }) =>
-    content.slice(0, start) + render(markdown.slice(start, end), inner, start) + content.slice(end), markdown);
+  return replaceSpans(markdown, embedsOutside(markdown, kept), (raw, { start, inner }) => render(raw, inner, start));
 }
 
 /** The embeds in prose that {@link replaceEmbeds} fills in, raw HTML's included. */
@@ -115,7 +115,7 @@ export function mediaNames(markdown: string): Set<string> {
   return names;
 }
 
-const HTML_LINK = /(<a\b[^>]*?\shref\s*=\s*)(["'])(.*?)\2/gi;
+const HTML_LINK = /(<a\b(?:(?!<a\b)[^>])*?\shref\s*=\s*)(["'])(.*?)\2/gi;
 const NOTE_FILE = /\.(?:md|mdx|svx)$/i;
 const ENTITIES: Readonly<Record<string, string>> = { "&amp;": "&", "&quot;": '"', "&#39;": "'", "&apos;": "'" };
 
@@ -132,7 +132,7 @@ export interface HtmlNoteLink {
  * other sites, and addresses from the site's root, such as a Markdown copy's `/paris.md`.
  */
 export function findHtmlNoteLinks(markdown: string): HtmlNoteLink[] {
-  if (!/<a\s[^>]*\.(?:md|mdx|svx)\b/i.test(markdown)) return [];
+  if (!/<a\s(?:(?!<a\s)[^>])*\.(?:md|mdx|svx)\b/i.test(markdown)) return [];
   const links: HtmlNoteLink[] = [];
   visit(markdownParser.parse(markdown), "html", (node) => {
     const from = node.position?.start.offset;
@@ -153,24 +153,15 @@ export const htmlAddress = (href: string): string =>
 
 /** Points each link to a note in raw HTML at the address `hrefOf` gives, and leaves those it can't place. */
 export const replaceHtmlNoteLinks = (markdown: string, hrefOf: (link: HtmlNoteLink) => string | undefined): string =>
-  findHtmlNoteLinks(markdown).reduceRight((content, link) => {
+  replaceSpans(markdown, findHtmlNoteLinks(markdown), (address, link) => {
     const href = hrefOf(link);
-    return href === undefined ? content : content.slice(0, link.start) + htmlAddress(href) + content.slice(link.end);
-  }, markdown);
+    return href === undefined ? address : htmlAddress(href);
+  });
 
 function isEscaped(source: string, offset: number): boolean {
   let slashes = 0;
   for (let index = offset - 1; source[index] === "\\"; index -= 1) slashes += 1;
   return slashes % 2 === 1;
-}
-
-function htmlElementRanges(markdown: string): { start: number; end: number }[] {
-  return [...markdown.matchAll(/<([a-z][\w-]*)\b[^>]*>[\s\S]*?<\/\1\s*>/gi)]
-    .map((match) => ({ start: match.index!, end: match.index! + match[0].length }));
-}
-
-function inRange(offset: number, ranges: { start: number; end: number }[]): boolean {
-  return ranges.some(({ start, end }) => start <= offset && offset < end);
 }
 
 export type PositionedLink = RawLink & {
@@ -210,7 +201,7 @@ function isRoamMarker(markdown: string, start: number, end: number, target: stri
   if (markdown.slice(start - 2, start) !== "{{") return false;
   const suffix = markdown.slice(end);
   return (/^(?:TODO|DONE)$/i.test(target) && suffix.startsWith("}}")) ||
-    (/^(?:audio|video|pdf)$/i.test(target) && /^:\s*[^}\r\n]+\}\}/.test(suffix));
+    (/^(?:audio|video|pdf)$/i.test(target) && /^:(?:(?!\{\{)[^}\r\n])+\}\}/.test(suffix));
 }
 
 /** What may stand in a wikilink's label beside plain text. */
@@ -226,8 +217,8 @@ const isLabelMarkup = (node: Nodes, markdown: string): boolean =>
 const MARKUP = "\0";
 /** Stands for what no wikilink reaches across: a link, a picture, HTML. */
 const WALL = "\x01";
-/** `[[target]]` or `[[target|label]]`, with formatting in the label only, whose own `[[` would start another link. */
-const WIKILINK = /(?<!!)\[\[([^\]\0\x01]+|[^\]\0\x01|]+\|(?:(?!\[\[)[^\]\x01])+)\]\]/g;
+/** `[[target]]` or `[[target|label]]`, with formatting in the label only. Another `[[` in either starts a link of its own. */
+const WIKILINK = /(?<!!)\[\[((?:(?!\[\[)[^\]\0\x01])+|(?:(?!\[\[)[^\]\0\x01|])+\|(?:(?!\[\[)[^\]\x01])+)\]\]/g;
 
 /** A stretch of a note's text, and the formatting in it. */
 interface InlineRun {
@@ -268,14 +259,14 @@ function wikilinkParts(raw: string, start: number, { markup }: InlineRun): { tar
 
 function collectLinkSpans(markdown: string, roamReserved = false): PositionedLink[] {
   const links: PositionedLink[] = [];
-  const htmlRanges = htmlElementRanges(markdown);
+  const html = elementSpans(markdown);
   visit(markdownParser.parse(markdown), (node) => {
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     if (start === undefined || end === undefined) return;
 
     if (node.type === "linkReference") return SKIP;
-    if (node.type === "link" && !inRange(start, htmlRanges)) {
+    if (node.type === "link" && !isInSpans(start, html)) {
       if (/^[a-z][\w+.-]*:/i.test(node.url) || node.url.startsWith("//")) return SKIP;
       const [target, section] = node.url.split("#");
       links.push({
@@ -286,7 +277,7 @@ function collectLinkSpans(markdown: string, roamReserved = false): PositionedLin
       return SKIP;
     }
 
-    const run = inlineRun(markdown, node, (offset) => inRange(offset, htmlRanges));
+    const run = inlineRun(markdown, node, (offset) => isInSpans(offset, html));
     for (const match of run?.text.matchAll(WIKILINK) ?? []) {
       const offset = run!.start + match.index;
       const raw = markdown.slice(offset, offset + match[0].length);
@@ -332,7 +323,7 @@ export function linkLabelHtml(link: Pick<RawLink, "raw" | "target" | "section" |
 }
 
 /** Authored wikilinks and Markdown links with source spans; excludes code, embeds, escaped text, and raw HTML. */
-export const findLinkSpans = (markdown: string): PositionedLink[] => collectLinkSpans(markdown);
+export const findLinkSpans = (markdown: string, roamReserved = false): PositionedLink[] => collectLinkSpans(markdown, roamReserved);
 
 /** Authored wikilinks with source spans; excludes code, embeds, escaped text, and raw HTML. */
 export const findWikilinkSpans = (markdown: string): PositionedLink[] =>
@@ -340,10 +331,3 @@ export const findWikilinkSpans = (markdown: string): PositionedLink[] =>
 
 export const extractRawLinks = (markdown: string, roamReserved = false): RawLink[] =>
   collectLinkSpans(markdown, roamReserved).map(({ start: _start, end: _end, ...link }) => link);
-
-/** Source spans for authored links; excludes code, embeds, escaped text, and raw HTML. */
-export function findRawLinkSpans(markdown: string, raw: string, type: RawLink["type"], roamReserved = false): { start: number; end: number }[] {
-  return collectLinkSpans(markdown, roamReserved)
-    .filter((link) => link.raw === raw && link.type === type)
-    .map(({ start, end }) => ({ start, end }));
-}

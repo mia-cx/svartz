@@ -7,6 +7,15 @@ import { visit } from "unist-util-visit";
 export const embedScope = (embed: number): string => `embed-${embed}`;
 const EMBEDDED = /^user-content-fn-embed-\d+:/;
 
+/** An id as its author wrote it: a footnote's has `caf%C3%A9` where a mark in raw HTML may say `café`. */
+export function writtenId(id: string): string {
+  try {
+    return decodeURIComponent(id);
+  } catch {
+    return id;
+  }
+}
+
 /**
  * Numbers a page's own footnotes first and those of embedded notes after them, in the list and in every mark. So what a
  * note that the page embeds cites never changes the page's own numbers.
@@ -28,10 +37,10 @@ export function rehypeFootnoteNumbers() {
 
     const ordered = [...notes.filter((item) => !isEmbedded(item)), ...notes.filter(isEmbedded)];
     list.children = ordered.flatMap((item) => [item, { type: "text", value: "\n" }]);
-    const numbers = new Map(ordered.map(({ properties }, index) => [`#${properties.id}`, String(index + 1)]));
+    const numbers = new Map(ordered.map(({ properties }, index) => [writtenId(`#${properties.id}`), String(index + 1)]));
     // A mark without a footnote here, as in text copied from another site, stays as it was written.
     const renumber = (mark: Element, show: (number: string) => string) => {
-      const number = numbers.get(String(mark.properties.href));
+      const number = numbers.get(writtenId(String(mark.properties.href)));
       if (number) mark.children = [{ type: "text", value: show(number) }];
     };
     for (const mark of marks) renumber(mark, (number) => number);

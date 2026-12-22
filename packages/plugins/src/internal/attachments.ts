@@ -60,7 +60,10 @@ export function attachmentResolver(
 export const encodeAttachmentPath = (path: string): string => path.split("/").map(encodeURIComponent).join("/");
 
 /** The `?query` or `#fragment` an authored link target ends with, which its resolved URL keeps. */
-export const urlSuffix = (target: string): string => /[?#].*$/.exec(target)?.[0] ?? "";
+export const urlSuffix = (target: string): string => {
+  const at = target.search(/[?#]/);
+  return at < 0 ? "" : target.slice(at);
+};
 
 /**
  * A wikilink's `target|alias`, split at the first separator. Inside a table Obsidian escapes it as `\|`; any later

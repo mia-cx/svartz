@@ -7,6 +7,7 @@ import { embedScope } from "./internal/footnotes";
 import { hiddenSlugs } from "./internal/routes";
 import { findLinkSpans, isOwnSection, replaceEmbeds, replaceHtmlNoteLinks, type PositionedLink } from "./internal/link-spans";
 import { sectionMarkdown } from "./internal/parse";
+import { replaceSpans } from "./internal/spans";
 import { transformMarkdown } from "./transform-ofm";
 
 function routeDirectoryForSlug(slug: string): string {
@@ -114,14 +115,16 @@ export const transformEmbeds = definePlugin(() => ({
           const resolved = find.note(link, from);
           return resolved ? relativeNoteHref(sourceSlug, resolved, find.anchor(resolved, link, from)) : undefined;
         };
-        const linked = findLinkSpans(placed).reduceRight((markdown, link) => {
+        const linked = replaceSpans(placed, findLinkSpans(placed), (raw, link) => {
           const href = linkHref(link);
-          const replace = ({ start, end }: { start: number; end: number }, text: string) => markdown.slice(0, start) + text + markdown.slice(end);
-          // A Markdown link keeps its label and title.
-          if (link.type === "markdown") return href && link.destination ? replace(link.destination, href.replace(/[\s()<>]/g, (character) => `%${character.charCodeAt(0).toString(16).padStart(2, "0")}`)) : markdown;
+          if (link.type === "markdown") {
+            // It keeps its label and title.
+            const { start, end } = link.destination ?? link;
+            return href && link.destination ? raw.slice(0, start - link.start) + href.replace(/[\s()<>]/g, (character) => `%${character.charCodeAt(0).toString(16).padStart(2, "0")}`) + raw.slice(end - link.start) : raw;
+          }
           const label = find.label(link, from);
-          return replace(link, href ? `<a href="${escapeHtml(href)}">${label}</a>` : label);
-        }, placed);
+          return href ? `<a href="${escapeHtml(href)}">${label}</a>` : label;
+        });
 
         // After the links, since those of a nested embed already lead where their own note says.
         const expanded = replaceEmbeds(linked, (_raw, inner) => {

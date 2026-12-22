@@ -8,8 +8,8 @@ import { relative as relativePath } from "pathe";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { SKIP, visit } from "unist-util-visit";
+import { elementSpans, isInSpans, markedSpans, replaceSpans } from "./spans";
 
-const HTML_COMMENT_REGEX = /<!--[\s\S]*?-->/g;
 const OBSIDIAN_COMMENT_REGEX = /%%([\s\S]*?)%%/g;
 const PROTECTED_SEGMENT_PREFIX = "__SVARTZ_PROTECTED_SEGMENT_";
 const INLINE_TAG = /(^|\s)#([-_\p{L}\p{M}\p{Extended_Pictographic}\d]+(?:\/[-_\p{L}\p{M}\p{Extended_Pictographic}\d]+)*)/gu;
@@ -40,21 +40,12 @@ function protectCode(markdown: string, store: SegmentStore, executable: boolean)
     const end = node.position?.end.offset;
     if (start !== undefined && end !== undefined) spans.push({ start, end });
   });
-  let protectedMarkdown = markdown;
-  for (const { start, end } of spans.sort((left, right) => right.start - left.start)) {
-    protectedMarkdown = protectedMarkdown.slice(0, start) +
-      protectSegment(store, markdown.slice(start, end)) +
-      protectedMarkdown.slice(end);
-  }
-  return protectedMarkdown;
+  return replaceSpans(markdown, spans, (segment) => protectSegment(store, segment));
 }
 
 function restoreSegments(markdown: string, store: SegmentStore): string {
-  let restored = markdown;
-  for (let index = store.segments.length - 1; index >= 0; index--) {
-    restored = restored.replaceAll(`${store.prefix}${index}__`, () => store.segments[index]!);
-  }
-  return restored;
+  // A comment holds the placeholders of the code in it.
+  return markdown.replace(new RegExp(`${store.prefix}(\\d+)__`, "g"), (_match, index: string) => restoreSegments(store.segments[Number(index)]!, store));
 }
 
 function normalizeComments(markdown: string): string {
@@ -65,7 +56,7 @@ function normalizeComments(markdown: string): string {
 }
 
 function protectHtmlComments(markdown: string, store: SegmentStore): string {
-  return markdown.replace(HTML_COMMENT_REGEX, (comment) => protectSegment(store, comment));
+  return replaceSpans(markdown, markedSpans(markdown, ["<!--", "-->"]), (comment) => protectSegment(store, comment));
 }
 
 function titleCaseCalloutType(type: string): string {
@@ -140,7 +131,7 @@ function sanitizeMarkdownForSvelte(markdown: string): string {
         )
         .replace(/<<(?=\s)/g, "&lt;&lt;")
         .replace(/<(?=[^A-Za-z!/])/g, "&lt;")
-        .replace(/&lt;([^<>\n]*)>/g, "&lt;$1&gt;");
+        .replace(/&lt;((?:(?!&lt;)[^<>\n])*)>/g, "&lt;$1&gt;");
     })
     .join("\n");
 }
@@ -154,8 +145,7 @@ const NOTHING_HIDDEN: ReadonlySet<string> = new Set();
 export function transformInlineTags(markdown: string, sourceSlug: string, tagsRoute: string, hidden = NOTHING_HIDDEN): { content: string; tags: string[] } {
   const tags = new Set<string>();
   const replacements: { start: number; end: number; html: string }[] = [];
-  const htmlLinks = [...markdown.matchAll(/<a\b[^>]*>[\s\S]*?<\/a\s*>/gi)]
-    .map((match) => ({ start: match.index!, end: match.index! + match[0].length }));
+  const htmlLinks = elementSpans(markdown, "a");
   visit(markdownParser.parse(markdown), (node) => {
     if (node.type === "link" || node.type === "linkReference") return SKIP;
     if (node.type !== "text") return;
@@ -171,18 +161,14 @@ export function transformInlineTags(markdown: string, sourceSlug: string, tagsRo
       const relative = relativePath(from, target);
       const href = relative === "" ? "./" : relative.endsWith("/") ? relative : `${relative}/`;
       const offset = start + match.index! + match[1]!.length;
-      if (htmlLinks.some((link) => link.start <= offset && offset < link.end)) continue;
+      if (isInSpans(offset, htmlLinks)) continue;
       tags.add(tag);
       if (hidden.has(target.slice(1, -1))) continue;
       replacements.push({ start: offset, end: offset + rawTag.length + 1,
         html: `<a class="tag-link" href="${href}">#${rawTag}</a>` });
     }
   });
-  let content = markdown;
-  for (const replacement of replacements.reverse()) {
-    content = content.slice(0, replacement.start) + replacement.html + content.slice(replacement.end);
-  }
-  return { content, tags: [...tags] };
+  return { content: replaceSpans(markdown, replacements, (_raw, { html }) => html), tags: [...tags] };
 }
 
 /** Comments, highlights, callout markers, inline tags, and Svelte-safe escaping for one Markdown body. */

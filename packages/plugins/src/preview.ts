@@ -17,7 +17,8 @@ import { findLinkSpans, isOwnSection, linkLabelHtml, literalMarkdown, mediaEmbed
 import { markdownProcessor } from "./internal/markdown-processor";
 import { NOTE_BLOCK } from "./internal/embeds";
 import { buildSlugMap, resolveLink, type NoteLink } from "./internal/resolve";
-import { extractFrontmatter, linkedHeading, noteHeadings, type SectionLink } from "./internal/parse";
+import { extractFrontmatter, frontmatterBlock, linkedHeading, noteHeadings, type SectionLink } from "./internal/parse";
+import { replaceSpans } from "./internal/spans";
 import { pathRoute, routeHref } from "./internal/routes";
 import { transformMarkdown } from "./internal/ofm";
 import { rehypeMedia } from "./media";
@@ -51,8 +52,6 @@ export interface PreviewOptions {
   readonly tagsRoute?: string;
 }
 
-/** As `parse.ts` reads it: YAML or TOML between fences on the first line. */
-const FRONTMATTER = /^(---|\+\+\+)\s*\r?\n([\s\S]*?)\r?\n\1\s*(?:\r?\n|$)/;
 /** A URL with a scheme, or protocol-relative: it leaves the site. */
 const EXTERNAL = /^(?:[a-z][a-z\d+.-]*:|\/\/)/i;
 /** The key a new, unpublished note goes by among the notes links resolve against; no slug contains a NUL. */
@@ -86,7 +85,7 @@ function prepare(
   const hrefs = new Map(notes.map((note) => [note.slug, note.href]));
   const resolve = (link: Pick<NoteLink, "target" | "type">) =>
     resolveLink({ raw: "", ...link }, slugMap, slugs, linkResolution, from.slug, from.sources);
-  const source = mediaEmbeds(markdown.replace(FRONTMATTER, ""));
+  const source = mediaEmbeds(markdown.slice(frontmatterBlock(markdown)?.block.length ?? 0));
   // The note's own headings, as the build finds them. Another note's source isn't here, so its id is the words' own.
   const headings = noteHeadings(source, (inner) => {
     const { target, alias } = splitEmbedInner(inner);
@@ -108,23 +107,22 @@ function prepare(
     const slug = resolve({ target, type: "html" });
     return slug === null || slug === NEW_NOTE ? undefined : url(slug, { type: "html", section });
   });
-  const linked = findLinkSpans(body).reduceRight((content, link) => {
+  const linked = replaceSpans(body, findLinkSpans(body), (raw, link) => {
     const own = isOwnSection(link) ? linkedHeading(headings, link) : undefined;
     const label = own && link.label === undefined ? literalMarkdown(own.text) : linkLabelHtml(link);
-    if (own) return `${content.slice(0, link.start)}<a href="#${own.id ?? ""}">${label}</a>${content.slice(link.end)}`;
+    if (own) return `<a href="#${own.id ?? ""}">${label}</a>`;
     const asset = link.type === "wikilink" ? attachment(link.section ? `${link.target}#${link.section}` : link.target)?.href : undefined;
     const slug = asset === undefined ? resolve(link) : null;
     // A link to the new note itself, wikilink or Markdown, shows unresolved: the build settles its URL only once it
     // is published.
     const self = slug === NEW_NOTE;
     const href = asset ?? (slug !== null && !self ? url(slug, link) : undefined);
-    const html = href !== undefined
+    return href !== undefined
       ? `<a href="${escapeHtml(href)}">${label}</a>`
       : link.type === "wikilink" || self
       ? `<span class="svartz-unresolved-link" role="link" aria-disabled="true">${label}</span>`
-      : undefined;
-    return html === undefined ? content : content.slice(0, link.start) + html + content.slice(link.end);
-  }, body);
+      : raw;
+  });
 
   // core:transform-ofm, then core:transform-embeds without the embedded body, which only the build can read.
   const { content } = transformMarkdown(linked, sourceSlug, options.tagsRoute ?? "tags", false);

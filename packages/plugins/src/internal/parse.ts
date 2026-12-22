@@ -16,16 +16,18 @@ import { hiddenCommentSpans, maskHiddenComments } from "./asset-references";
 import { hasImpossibleDay } from "./calendar";
 import remarkGfm from "./gfm";
 import { findEmbeds, findWikilinkSpans, linkLabelHtml, mediaEmbeds, replaceEmbeds, wikilinkLabel } from "./link-spans";
+import { markedSpans, replaceSpans } from "./spans";
 
 const FRONTMATTER_OPEN_REGEX = /^(---|\+\+\+)\s*\r?\n/;
-const FRONTMATTER_BLOCK_REGEX = /^(---|\+\+\+)\s*\r?\n([\s\S]*?)\r?\n\1\s*(?:\r?\n|$)/;
-const TEMPLATER_TAG_REGEX = /<%[\s\S]*?%>/g;
+/** A closing fence, by the opening one, with the blank lines after it. */
+const FRONTMATTER_CLOSE = { "---": /\r?\n---\s*(?:\r?\n|$)/g, "+++": /\r?\n\+\+\+\s*(?:\r?\n|$)/g };
+const TEMPLATER_TAG = ["<%", "%>"] as const;
 /** What YAML reads in place of a Templater tag. */
 const TEMPLATER_STAND_IN = "svartz-templater";
 const markdownParser = unified().use(remarkParse);
 const gfmParser = unified().use(remarkParse).use(remarkGfm);
 
-export { extractRawLinks, findLinkSpans, findRawLinkSpans, findWikilinkSpans, type PositionedLink } from "./link-spans";
+export { extractRawLinks, findLinkSpans, findWikilinkSpans, type PositionedLink } from "./link-spans";
 
 const TIMESTAMP = "tag:yaml.org,2002:timestamp";
 /** js-yaml's own type for dates. Its typings leave out the list that holds it. */
@@ -49,6 +51,22 @@ const FRONTMATTER_SCHEMA = new yaml.Schema({
 
 const newlines = (text: string): number => text.split("\n").length - 1;
 
+/** A note's frontmatter: what it takes in `content`, fences and the blank lines around them included, and what is between. */
+export function frontmatterBlock(content: string): { readonly block: string; readonly fence: "---" | "+++"; readonly source: string } | undefined {
+  const opening = FRONTMATTER_OPEN_REGEX.exec(content);
+  if (!opening) return undefined;
+  const fence = opening[1] as "---" | "+++";
+  const from = opening[0].length;
+  const closing = FRONTMATTER_CLOSE[fence];
+  closing.lastIndex = from;
+  const close = closing.exec(content);
+  if (close) return { block: content.slice(0, closing.lastIndex), fence, source: content.slice(from, close.index) };
+  // With only blank lines in it, the last of those stands before the closing fence.
+  closing.lastIndex = content.lastIndexOf("\n", from - 1) - (content[from - 2] === "\r" ? 1 : 0);
+  const empty = newlines(opening[0]) > 1 ? closing.exec(content) : null;
+  return empty ? { block: content.slice(0, empty.index + empty[0].length), fence, source: "" } : undefined;
+}
+
 /**
  * The line of a note, from 1, that its frontmatter's parser stopped at; undefined for an error that names none. YAML
  * counts from 0 and TOML from 1, both below the opening fence and the blank lines after it. YAML doesn't see the lines
@@ -56,21 +74,21 @@ const newlines = (text: string): number => text.split("\n").length - 1;
  */
 export function frontmatterErrorLine(content: string, error: unknown): number | undefined {
   const { mark, line } = error as { readonly mark?: { readonly line: number; readonly position: number }; readonly line?: number };
-  const block = FRONTMATTER_BLOCK_REGEX.exec(content);
+  const block = frontmatterBlock(content);
   if (!block || (!mark && line === undefined)) return undefined;
   let below = mark ? mark.line : line! - 1;
   // How many characters the stand-ins for the tags so far are shorter than the tags.
   let shorter = 0;
-  for (const tag of mark ? block[2]!.matchAll(TEMPLATER_TAG_REGEX) : []) {
-    if (tag.index - shorter >= mark!.position) break;
-    below += newlines(tag[0]);
-    shorter += tag[0].length - TEMPLATER_STAND_IN.length;
+  for (const { start, end } of mark ? markedSpans(block.source, TEMPLATER_TAG) : []) {
+    if (start - shorter >= mark!.position) break;
+    below += newlines(block.source.slice(start, end));
+    shorter += end - start - TEMPLATER_STAND_IN.length;
   }
   return newlines(FRONTMATTER_OPEN_REGEX.exec(content)![0]) + below + 1;
 }
 
 function sanitizeFrontmatterSource(frontmatterSource: string): string {
-  return frontmatterSource.replace(TEMPLATER_TAG_REGEX, TEMPLATER_STAND_IN);
+  return replaceSpans(frontmatterSource, markedSpans(frontmatterSource, TEMPLATER_TAG), () => TEMPLATER_STAND_IN);
 }
 
 /**
@@ -80,13 +98,13 @@ function sanitizeFrontmatterSource(frontmatterSource: string): string {
 export const extractFrontmatter = (
   content: string,
 ): { frontmatter?: Record<string, unknown>; bodyMarkdown: string } => {
-  const frontmatterMatch = FRONTMATTER_BLOCK_REGEX.exec(content);
-  if (!frontmatterMatch) {
+  const found = frontmatterBlock(content);
+  if (!found) {
     if (FRONTMATTER_OPEN_REGEX.test(content)) throw new Error("Unterminated frontmatter");
     return { frontmatter: undefined, bodyMarkdown: content };
   }
 
-  const [block, fence, source] = frontmatterMatch as unknown as [string, string, string];
+  const { block, fence, source } = found;
   const parsed: unknown = fence === "+++"
     ? parseToml(source)
     // The whole block: a stray line such as `----` is an error, never the end, or a `private: true` below it is lost.
@@ -97,21 +115,22 @@ export const extractFrontmatter = (
   return { frontmatter: frontmatter as Record<string, unknown>, bodyMarkdown: content.slice(block.length) };
 };
 
+/** `[[target|label]]`, or its embed, in text without markup. */
+const WIKILINK_WORDS = /!?\[\[((?:(?!\[\[)[^\]|])*)(?:\|((?:(?!\[\[)[^\]])*))?\]\]/g;
+
 export const stripMarkdownToText = (markdown: string): string =>
-  markdown
-    .replace(/<!--[\s\S]*?-->/g, " ")
+  replaceSpans(markdown, markedSpans(markdown, ["<!--", "-->"]), () => " ")
+    // One that nothing closes hides the rest of the page.
+    .replace(/^ {0,3}<!--[\s\S]*/m, " ")
     .replace(/%%[\s\S]*?%%/g, " ")
-    .replace(/<[^>]+>/g, " ")
+    .replace(/<[^<>]+>/g, " ")
     .replace(/^#{1,6}\s+.*$/gm, "")
     .replace(/```[\s\S]*?```/g, "")
     .replace(/`[^`]+`/g, "")
-    .replace(/(?<!\\)\[\^[^\]\s]+\]:?/g, "")
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(
-      /!?\[\[([^\]|]*?)(?:\|([^\]]*))?\]\]/g,
-      (_m, _target, label) => label ?? _target,
-    )
+    .replace(/(?<!\\)\[\^[^[\]\s]+\]:?/g, "")
+    .replace(/!\[[^[\]]*\]\((?:(?!\]\()[^)])*\)/g, " ")
+    .replace(/!?\[([^[\]]*)\]\((?:(?!\]\()[^)])*\)/g, "$1")
+    .replace(WIKILINK_WORDS, (_match, target: string, label?: string) => label ?? target)
     .replace(/[#>*_~|-]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -123,10 +142,10 @@ const sentenceSegmenter = new Intl.Segmenter("en", { granularity: "sentence" });
 /** The first paragraph's text: top-level prose first, else one in a list or callout, else a table's cells. */
 function firstParagraph(markdown: string): string {
   // GFM, so tables and footnotes are what they are instead of prose with marks in it.
-  const shown = markdown.replace(/<!--[\s\S]*?-->|%%[\s\S]*?%%/g, " ");
+  const shown = replaceSpans(markdown, markedSpans(markdown, ["<!--", "-->"], ["%%", "%%"]), () => " ");
   // An embed shows a file, so it gives a description no words. Tags keep both inline: `1. Setup` would start a list.
   const written = replaceEmbeds(mediaEmbeds(shown), () => "<a></a>");
-  const source = findWikilinkSpans(written).reduceRight((text, link) => `${text.slice(0, link.start)}<a>${wikilinkLabel(link)}</a>${text.slice(link.end)}`, written);
+  const source = replaceSpans(written, findWikilinkSpans(written), (_raw, link) => `<a>${wikilinkLabel(link)}</a>`);
   const tree = gfmParser.parse(source);
   // `toString` drops a hard break, which would join the sentences on either side of it.
   visit(tree, "break", (_node, index, parent) => {
@@ -135,7 +154,7 @@ function firstParagraph(markdown: string): string {
   // A mark whose footnote is missing is no footnote to the parser, and still no word. An escaped one is text.
   visit(tree, "text", (node) => {
     if (source.slice(node.position?.start.offset, node.position?.end.offset).includes("\\[^")) return;
-    node.value = node.value.replace(/\[\^[^\]\s]+\]/g, "");
+    node.value = node.value.replace(/\[\^[^[\]\s]+\]/g, "");
   });
   const text = (node: Parameters<typeof toString>[0]) => toString(node, { includeHtml: false, includeImageAlt: false })
     .replace(/^\[![\w-]+\][+-]?/, "")
@@ -149,7 +168,7 @@ function firstParagraph(markdown: string): string {
   });
   const topLevel = tree.children.find((node) => node.type === "paragraph" && text(node));
   const words = (topLevel && text(topLevel)) || paragraphs.find(Boolean) || cells.filter(Boolean).join(" ");
-  return words || stripMarkdownToText(written.replace(/^\[\^[^\]]+\]:.*$|\[\^[^\]]+\]/gm, ""));
+  return words || stripMarkdownToText(written.replace(/^\[\^[^[\]]+\]:.*$|\[\^[^[\]]+\]/gm, ""));
 }
 
 /** A note's description from its first paragraph, cut at a sentence boundary. */
@@ -216,13 +235,12 @@ export function noteHeadings(markdown: string, embed: (inner: string) => string,
   const sources = new Map<number, string>();
   const [named, ids] = [new GithubSlugger(), new GithubSlugger()];
   visit(markdownParser.parse(maskHiddenComments(markdown, executable)), "heading", (node) => {
-    const words = oneSpaced(toString(node).replace(/!?\[\[([^\]|]*?)(?:\|([^\]]*))?\]\]/g, (_match, target: string, label?: string) => label ?? target));
+    const words = oneSpaced(toString(node).replace(WIKILINK_WORDS, (_match, target: string, label?: string) => label ?? target));
     if (words) sources.set(node.position!.start.line, named.slug(words));
   });
   // Comments and links become what the page has for them, on as many lines, so that a comment leaves its place.
-  const visible = hiddenCommentSpans(markdown, executable).reduceRight((text, { start, end }) =>
-    `${text.slice(0, start)}<!--${text.slice(start, end).replace(/[^\n]/g, "")}-->${text.slice(end)}`, markdown);
-  const linked = findWikilinkSpans(visible).reduceRight((text, link) => text.slice(0, link.start) + `<a>${linkLabelHtml(link)}</a>` + text.slice(link.end), visible);
+  const visible = replaceSpans(markdown, hiddenCommentSpans(markdown, executable), (comment) => `<!--${comment.replace(/[^\n]/g, "")}-->`);
+  const linked = replaceSpans(visible, findWikilinkSpans(visible), (_raw, link) => `<a>${linkLabelHtml(link)}</a>`);
   // An embed may take more lines than its source: which line each one is on, and how many it adds.
   const added: { readonly line: number; readonly lines: number }[] = [];
   let shown = "";
@@ -276,7 +294,9 @@ export function sectionMarkdown(markdown: string, headings: readonly NoteHeading
   const definitions = new Map<string, { readonly text: string; readonly refersTo: readonly string[] }>();
   const visible = maskHiddenComments(markdown, executable);
   visit(gfmParser.parse(visible), (node) => {
-    const { start, end: until } = node.position!;
+    // An address that only our own GFM step links, as in `（www.a.com）`, has no place in the source.
+    if (!node.position) return;
+    const { start, end: until } = node.position;
     const inside = start.line > heading.line && (end === undefined || start.line <= end);
     const name = referenceName(node);
     if (inside && name) used.add(name);

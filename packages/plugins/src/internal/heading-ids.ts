@@ -5,7 +5,7 @@ import { toString } from "hast-util-to-string";
 
 const HEADING = /^h[1-6]$/;
 /** A `div`'s tags in raw HTML, which an `.svx` note's tree keeps as text. */
-const DIV_TAGS = /<(\/?)div\b([^>]*)>/gi;
+const DIV_TAGS = /<(\/?)div\b((?:(?!<\/?div\b)[^>])*)>/gi;
 
 const isEmbed = (classes: unknown): boolean => /(?:^|\s)svartz-embed(?:\s|$)/.test(Array.isArray(classes) ? classes.join(" ") : String(classes ?? ""));
 

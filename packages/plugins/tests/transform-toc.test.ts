@@ -249,3 +249,10 @@ it("keeps quotes and ampersands in the address of a file that an embedded note l
   const link = (await elements("Home.md")).find((element) => element.tagName === "a" && toText(element) === "Find budget")!;
   expect(link.properties).toEqual({ href: '../manual.pdf#search="budget"&copy' });
 });
+
+it("links the inner one of two wikilinks when only that one is closed", async () => {
+  const { elements } = await build([note("Home.md", "See [[Report [[Dawn]] and ![[Report ![[Dawn]]"), note("Report.md", "R"), note("Dawn.md", "Won.")]);
+  const home = await elements("Home.md");
+  expect(home.filter(({ tagName }) => tagName === "a").map(({ properties }) => properties.href)).toEqual(["../dawn/", "../dawn/"]);
+  expect(toText(home[0]!)).toContain("[[Report Dawn");
+});

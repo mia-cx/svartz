@@ -12,6 +12,7 @@ import { resolveConfig } from "@svartz/config";
 import { getCompilerContributions, runStages, type PluginContext } from "@svartz/core";
 import { citations, createCorePlugins, roamFlavoredMarkdown } from "@svartz/plugins";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { mayReadNotes } from "../src/cache";
 import { history } from "../src/index";
 
 // Svartz's own code, by content, as the version cache keys it: a test changes it to stand for a new release.
@@ -440,6 +441,14 @@ describe("the version cache", () => {
     } finally {
       software.fingerprint = "svartz-1";
     }
+  });
+
+  // Proves the key of a cached version counts other notes' text whenever its links may read it, brackets in a path included.
+  it.each([
+    ["[[Other#Costs]]", true], ["[costs](Other.md#costs)", true], ["[costs](<Other (draft).md#Costs>)", true], ['<a href="Other.md#costs">costs</a>', true], ["![[Other]]", true],
+    ["# Costs\n\n[[Other]] and [other](Other.md)", false], ["# Costs\n\nPlain text.", false],
+  ])("knows whether %s may read another note", (markdown, reads) => {
+    expect(mayReadNotes(markdown)).toBe(reads);
   });
 
   // Proves an older version's link to a heading follows the heading, whose id only the other note's text says.

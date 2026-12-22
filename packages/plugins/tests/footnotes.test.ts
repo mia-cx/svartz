@@ -105,3 +105,15 @@ it("leaves a copied mark alone on a page with embedded footnotes", async () => {
   const { elements } = await build([note("Report.md", `${copied}\n\n![[Other]]`), note("Other.md", OTHER)]);
   expect(toText((await elements("Report.md")).find(({ properties }) => properties.id === "copied")!)).toBe("9");
 });
+
+// Proves one odd address in a note doesn't stop the site: only our own step links it, so it has no place in the source.
+it("shows a section of a note with a bare address in full-width brackets", async () => {
+  const { elements } = await build([note("Report.md", "![[Other#Costs]]"), note("Other.md", "## Costs\n\nIt cost（www.a.com）much.[^1]\n\n## Later\n\n（www.b.com）\n\n[^1]: See（www.c.com）.")]);
+  expect(footnotes(await elements("Report.md")).marks).toEqual(["[1] See（www.c.com）."]);
+});
+
+it("numbers a mark in an embedded HTML table by a name with an accent", async () => {
+  const table = '<table><tbody>\n<tr><td>9<sup><a href="#user-content-fn-café">[1]</a></sup></td></tr></tbody>\n</table>\n\nNotes: [^café]\n\n[^café]: Why';
+  const { elements } = await build([note("Report.md", "Ours.[^1]\n\n![[Other]]\n\n[^1]: Our source."), note("Other.md", table)]);
+  expect((await elements("Report.md")).filter(({ tagName }) => tagName === "a").map(toText)).toContain("[2]");
+});

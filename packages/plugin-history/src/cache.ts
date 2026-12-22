@@ -83,14 +83,16 @@ export function fileFingerprints(ctx: PluginContext): Map<string, FileFingerprin
   }]));
 }
 
-/** A link with a `#section`: a wikilink, a Markdown link, or one in HTML. */
-const SECTION_LINK = /\[\[[^\]]*#|\]\([^)]*#|\shref\s*=[^>]*#/i;
+/** How a link starts: a wikilink, a Markdown link, or one in HTML. */
+const LINK = /\[\[|\]\(|\shref\s*=/i;
+/** A `#` that starts no line, so perhaps a link's `#section`. */
+const INNER_HASH = /[^\n#]#/;
 
 /**
  * Whether `markdown`'s compile may read another note's source: to embed it, as Obsidian's `![[…]]` and any `{{…}}` a
  * plugin might expand do, or to find the heading a link names. Saying yes when unsure only compiles a version again.
  */
-export const mayReadNotes = (markdown: string) => markdown.includes("![[") || markdown.includes("{{") || SECTION_LINK.test(markdown);
+export const mayReadNotes = (markdown: string) => markdown.includes("![[") || markdown.includes("{{") || (LINK.test(markdown) && INNER_HASH.test(markdown));
 
 /**
  * The key of one version: the build's fingerprint, every published file but the note's own (with their sources when

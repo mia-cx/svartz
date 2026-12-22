@@ -213,6 +213,7 @@ describe("wikilinks with formatting in their label", () => {
     // Neither a link nor a picture fits in a link's label.
     "[[Dawn|see [the *raid*](https://example.com)]]", "[[Dawn|![a](b.png) raid]]",
     // Emphasis that starts inside and ends outside belongs to neither.
+    "[[Dawn [[",
     "[[Dawn|the *raid]] ends*", "[[Dawn|the *[[raid* x]]",
   ])("finds none in %s", (markdown) => {
     expect(extractRawLinks(markdown)).toEqual([]);
@@ -290,6 +291,10 @@ describe("extractDescription", () => {
   ])("$name", ({ markdown, description }) => {
     expect(extractDescription(markdown)).toBe(description);
   });
+});
+
+it("keeps the words after a loose < in the search text, and none of a comment", () => {
+  expect(stripMarkdownToText("Wide < 800 px <b>or</b> more. <!-- a --> b\n\n<!-- never closed <i>c</i> d")).toBe("Wide < 800 px or more. b");
 });
 
 it("leaves footnote marks out of the search text, and keeps the footnotes", () => {
