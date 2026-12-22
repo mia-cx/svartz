@@ -38,10 +38,11 @@ const ENTRIES = [
 	entry('Mia.md', {})
 ];
 
-const forms = (fieldKinds: RegisteredFieldKind[] = []) => {
-	const all = ENTRIES.map(({ href }) => href);
+const forms = (fieldKinds: RegisteredFieldKind[] = [], more: readonly IndexEntry[] = []) => {
+	const entries = [...ENTRIES, ...more];
+	const all = entries.map(({ href }) => href);
 	const routes = { mountPath: '', notes: all, redirects: {}, tags: [], folders: [], feed: [], theme: [], all };
-	const index = { version: '1.0.0', entries: ENTRIES, graph: {}, backlinks: {}, search: [], tags: [], folders: [], routes, assets: [] };
+	const index = { version: '1.0.0', entries, graph: {}, backlinks: {}, search: [], tags: [], folders: [], routes, assets: [] };
 	return pageForms({ vault: createVaultView(index, 'wiki', '', fieldKinds), themeConfig: {} });
 };
 const spot = {
@@ -91,6 +92,24 @@ it('gives each kind the input that fits it', async () => {
 	const pages = fields.flatMap(({ input }) => (input.type === 'page' ? [[input.several, input.suggested && [...input.suggested]]] : []));
 	expect(pages).toEqual([[false, ['Osu.md', 'Rainbow.md']], [true, undefined]]);
 	expect(fields.map(({ problem }) => problem('nowhere')).filter(Boolean)).toContain('Expected a spot, got "nowhere".');
+});
+
+it("gives a field its type's hint, in records too, before what its kind says of itself", async () => {
+	const { fields } = await forms([{ plugin: 'atlas', kind: spot }], [
+		entry('types/Mural.md', {
+			defines: 'mural',
+			extends: 'artwork',
+			fields: {
+				...{ image: { hint: 'Zoom in first' }, pixels: { hint: 'Without the frame' }, spot: { hint: 'Where it hangs' }, note: false },
+				moves: { hint: 'Oldest first', fields: { on: { hint: 'The day it arrived' } } }
+			}
+		})
+	]);
+	const hinted = (all: readonly FormField[]): unknown[] => all.flatMap(({ name, hint, input }) => [...(hint ? [[name, hint]] : []), ...(input.type === 'records' ? hinted(input.fields) : [])]);
+	const mural = fields({ type: 'mural' })!;
+	expect(hinted(mural)).toEqual([['image', 'Zoom in first'], ['pixels', 'Without the frame'], ['spot', 'Where it hangs'], ['moves', 'Oldest first'], ['on', 'The day it arrived']]);
+	expect(mural.map(({ name }) => name)).not.toContain('note');
+	expect(hinted(fields({ type: 'artwork' })!)).toEqual([['image', 'The web address of an image'], ['spot', 'A spot on the map']]);
 });
 
 describe("a plugin's own input", () => {

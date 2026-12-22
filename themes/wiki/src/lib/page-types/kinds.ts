@@ -285,10 +285,13 @@ export interface FieldRecord {
 /** A repeated group: a list of small records, each with typed fields of its own. */
 const records: FieldKind<readonly FieldRecord[], RecordSettings> = {
 	name: 'records',
-	settings: ({ fields }, { inherited, readFields }) =>
-		isRecord(fields) && !isEmpty(fields)
-			? ok(readFields(fields, inherited?.fields))
-			: { ok: false, problem: 'records need `fields`, such as { date: { kind: date } }' },
+	settings({ fields }, { inherited, readFields }) {
+		const settings = isRecord(fields) && !isEmpty(fields) ? readFields(fields, inherited?.fields) : undefined;
+		if (settings?.fields.length) return ok(settings);
+		// An entry without fields has nothing to fill in.
+		if (settings && inherited) return { ok: false, problem: 'leaves out every field of its records; to leave out all of it, set it to `false` instead' };
+		return { ok: false, problem: 'records need `fields`, such as { date: { kind: date } }' };
+	},
 	describe: () => 'A list of records, each with:',
 	parse(raw, { read }) {
 		if (!Array.isArray(raw) && !isRecord(raw)) return expected('a list of records, each with its own fields', raw);
