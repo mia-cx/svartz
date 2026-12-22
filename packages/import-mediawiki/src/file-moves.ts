@@ -285,9 +285,11 @@ export class FileMove {
     return [...files].map(([name, { reason, pages }]) => ({ name: this.job.clean(name), reason, notes: [...pages].flatMap((page) => noteOf(page) ?? []) }));
   }
 
-  /** Every version this import or an earlier one placed. */
-  allPlaced(): PlacedFile[] {
-    return [...this.placed.values()];
+  /** Every version this import or an earlier one placed, and whether it's among `finished`, what finished imports did. */
+  allPlaced(finished: readonly RecordedFile[] = []): (PlacedFile & { readonly isCredited: boolean })[] {
+    // By file and time, since somebody may have uploaded the same picture again.
+    const credited = new Set(finished.map(({ name, at }) => versionKey(this.files.find(name)?.name ?? name, at)));
+    return [...this.placed].map(([key, placed]) => ({ ...placed, isCredited: credited.has(key) }));
   }
 
   /** The versions placed since the last call that no commit has recorded yet. */
@@ -305,8 +307,8 @@ export interface FilesInput {
   readonly notes: readonly { readonly page: number; readonly text: string }[];
   /** What earlier imports placed. */
   readonly recorded: readonly RecordedFile[];
-  /** Whether the import is only of some articles, whose files alone it may touch then. */
-  readonly isPartial: boolean;
+  /** For an import of some articles: every text they had here. It touches none but the files those show. */
+  readonly within?: readonly string[];
 }
 
 const MEDIA_NAMES = /media:([0-9a-f]{64}\.[a-z0-9]+)/g;
@@ -316,7 +318,7 @@ const MEDIA_NAMES = /media:([0-9a-f]{64}\.[a-z0-9]+)/g;
  * is written anywhere yet. It stops at a file that has somebody's address in its name: the record of it in a commit
  * would have to go without, and the next import wouldn't find the file by it.
  */
-export const planFiles = (job: FileJob, { texts, notes, recorded: written, isPartial }: FilesInput) =>
+export const planFiles = (job: FileJob, { texts, notes, recorded: written, within }: FilesInput) =>
   Effect.gen(function* () {
     const uses = texts.map(({ text }) => job.places.in(text));
     const files = yield* readFiles(job.wiki, [...uses.flat().map(({ name }) => name), ...written.map(({ name }) => name)]);
@@ -358,6 +360,7 @@ export const planFiles = (job: FileJob, { texts, notes, recorded: written, isPar
         }
       }
     }
+    const touched = within && new Set(within.flatMap((text) => [...text.matchAll(MEDIA_NAMES)].map(([, name]) => name!)));
     const lost = new Map<string, { reason: string; pages: Set<number> }>();
     const lose = (name: string, reason: string, pages: Iterable<number> = []) =>
       lost.set(name, { reason, pages: new Set([...lost.get(name)?.pages ?? [], ...pages]) });
@@ -366,7 +369,7 @@ export const planFiles = (job: FileJob, { texts, notes, recorded: written, isPar
     }
     for (const { name, at, reference } of recorded) {
       const shownBy = showing.get(mediaName(reference));
-      if (isPartial && !shownBy) continue;
+      if (touched && !touched.has(mediaName(reference))) continue;
       const file = files.find(name);
       const version = file?.versions.find((candidate) => candidate.at.getTime() === at.getTime());
       if (!file || !version) {
@@ -375,12 +378,13 @@ export const planFiles = (job: FileJob, { texts, notes, recorded: written, isPar
       }
       want(file, version);
       const newer = file.versions.filter((candidate) => candidate.at > at);
-      // The note may show a later one by now, or the same picture under another name, which didn't change.
-      const isLast = !recorded.some((other) => other.name === name && other.at > at);
+      // The same picture may be here under another name, which didn't change.
       const hasTwin = recorded.some((other) => other.name !== name && mediaName(other.reference) === mediaName(reference));
-      if (newer.length === 0 || !isLast || hasTwin) continue;
+      if (newer.length === 0 || hasTwin) continue;
+      // Notes can be behind one another: an import of some articles leaves the rest.
+      const later = recorded.filter((other) => other.name === name && other.at > at).map((other) => mediaName(other.reference));
       for (const note of notes) {
-        if (!note.text.includes(mediaName(reference))) continue;
+        if (!note.text.includes(mediaName(reference)) || later.some((other) => note.text.includes(other))) continue;
         // It stays as it is until the article's first new edit.
         const until = nextOf.get(note.page) ?? Infinity;
         for (const each of newer) if (each.at.getTime() < until) update(file, each, note.page);

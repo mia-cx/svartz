@@ -301,6 +301,31 @@ it("changes only the articles asked for, whatever else got a new file", async ()
   expect(await note("Lyon")).toContain(media("b2"));
 });
 
+it("brings a shared file's new version to every note in the end, though only one was asked for first", async () => {
+  const uploads = { "Map.png": [upload(1, "first")] };
+  const { run, note } = await setUp({ uploads, edits: [edit(1, "Paris", 2, figure("Map.png")), edit(2, "Lyon", 2, figure("Map.png"))] });
+  const { site } = storage();
+  await run({ files: site });
+  uploads["Map.png"].push(upload(5, "second"));
+  await run({ files: site, only: ["Lyon"] });
+  expect(await note("Paris")).toContain(media("first"));
+  await run({ files: site });
+  expect([await note("Paris"), await note("Lyon")]).toEqual([expect.stringContaining(media("second")), expect.stringContaining(media("second"))]);
+});
+
+it("stores again what only older texts of the article asked for show, and nothing of others", async () => {
+  const names = ["Shared.png", "Old.png", "New.png", "Other.png"];
+  const { run } = await setUp({
+    uploads: Object.fromEntries(names.map((name) => [name, [upload(1, name)]])),
+    // Another article was the first to show the shared one.
+    edits: [edit(2, "Lyon", 2, `${figure("Shared.png")}${figure("Other.png")}`), edit(1, "Paris", 3, `${figure("Shared.png")}${figure("Old.png")}`), edit(1, "Paris", 4, figure("New.png"))],
+  });
+  await run({ files: storage().site });
+  const empty = storage();
+  await run({ files: empty.site, only: ["Paris"] });
+  expect(empty.sent.sort()).toEqual(["New.png", "Old.png", "Shared.png"]);
+});
+
 it("leaves words alone that look like something of the importer's own", async () => {
   const { run, note } = await setUp({ uploads: { "A.png": [upload(1, "a")] }, edits: [edit(1, "Paris", 2, `${figure("A.png")}<p>See <code>svartz-file:0</code></p>`)] });
   await run({ files: storage().site });
@@ -319,6 +344,21 @@ it("stops a download that's larger than the wiki says", async () => {
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/endless`;
   await expect(fetchPublic(url, { headers: {}, signal: AbortSignal.timeout(5000) }, new URL(url).host, 1000)).rejects.toThrow(/larger/);
   expect(sent).toBeLessThan(20 * 1024 * 1024);
+});
+
+it("takes no file larger than the wiki says by a little, and still reads a longer answer that says why there's none", async () => {
+  const site = storage();
+  let isBusy = true;
+  const { run, downloads } = await setUp({
+    uploads: { "A.png": [upload(1, "a", { size: 1 })], "B.png": [upload(1, "bb", { size: 1 })] }, edits: [edit(1, "Paris", 2, `${figure("A.png")}${figure("B.png")}`)],
+    intercept: ({ path: wanted }) => {
+      if (!wanted.endsWith("A.png") || !isBusy) return undefined;
+      isBusy = false;
+      return { status: 503, headers: { "retry-after": "0" }, body: "Busy. ".repeat(100) };
+    },
+  });
+  await run({ files: site.site });
+  expect([site.sent, downloads()]).toEqual([["a"], ["A.png", "A.png", "B.png"]]);
 });
 
 it("knows what a held file held in a version past what the wiki lists at once", async () => {
@@ -414,6 +454,19 @@ it("adds an article that shows a credited file later to its credit, as somebody 
   const credits = await note("File credits");
   expect(credits).toMatch(/\n- \[A\.png\]\S+ by Ada, 2026-03-01\. Hers\. Shown in \[\[Lyon\]\]\.\n/);
   expect(credits).toMatch(/\n- \[B\.png\]\S+ by Grace, 2026-03-01\. Shown in \[\[Paris\]\], \[\[Lyon\]\]\.\n$/);
+});
+
+it("credits somebody who uploaded the same picture again", async () => {
+  const uploads = { "Map.png": [upload(1, "same")] };
+  const { run, note, git } = await setUp({ uploads, edits: [edit(1, "Paris", 2, figure("Map.png"))] });
+  const { site } = storage();
+  await run({ files: site });
+  uploads["Map.png"].push(upload(5, "same", { user: "Linus" }));
+  await run({ files: site });
+  expect(await note("File credits")).toMatch(/\n- \[Map\.png\]\S+ by Grace, 2026-03-01\. Shown in \[\[Paris\]\]\.\n- \[Map\.png\]\S+ by Linus, 2026-03-05\. Shown in \[\[Paris\]\]\.\n$/);
+  const head = await git("rev-parse", "HEAD");
+  await run({ files: site });
+  expect(await git("rev-parse", "HEAD")).toBe(head);
 });
 
 it("brings files with the current text alone too, each in its newest version", async () => {

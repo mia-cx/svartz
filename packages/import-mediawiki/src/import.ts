@@ -232,7 +232,7 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
     let move: FileMove | undefined;
     if (files) {
       move = yield* planFiles(files, {
-        texts: converted.map(({ note, article }) => ({ page: note.page.id, time: Infinity, text: article.markdown })), recorded: [], isPartial: only.length > 0,
+        texts: converted.map(({ note, article }) => ({ page: note.page.id, time: Infinity, text: article.markdown })), recorded: [],
         // Files don't say which of the wiki's they are here, so the most this can do is notice that some are gone.
         notes: existing.map((note) => ({ page: note.page.id, text: new Map(present).get(imported.fileOf({ id: note.page.id, title: note.wikiTitle })!)! })),
       });
@@ -266,8 +266,8 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
     const placed = move?.allPlaced() ?? [];
     if (placed.length > 0) {
       const own = imported.own.get(FILE_NOTE)?.[0];
-      const shownIn = (reference: string) => arrived.filter(({ article }) => article.markdown.includes(reference.replace(/#.*$/, ""))).map(({ note }) => ({ path: note.path, title: noteTitle(note) }));
-      const credits = writeFileCredits(wiki, placed, new Set(), shownIn, new Map(present).get(own ?? ""));
+      const shownIn = ({ reference }: { readonly reference: string }) => arrived.filter(({ article }) => article.markdown.includes(reference.replace(/#.*$/, ""))).map(({ note }) => ({ path: note.path, title: noteTitle(note) }));
+      const credits = writeFileCredits(wiki, placed, shownIn, new Map(present).get(own ?? ""));
       yield* writeOwnNote(options.vault, FILE_NOTE, own, gate.content(credits, own ?? `${FILE_NOTE}.md`));
     }
     const noteOf = (page: number) => [...arrived.map(({ note }) => note), ...existing].find((note) => note.page.id === page);

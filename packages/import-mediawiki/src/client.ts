@@ -20,8 +20,6 @@ const MAX_PAUSE_SECONDS = 120;
 const REQUEST_TIMEOUT = "60 seconds";
 /** A video takes longer than a page. */
 const FILE_TIMEOUT = "10 minutes";
-/** An answer in place of a file, such as one that asks to wait, may be longer than the file. */
-const LONGEST_ERROR = 64 * 1024;
 /** The most titles the API takes in one request from an anonymous client. */
 export const TITLES_PER_REQUEST = 50;
 
@@ -296,7 +294,7 @@ const request = (url: string, submission?: Submission) =>
 
 /** A file's bytes, of which there are at most `most`, from the wiki itself or the public internet. */
 export const readBytes = (wiki: Wiki, url: string, most: number) =>
-  requestBody((address, init) => fetchPublic(address, init, new URL(wiki.api).host, Math.max(most, LONGEST_ERROR)), url, async (response) => new Uint8Array(await response.arrayBuffer()), FILE_TIMEOUT).pipe(Effect.map(({ body }) => body));
+  requestBody((address, init) => fetchPublic(address, init, new URL(wiki.api).host, most), url, async (response) => new Uint8Array(await response.arrayBuffer()), FILE_TIMEOUT).pipe(Effect.map(({ body }) => body));
 
 const callApi = (api: string, parameters: Record<string, string>): Effect.Effect<ApiAnswer, WikiRequestFailed> =>
   Effect.gen(function* () {

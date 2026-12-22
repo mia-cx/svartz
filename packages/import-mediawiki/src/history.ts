@@ -19,7 +19,7 @@ import { asFiles, merged, NoteBook, type NoteChange } from "./notebook";
 import { noteTitle, readNote, tagsOf, writeNote, type ImportedNotes } from "./notes";
 import { FILE_NOTE, LICENCE_NOTE, planVault, type Note, type Plan } from "./plan";
 import { wikiOrigin, writeLicence, type FileOutcome, type HistoryCounts, type LocalChange } from "./report";
-import { CommitWriter, dropProgress, findProgress, finish, type FileChange, type JobName, type Repository } from "./repository";
+import { CommitWriter, dropProgress, findProgress, finish, readBlobs, type FileChange, type JobName, type Repository } from "./repository";
 import { comparePages, readVault, type Vault } from "./vault";
 
 /** Part of what names an import's progress, with the mapping, what the wiki hides and how many addresses it knows: under more of any, it starts over. A new number keeps commits of another format from being gone on from. */
@@ -181,7 +181,8 @@ export const importHistory = (job: HistoryJob) =>
           return content ? [{ page, time, text: "redirectTo" in content ? "" : content.markdown }] : [];
         }),
         notes: untouched.filter(([page]) => job.only.length === 0 || asked.has(page)).map(([page, file]) => ({ page, text: vault.texts.get(file)! })),
-        recorded: vault.ledger.files, isPartial: job.only.length > 0,
+        recorded: vault.ledger.files,
+        within: job.only.length === 0 ? undefined : yield* readBlobs(repository, [...asked].flatMap((page) => vault.ledger.texts.get(page) ?? [])),
       });
       if (!(yield* job.accept(now.plan, total, move.offer))) return undefined;
       yield* dropProgress(repository, name, from);
@@ -295,15 +296,15 @@ export const importHistory = (job: HistoryJob) =>
       if (isMissingLicence) {
         yield* commit("Credit the source wiki", undefined, [], [{ file: now.plan.freeFile(LICENCE_NOTE, isTaken), content: writeLicence(wiki, job.date, true) }]);
       }
-      const placed = move?.allPlaced() ?? [];
+      const placed = move?.allPlaced(before.ledger.files) ?? [];
       if (placed.length > 0) {
         const file = vault.imported.own.get(FILE_NOTE)?.[0] ?? now.plan.freeFile(FILE_NOTE, isTaken);
         const last = vault.texts.get(file);
         // The branch as it was says which notes a finished import has credited. After that, a credit is whoever's who edits it.
-        const shownIn = (reference: string) => [...book.notes.values()]
-          .filter(({ file: note, content }) => content.body.includes(reference.replace(/#.*$/, "")) && !before.texts.get(note)?.includes(reference.replace(/#.*$/, "")))
+        const shownIn = ({ reference, isCredited }: (typeof placed)[number]) => [...book.notes.values()]
+          .filter(({ file: note, content }) => content.body.includes(reference.replace(/#.*$/, "")) && !(isCredited && before.texts.get(note)?.includes(reference.replace(/#.*$/, ""))))
           .map(({ file: note, content }) => ({ path: note.replace(/\.[^./]+$/, ""), title: content.title }));
-        const content = writeFileCredits(wiki, placed, new Set(before.ledger.files.map(({ reference }) => reference)), shownIn, last);
+        const content = writeFileCredits(wiki, placed, shownIn, last);
         if (content !== last) yield* commit("Credit the files' uploaders", undefined, [], [{ file, content }]);
       }
     });

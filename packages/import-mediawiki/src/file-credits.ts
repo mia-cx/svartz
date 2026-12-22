@@ -15,6 +15,8 @@ export interface ShowingNote {
   readonly title?: string;
 }
 
+type CreditedFile = PlacedFile & { readonly isCredited: boolean };
+
 const linkTo = ({ path, title }: ShowingNote) => `[[${path}${title === undefined || /[[\]|]/.test(title) ? "" : `|${title}`}]]`;
 
 /** A credit's parts: who made the file and its terms, and before that what tells its line from any other. */
@@ -35,20 +37,20 @@ function withLinks(line: string, notes: readonly ShowingNote[]): string {
 /**
  * The note with a credit for each of `placed`. `last` is what it says by now: its lines stay as they are, whoever wrote
  * them, since the wiki may not have the files any more. They only get the articles that show the file since, which
- * `shownIn` gives. A file among `credited`, by reference, had its line before: when somebody took that out, only an
- * article that newly shows the file brings it back.
+ * `shownIn` gives. One that `isCredited` had its line before: when somebody took that out, only an article that newly
+ * shows the file brings it back.
  */
-export function writeFileCredits(wiki: Wiki, placed: readonly PlacedFile[], credited: ReadonlySet<string>, shownIn: (reference: string) => readonly ShowingNote[], last?: string): string {
+export function writeFileCredits(wiki: Wiki, placed: readonly CreditedFile[], shownIn: (file: CreditedFile) => readonly ShowingNote[], last?: string): string {
   const host = new URL(wiki.articleUrl).hostname;
   const lines = last?.replace(/\n+$/, "").split("\n") ?? [];
   const added = new Map<string, string>();
   for (const each of placed) {
-    const { link, date, name, text } = creditOf(each, host), notes = shownIn(each.reference);
+    const { link, date, name, text } = creditOf(each, host), notes = shownIn(each);
     const own = lines.map((line, index) => ({ line, index })).filter(({ line }) => line.includes(link));
     // The same person may have uploaded two versions on one day, and somebody may have corrected the name or the date.
-    const known = own.find(({ line }) => line.includes(date) && line.includes(name)) ?? (credited.has(each.reference) ? own.find(({ line }) => line.includes(date)) ?? own[0] : undefined);
+    const known = own.find(({ line }) => line.includes(date) && line.includes(name)) ?? (each.isCredited ? own.find(({ line }) => line.includes(date)) ?? own[0] : undefined);
     if (known) lines[known.index] = withLinks(known.line, notes);
-    else if (!credited.has(each.reference) || notes.length > 0) added.set(text, withLinks(added.get(text) ?? text, notes));
+    else if (!each.isCredited || notes.length > 0) added.set(text, withLinks(added.get(text) ?? text, notes));
   }
   const fresh = [...added.values()].sort((a, b) => a.localeCompare(b, "en"));
   if (last !== undefined) return `${[...lines, ...fresh].join("\n")}\n`;

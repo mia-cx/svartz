@@ -51,6 +51,8 @@ export interface Ledger {
   readonly revisions: ReadonlyMap<number, number>;
   /** The blob an import last wrote to each article's note, by page; undefined when it deleted the note. */
   readonly notes: ReadonlyMap<number, string | undefined>;
+  /** Every blob imports wrote to each article's note, by page. */
+  readonly texts: ReadonlyMap<number, readonly string[]>;
   readonly files: readonly RecordedFile[];
 }
 
@@ -59,6 +61,7 @@ export const readLedger = (repository: Repository, wiki: Wiki, commit: string | 
   listCommits(repository, commit, [FROM, INTO, NOTE, FILE]).pipe(Effect.map((commits): Ledger => {
     const revisions = new Map<number, number>();
     const notes = new Map<number, string | undefined>();
+    const texts = new Map<number, string[]>();
     const files: RecordedFile[] = [];
     // Newest first, so the first write to a note is the last one.
     for (const { trailers: [from = [], into = [], written = [], shown = []], blobs } of commits) {
@@ -68,12 +71,15 @@ export const readLedger = (repository: Repository, wiki: Wiki, commit: string | 
       if (revision) revisions.set(revision.revision, revision.page);
       for (const line of written) {
         const [, page, file] = /^(\d+) (.+)$/.exec(line) ?? [];
-        if (file !== undefined && !notes.has(Number(page))) notes.set(Number(page), blobs.get(repository.prefix + file));
+        if (file === undefined) continue;
+        const blob = blobs.get(repository.prefix + file);
+        if (!notes.has(Number(page))) notes.set(Number(page), blob);
+        if (blob !== undefined) texts.set(Number(page), [...texts.get(Number(page)) ?? [], blob]);
       }
       for (const line of shown) {
         const [, reference, at, name] = /^(\S+) (\S+) (.+)$/.exec(line) ?? [];
         if (name !== undefined) files.push({ name, at: new Date(at!), reference: reference! });
       }
     }
-    return { revisions, notes, files };
+    return { revisions, notes, texts, files };
   }));

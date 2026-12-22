@@ -8,6 +8,8 @@ import { isIP } from "node:net";
 export class Refused extends Error {}
 
 const MOST_REDIRECTS = 5;
+/** An answer in place of a file, such as one that asks to wait, may be longer than the file. */
+const LONGEST_ERROR = 64 * 1024;
 
 /** Whether a host's name is one the public internet has. What it leads to is the business of whoever chose the wiki. */
 const isPublic = (hostname: string): boolean =>
@@ -15,7 +17,7 @@ const isPublic = (hostname: string): boolean =>
 
 /**
  * Gets `url` as `fetch` does, with every redirect checked. `trusted` is the wiki's own host, which may be anywhere,
- * since a person named it. `most` is how many bytes the answer may have, whatever the wiki says of its size.
+ * since a person named it. `most` is how many bytes the file may have, whatever the wiki says of its size.
  */
 export async function fetchPublic(url: string, init: { headers: Record<string, string>; signal: AbortSignal }, trusted: string, most: number, redirects = 0): Promise<Response> {
   const { protocol, host, hostname } = new URL(url);
@@ -32,7 +34,7 @@ export async function fetchPublic(url: string, init: { headers: Record<string, s
   for await (const chunk of (answer.body ?? []) as unknown as AsyncIterable<Uint8Array>) {
     bytes += chunk.byteLength;
     // Leaving the loop ends the download.
-    if (bytes > most) throw new Refused(`${url} is larger than the wiki says`);
+    if (bytes > (answer.ok ? most : LONGEST_ERROR)) throw new Refused(`${url} is larger than the wiki says`);
     chunks.push(chunk);
   }
   return new Response(answer.body && new Blob(chunks as Uint8Array<ArrayBuffer>[]), { status: answer.status, headers: answer.headers });
