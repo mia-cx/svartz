@@ -25,7 +25,7 @@
 	provideGallery((tile) => {
 		// Not those in a closed spoiler or fold, nor a nested gallery's own.
 		tiles = [...grid.querySelectorAll<HTMLButtonElement>('.wiki-gallery-item > button')].filter(
-			(button) => button.checkVisibility() && button.closest('.wiki-gallery') === grid
+			(button) => !button.closest('details:not([open])') && button.closest('.wiki-gallery') === grid
 		);
 		index = tiles.indexOf(tile);
 		// Drawn before it opens, so focus goes to its first button.
