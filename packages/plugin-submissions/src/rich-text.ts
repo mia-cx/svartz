@@ -14,8 +14,6 @@ import {
   EditorSelection,
   EditorState,
   Prec,
-  StateEffect,
-  StateField,
   Transaction,
   findClusterBreak,
   type ChangeSpec,
@@ -27,6 +25,7 @@ import { Decoration, EditorView, ViewPlugin, keymap, type DecorationSet, type Vi
 import type { SyntaxNode } from "@lezer/common";
 import { CALLOUT, frontmatterEnd, markdown, syntaxDecorations } from "./live-preview";
 import { closeProperties, fromPanel, propertiesPanel, updateProperties } from "./properties";
+import { separators, separatorsAdded, type Separator } from "./separators";
 
 // --- Raw blocks ---------------------------------------------------------------------------------------------------
 
@@ -389,24 +388,6 @@ function calloutAt(state: EditorState): SyntaxNode | undefined {
   return undefined;
 }
 
-/** A blank line that wrapping put above or below a callout: a position in it, and its side of that callout. */
-interface Separator {
-  readonly pos: number;
-  readonly side: "above" | "below";
-}
-const separatorsAdded = StateEffect.define<readonly Separator[]>();
-/**
- * The blank lines that wrapping put beside callouts, so that taking one apart removes its own, not the author's or a
- * neighbouring callout's: in the text they look alike.
- */
-const separators = StateField.define<readonly Separator[]>({
-  create: () => [],
-  update(value, tr) {
-    const kept = tr.docChanged ? value.map(({ pos, side }) => ({ pos: tr.changes.mapPos(pos), side })) : value;
-    return tr.effects.reduce((all, effect) => (effect.is(separatorsAdded) ? [...all, ...effect.value] : all), kept);
-  },
-});
-
 /** Put the selected lines in a callout of `type`, nested in any quote or callout that they carry on from. */
 function wrapInCallout(view: EditorView, type: string) {
   const { state } = view;
@@ -458,8 +439,10 @@ function unwrapCallout(view: EditorView, callout: SyntaxNode) {
     if (mark) changes.push({ from: line.from + around! + mark[1]!.length, to: line.from + around! + mark[0].length });
   }
 
+  // One beside this callout is quoted as deep as what is around it. A callout that ends or starts on the same line has
+  // its own, quoted otherwise.
   const isSeparator = (line: Line, side: Separator["side"]) =>
-    isBlank(line) && state.field(separators).some((added) => added.side === side && line.from <= added.pos && added.pos <= line.to);
+    isBlank(line) && quoteDepth(state, line) === outer && state.field(separators).some((added) => added.side === side && line.from <= added.pos && added.pos <= line.to);
   if (first.number > 1) {
     const above = doc.line(first.number - 1);
     if (isSeparator(above, "above")) changes.push({ from: above.from, to: above.to + 1 });
@@ -870,7 +853,6 @@ export function richText(): Extension {
     keepOutOfSyntax,
     // After keepOutOfSyntax, so it runs first: transaction filters run last to first.
     openBody,
-    separators,
     chrome,
     Prec.high(keymap.of([
       { key: "Mod-b", run: runTool("bold") },

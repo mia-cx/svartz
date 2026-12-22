@@ -39,6 +39,7 @@ import { draftSlot, hashSource, readDraft, readSavedEdit, storeDraft, storeSaved
 import { livePreview, mediaRoot } from "./live-preview";
 import type { Mistake } from "./page-form";
 import type { Preview, PreviewSource } from "./preview";
+import { keepSeparators } from "./separators";
 import { ASK, siteForms } from "./site-forms";
 import { wikilinkCompletion } from "./wikilinks";
 
@@ -892,6 +893,7 @@ export function openEditor({ target, endpoint, base, mountContent, forms, pathna
           // Split and join on the file's own line ending, so untouched lines keep their bytes.
           EditorState.lineSeparator.of(markdown.includes("\r\n") ? "\r\n" : "\n"),
           history(),
+          keepSeparators,
           keymap.of([...defaultKeymap, ...historyKeymap]),
           EditorView.lineWrapping,
           EditorView.contentAttributes.of({ "aria-label": "Page source" }),
