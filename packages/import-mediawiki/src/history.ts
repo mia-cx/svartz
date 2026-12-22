@@ -2,6 +2,7 @@
  * Brings a wiki's articles over edit by edit: one commit for each, by its author, on its date, in the order they were
  * made. What came over is read back from those commits, so an import can stop anywhere and go on.
  */
+import { parseMediaReference } from "@svartz/plugins/media";
 import { Effect } from "effect";
 import { createHash } from "node:crypto";
 import { isRevisionFailure, revisionReader, type PageContent } from "./articles";
@@ -238,7 +239,7 @@ export const importHistory = (job: HistoryJob) =>
     const texts = new Map<number, NoteWords>();
     const fill = (words: NoteWords, page: number, time: number) => (move ? move.fill(words, page, time) : Effect.succeed(words));
 
-    /** Whether a field shows a picture. Any other needs a web address or words, and no reference to a file. */
+    /** Whether the mapping gives a field pictures. Any other may hold a reference from before, or else words or a web address, which stay. */
     const holdsPicture = ({ fields }: NoteWords, field: string) => mapping.infoboxes.some((rule) =>
       rule.type === fields["type"] && Object.values(rule.fields).flat().some((own) => own.field === field && own.kind === "media"));
 
@@ -249,7 +250,7 @@ export const importHistory = (job: HistoryJob) =>
         for (const page of update.pages) {
           const last = book.notes.get(page), words = texts.get(page);
           if (!last) continue;
-          const now = words === undefined ? yield* changeWords(last.content, (text, field) => (field === undefined || holdsPicture(last.content, field) ? move!.replace(text, page, update) : Effect.succeed(text))) : yield* fill(words, page, update.version.at.getTime());
+          const now = words === undefined ? yield* changeWords(last.content, (text, field) => (field === undefined || parseMediaReference(text) || holdsPicture(last.content, field) ? move!.replace(text, page, update) : Effect.succeed(text))) : yield* fill(words, page, update.version.at.getTime());
           if (wordsOf(now) !== wordsOf(last.content)) changes.push(...book.update(page, { ...last.content, ...now }));
         }
         // It may be the same picture again, or one that can't come over either.
@@ -307,10 +308,18 @@ export const importHistory = (job: HistoryJob) =>
       if (placed.length > 0) {
         const file = vault.imported.own.get(FILE_NOTE)?.[0] ?? now.plan.freeFile(FILE_NOTE, isTaken);
         const last = vault.texts.get(file);
-        // The branch as it was says which notes a finished import has credited. After that, a credit is whoever's who edits it.
-        const shownIn = (file: (typeof placed)[number]) => [...book.notes].filter(([page]) => move!.mayShow(file, page, before.ledger.files)).map(([, note]) => note)
-          .filter(({ file: note, content }) => wordsOf(content).includes(mediaName(file.reference)) && !(file.isCredited && before.texts.get(note)?.includes(mediaName(file.reference))))
-          .map(({ file: note, content }) => ({ path: note.replace(/\.[^./]+$/, ""), title: content.title }));
+        /** The notes to credit a version in, besides those its line names already. */
+        const shownIn = (placed: ReturnType<FileMove["allPlaced"]>[number]) => [...book.notes].flatMap(([page, { file, content }]) => {
+          const note = { path: file.replace(/\.[^./]+$/, ""), title: content.title }, name = mediaName(placed.reference);
+          const shows = move!.shows(placed, page), twins = move!.twinsOf(placed);
+          // Only an interrupted import leaves a note without its credit. It doesn't say which of two twins the note shows.
+          if (shows === undefined) return !placed.isCredited && twins.length === 0 && wordsOf(content).includes(name) ? [note] : [];
+          if (!shows) return [];
+          // The branch as it was says which notes a finished import has credited. After that, a credit is whoever's who edits it.
+          if (!placed.isCredited || !before.texts.get(file)?.includes(name)) return [note];
+          const left = twins.filter((other) => !move!.showsFile(other.file, page));
+          return left.length > 0 ? [{ ...note, insteadOf: left }] : [];
+        });
         const content = writeFileCredits(wiki, placed, shownIn, last);
         if (content !== last) yield* commit("Credit the files' uploaders", undefined, [], [{ file, content }]);
       }

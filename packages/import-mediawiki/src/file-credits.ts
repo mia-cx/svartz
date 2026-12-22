@@ -13,6 +13,8 @@ import { escape, readableDate, wikiOrigin } from "./report";
 export interface ShowingNote {
   readonly path: string;
   readonly title?: string;
+  /** Set when the note showed the same content before, and maybe under this file's name: it's new here only if it was credited to one of these. */
+  readonly insteadOf?: readonly PlacedFile[];
 }
 
 type CreditedFile = PlacedFile & { readonly isCredited: boolean };
@@ -51,9 +53,11 @@ function creditOf({ file, version: { at, uploader, licence } }: PlacedFile, host
   return { link, date, name, text: `- [${escape(file.name)}${link} by ${name}${date}${terms ? `, ${terms}` : ""}.` };
 }
 
+const linksTo = (line: string, { path }: ShowingNote): boolean => line.includes(`[[${path}]]`) || line.includes(`[[${path}|`);
+
 /** Adds the notes that `line` doesn't link yet, whatever else somebody made of it. */
 function withLinks(line: string, notes: readonly ShowingNote[]): string {
-  const added = notes.filter(({ path }) => !line.includes(`[[${path}]]`) && !line.includes(`[[${path}|`)).map(linkTo).sort();
+  const added = notes.filter((note) => !linksTo(line, note)).map(linkTo).sort();
   if (added.length === 0) return line;
   return / Shown in .*\]\]\.$/.test(line) ? `${line.slice(0, -1)}, ${added.join(", ")}.` : `${line} Shown in ${added.join(", ")}.`;
 }
@@ -74,7 +78,9 @@ export function writeFileCredits(wiki: Wiki, placed: readonly CreditedFile[], sh
   ];
   const added = new Map<string, string>();
   for (const each of placed) {
-    const { link, date, name, text } = creditOf(each, host), notes = shownIn(each);
+    const { link, date, name, text } = creditOf(each, host);
+    const isCreditedTo = (other: PlacedFile, note: ShowingNote) => lines.some((line) => line.includes(creditOf(other, host).link) && linksTo(line, note));
+    const notes = shownIn(each).filter((note) => note.insteadOf?.some((other) => isCreditedTo(other, note)) ?? true);
     const own = lines.map((line, index) => ({ line, index })).filter(({ line }) => line.includes(link));
     // The same person may have uploaded two versions on one day, and somebody may have corrected the name or the date.
     const known = own.find(({ line }) => line.includes(date) && line.includes(name)) ?? (each.isCredited ? own.find(({ line }) => line.includes(date)) ?? own[0] : undefined);

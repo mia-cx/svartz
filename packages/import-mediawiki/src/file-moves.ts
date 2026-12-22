@@ -128,8 +128,10 @@ export class FileMove {
   readonly missing: Map<string, { readonly reason: string; readonly pages: Set<number> }>;
   /** Files whose new version may belong in a note, which only says that it shows this content. */
   readonly unclear: Map<string, { readonly reason: string; readonly pages: Set<number> }>;
-  /** The files each article shows that this import wrote, by its page. */
+  /** The versions each article shows whose text this import filled in, by its page. */
   private readonly shown = new Map<number, Set<string>>();
+  /** The versions that notes from earlier imports got in place of another, by page. */
+  private readonly gained = new Map<number, Set<string>>();
   /** What came over in this run. */
   readonly brought = { count: 0, bytes: 0 };
   private readonly known: Map<string, string>;
@@ -248,7 +250,7 @@ export class FileMove {
 
   /** An article's words as they were at `time`, with every place filled in. */
   fill(words: NoteWords, page: number, time: number) {
-    this.shown.delete(page);
+    this.shown.set(page, new Set());
     return changeWords(words, (text) => this.fillText(text, page, time));
   }
 
@@ -263,25 +265,35 @@ export class FileMove {
           this.keep(use.name, UNLISTED, page);
           continue;
         }
-        const reference = yield* this.reference(file, versionAt(file, time), page);
-        const shown = this.shown.get(page) ?? new Set();
-        this.shown.set(page, shown.add(file.name));
+        const version = versionAt(file, time), reference = yield* this.reference(file, version, page);
+        this.shown.get(page)!.add(versionKey(file.name, version.at));
         if (reference !== undefined) references.set(use, sized(reference, use.width));
       }
       return job.places.fill(text, (use) => references.get(use) ?? job.clean(use.address));
     });
   }
 
-  /** Whether an article may show a file, given that its note has the file's content: another file may have the same. */
-  mayShow({ file }: PlacedFile, page: number, earlier: readonly RecordedFile[] = []): boolean {
-    // A note this import didn't write can only show what was here before.
-    return this.shown.get(page)?.has(file.name) ?? earlier.some(({ name }) => (this.files.find(name)?.name ?? name) === file.name);
+  /** Whether an article shows a version, by the text this import wrote; undefined for a note it left as it was. */
+  shows({ file, version }: PlacedFile, page: number): boolean | undefined {
+    const key = versionKey(file.name, version.at);
+    return this.gained.get(page)?.has(key) || this.shown.get(page)?.has(key);
+  }
+
+  /** Versions of other files with the same content. */
+  twinsOf({ file, reference }: PlacedFile): PlacedFile[] {
+    return [...this.placed.values()].filter((other) => other.file.name !== file.name && mediaName(other.reference) === mediaName(reference));
+  }
+
+  /** Whether an article shows any version of a file, by the text this import filled in. */
+  showsFile({ name }: WikiFile, page: number): boolean {
+    return [...this.shown.get(page) ?? []].some((key) => this.placed.get(key)?.file.name === name);
   }
 
   /** The text of a note from an earlier import, with a new version of a file in place of the one it shows. */
   replace(text: string, page: number, { file, version }: FileUpdate) {
     return Effect.gen(this, function* () {
       const reference = yield* this.reference(file, version, page);
+      this.gained.set(page, (this.gained.get(page) ?? new Set()).add(versionKey(file.name, version.at)));
       const written = reference ?? this.job.clean(version.url);
       const newest = file.versions.at(-1)!.url;
       const earlier = file.versions.filter(({ at }) => at < version.at)

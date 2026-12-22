@@ -8,7 +8,7 @@ import { openWiki, readContents, readHistory, revisionAddress, type Licence } fr
 import { linkCategories, type ConvertedArticle } from "./convert";
 import { withoutAddresses } from "./credit";
 import { writeFileCredits } from "./file-credits";
-import { mediaName, planFiles, type FileJob, type FileMove, type FileOffer, type FileStorage } from "./file-moves";
+import { planFiles, type FileJob, type FileMove, type FileOffer, type FileStorage } from "./file-moves";
 import { FilePlaces } from "./file-places";
 import { readHeldContent } from "./file-source";
 import { VaultWriteFailed, WikiRequestFailed, type ImportError } from "./errors";
@@ -269,7 +269,7 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
     const placed = move?.allPlaced() ?? [];
     if (placed.length > 0) {
       const own = imported.own.get(FILE_NOTE)?.[0];
-      const shownIn = (file: (typeof placed)[number]) => arrived.filter(({ note, article }) => move!.mayShow(file, note.page.id) && wordsOf({ fields: article.fields, body: article.markdown }).includes(mediaName(file.reference))).map(({ note }) => ({ path: note.path, title: noteTitle(note) }));
+      const shownIn = (file: (typeof placed)[number]) => arrived.filter(({ note }) => move!.shows(file, note.page.id)).map(({ note }) => ({ path: note.path, title: noteTitle(note) }));
       const credits = writeFileCredits(wiki, placed, shownIn, new Map(present).get(own ?? ""));
       yield* writeOwnNote(options.vault, FILE_NOTE, own, gate.content(credits, own ?? `${FILE_NOTE}.md`));
     }

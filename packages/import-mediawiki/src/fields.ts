@@ -53,8 +53,8 @@ export type Piece =
   | { readonly kind: "link"; readonly text: string; readonly to: Target }
   | { readonly kind: "image"; readonly text: ""; readonly url: string }
   | { readonly kind: "break"; readonly text: "" }
-  /** Something no field can hold, such as a footnote or a table. */
-  | { readonly kind: "other"; readonly text: string };
+  /** Something no field can hold, such as a footnote or a table. `file` is a document's or player's name, which readers don't see. */
+  | { readonly kind: "other"; readonly text: string; readonly file?: string };
 
 // ---- Values
 
@@ -325,7 +325,7 @@ function missingFrom(items: readonly Item[], held: readonly string[]): string | 
     return count > 0;
   };
   const missing = items.filter((item) => saidBy(item).map(isHeld).includes(false));
-  const names = missing.map(({ piece, text }) => text || (piece.kind === "image" ? "an image" : piece.kind === "link" ? "a link" : "a footnote"));
+  const names = missing.map(({ piece, text }) => text || (piece.kind === "image" ? "an image" : piece.kind === "link" ? "a link" : (piece.kind === "other" && piece.file) || "a footnote"));
   return names.length > 0 ? names.join(", ") : undefined;
 }
 

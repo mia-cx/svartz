@@ -845,7 +845,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
         if (!src) return [];
         // The wiki shows a document as a picture of its first page. A field would get the document, and can't show that.
         const name = file ?? uploadedFile(wiki, src) ?? "";
-        return [child.tagName === "img" && !/\.pdf$/i.test(name) ? { kind: "image", text: "", url: fileAddress(originalFile(src), file) } : { kind: "other", text: name }];
+        return [child.tagName === "img" && !/\.pdf$/i.test(name) ? { kind: "image", text: "", url: fileAddress(originalFile(src), file) } : { kind: "other", text: "", file: name }];
       }
       if (isFile(child) && !findElement(child, isMedia)) return [{ kind: "text", text: plainText(child).replace(/^[^:]+:/, "") }];
       if (child.tagName === "a" && !findElement(child, isMedia)) {
