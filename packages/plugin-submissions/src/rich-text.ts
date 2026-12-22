@@ -670,6 +670,8 @@ class Chrome {
   readonly linkForm: HTMLElement;
   readonly linkInput: HTMLInputElement;
   readonly callouts: HTMLElement;
+  /** Adds the button that adds files, once the reader may add any. */
+  readonly offerUploads: () => void;
   editable = true;
   destroyed = false;
 
@@ -687,13 +689,12 @@ class Chrome {
       </div>
       <div class="svartz-submissions-link" id="${id}-callouts" role="group" aria-label="More callouts" hidden></div>`;
     const toolbar = this.root.querySelector<HTMLElement>('[role="toolbar"]')!;
-    const uploads = view.state.facet(siteUploads);
-    this.buttons = TOOLS.filter(({ id }) => id !== "upload" || uploads).map((tool, index) => {
+    const make = (tool: Tool) => {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "sv-icon-button";
       button.innerHTML = ICONS[tool.id];
-      const label = tool.id === "upload" ? addLabel(uploads!) : tool.label;
+      const label = tool.id === "upload" ? addLabel(view.state.facet(siteUploads)!) : tool.label;
       button.setAttribute("aria-label", label);
       button.title = tool.key ? `${label} (${shortcut(tool.key).label})` : label;
       if (tool.key) button.setAttribute("aria-keyshortcuts", shortcut(tool.key).aria);
@@ -703,13 +704,22 @@ class Chrome {
         button.setAttribute("aria-controls", `${id}-callouts`);
       }
       if (tool.group) button.dataset.group = "";
-      button.tabIndex = index === 0 ? 0 : -1;
+      button.tabIndex = -1;
       // The editor keeps its selection and focus through a click.
       button.addEventListener("mousedown", (event) => event.preventDefault());
       button.addEventListener("click", () => this.run(tool));
-      toolbar.append(button);
       return { tool, button };
-    });
+    };
+    this.buttons = TOOLS.filter(({ id }) => id !== "upload").map(make);
+    toolbar.append(...this.buttons.map(({ button }) => button));
+    this.buttons[0]!.button.tabIndex = 0;
+    this.offerUploads = () => {
+      const at = TOOLS.findIndex(({ id }) => id === "upload");
+      if (this.buttons[at]?.tool.id === "upload" || !view.state.facet(siteUploads)) return;
+      const added = make(TOOLS[at]!);
+      this.buttons[at]!.button.before(added.button);
+      this.buttons.splice(at, 0, added);
+    };
     // One stop in the tab order; arrow keys, Home and End move along the toolbar.
     toolbar.addEventListener("keydown", (event) => {
       const current = this.buttons.findIndex(({ button }) => button === document.activeElement);
@@ -820,6 +830,7 @@ class Chrome {
   /** Bring the toolbar's pressed and disabled states up to date. */
   sync() {
     const { state } = this.view;
+    this.offerUploads();
     this.editable = state.facet(EditorView.editable);
     for (const { tool, button } of this.buttons) {
       button.disabled = !this.editable;
@@ -834,7 +845,8 @@ class Chrome {
   update(update: ViewUpdate) {
     if (
       update.docChanged || update.selectionSet || syntaxTree(update.startState) !== syntaxTree(update.state) ||
-      update.startState.facet(EditorView.editable) !== update.state.facet(EditorView.editable)
+      update.startState.facet(EditorView.editable) !== update.state.facet(EditorView.editable) ||
+      update.startState.facet(siteUploads) !== update.state.facet(siteUploads)
     ) this.sync();
     updateProperties(update, this.editable);
   }

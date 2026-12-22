@@ -40,7 +40,7 @@ import { livePreview, mediaRoot } from "./live-preview";
 import type { Mistake } from "./page-form";
 import type { Preview, PreviewSource } from "./preview";
 import { ASK, siteForms } from "./site-forms";
-import { pendingUpload, refuseStrayFiles, takeUploads, uploadBar, type Uploads } from "./uploads";
+import { pendingUpload, pictureFieldAt, refuseStrayFiles, takeUploads, uploadBar, type Uploads } from "./uploads";
 import { wikilinkCompletion } from "./wikilinks";
 
 /**
@@ -53,7 +53,7 @@ export type EditorTarget =
   | { readonly kind: "new"; readonly folders: readonly string[]; readonly title?: string };
 
 /** The site's page types, and what the panel asks of them. */
-export type EditorForms = { readonly forms: PageForms } & Pick<typeof import("./page-form"), "newMistakes" | "showType" | "writeType">;
+export type EditorForms = { readonly forms: PageForms } & Pick<typeof import("./page-form"), "newMistakes" | "pictureField" | "showType" | "writeType">;
 
 export interface EditorInput {
   readonly target: EditorTarget;
@@ -65,8 +65,11 @@ export interface EditorInput {
   readonly mountContent?: BrowserScriptContext["mountContent"];
   /** The forms the site's theme has for its page types; none on a site without them. */
   readonly forms?: EditorForms;
-  /** What the reader may upload into the page; none where they may not, or the site takes no uploads. */
-  readonly uploads?: Uploads;
+  /**
+   * What the reader may upload into the page; none where they may not, or the site takes no uploads. The panel opens
+   * without waiting for the answer, and offers uploads when it comes.
+   */
+  readonly uploads?: Promise<Uploads | undefined>;
   /** The page the panel opened on, which a draft kept for sign-in is saved under. */
   readonly pathname: string;
   /** Focus returns here when the panel closes. */
@@ -371,6 +374,14 @@ export function openEditor({ target, endpoint, base, mountContent, forms, upload
     }, 0);
   }
   refuseStrayFiles(dialog);
+  const uploading = new Compartment();
+  /** What lets the source take files, once the site has said that the reader may send any. */
+  let taken: Extension = [];
+  void uploads?.then((offered) => {
+    if (!offered || !dialog.isConnected) return;
+    taken = takeUploads(offered);
+    view?.dispatch({ effects: uploading.reconfigure(taken) });
+  });
   const closers = dialog.querySelectorAll<HTMLButtonElement>("[data-close]");
   const title = dialog.querySelector<HTMLInputElement>('input[name="title"]');
   const folder = dialog.querySelector<HTMLSelectElement>('select[name="folder"]');
@@ -916,7 +927,8 @@ export function openEditor({ target, endpoint, base, mountContent, forms, upload
           presentation.of([]),
           mediaRoot.of(endpoint.slice(0, -`/_svartz/${PLUGIN_ID}`.length)),
           wikilinkCompletion(endpoint),
-          ...(uploads ? [takeUploads(uploads)] : []),
+          uploading.of(taken),
+          ...(forms ? [pictureFieldAt.of((view, pos) => forms.pictureField(view, forms.forms, pos))] : []),
           ...(forms ? [siteForms.of({ forms: forms.forms, endpoint, picksType: target.kind === "edit" })] : []),
           ...(target.kind === "new" ? [placeholder("Write the page in Markdown.")] : []),
           EditorView.updateListener.of((update) => {

@@ -6,60 +6,79 @@
  * The media plugin is asked for through the page's scripts, so the editor works on a site without one, where none of
  * this shows.
  */
-import { Facet, MapMode, type EditorState, type Extension } from "@codemirror/state";
+import { Facet, MapMode, type EditorState, type Extension, type Text } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, dropCursor, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type { Media, UploadError, Uploads } from "@svartz/plugin-media/browser";
 import { parseMediaReference, type MediaKind } from "@svartz/plugins/media";
-import { bodyStart, frontmatterEnd } from "./live-preview";
 
 export type { Uploads } from "@svartz/plugin-media/browser";
+
+/** The blank field that takes a picture on the line at a place in the note. On a site without page types, none does. */
+export const pictureFieldAt = Facet.define<(view: EditorView, pos: number) => FieldPlace | undefined, (view: EditorView, pos: number) => FieldPlace | undefined>({
+  combine: ([find]) => find ?? (() => undefined),
+});
 
 /** What the reader may upload to the site; none where they may not, or the site takes no uploads. */
 export const siteUploads = Facet.define<Uploads, Uploads | undefined>({ combine: ([uploads]) => uploads });
 
+/** Why a file isn't on the page, and the button that may put it there. */
+interface Held {
+  readonly message: string;
+  /** What the panel says when a save has to wait for it. */
+  readonly waiting: string;
+  readonly button?: { readonly label: string; readonly run: () => void };
+}
+
 /** One file on its way, as a row that says how far it is, and what to do when it doesn't get there. */
 class Upload {
   readonly element = Object.assign(document.createElement("span"), { className: "svartz-submissions-upload" });
-  failed = false;
+  /** Set while it isn't moving: it waits for the person. */
+  held: Held | undefined;
   readonly #text = document.createElement("span");
   readonly #progress = Object.assign(document.createElement("progress"), { max: 1 });
   readonly #percent = document.createElement("span");
-  readonly #retry = Object.assign(document.createElement("button"), { type: "button", className: "sv-action", textContent: "Try again" });
+  readonly #act = Object.assign(document.createElement("button"), { type: "button", className: "sv-action" });
   readonly #remove = Object.assign(document.createElement("button"), { type: "button", className: "sv-action" });
   #sending = new AbortController();
 
-  /** `done` takes the stored file, and answers what kept it off the page, if anything did. */
-  constructor(readonly file: File, private readonly uploads: Uploads, private readonly only: MediaKind | undefined, private readonly done: (media: Media) => string | undefined, remove: () => void) {
+  /** `land` puts the stored file on the page, and answers what kept it off, if anything did. */
+  constructor(readonly file: File, private readonly uploads: Uploads, private readonly only: MediaKind | undefined, private readonly land: (media: Media) => Held | undefined, remove: () => void) {
     this.element.dataset.svSignal = "";
     this.element.setAttribute("role", "group");
     this.element.setAttribute("aria-label", `Upload of ${file.name}`);
-    // Says that the file is on its way and that it failed. The percentage would interrupt all the time.
+    // Says that the file is on its way and what stopped it. The percentage would interrupt all the time.
     this.#text.setAttribute("role", "status");
     this.#progress.setAttribute("aria-label", `Uploading ${file.name}`);
     this.#percent.setAttribute("aria-hidden", "true");
-    this.element.append(this.#text, this.#progress, this.#percent, this.#retry, this.#remove);
-    this.#retry.addEventListener("click", () => {
-      void this.send();
-      this.#remove.focus();
-    });
+    this.element.append(this.#text, this.#progress, this.#percent, this.#act, this.#remove);
+    this.#act.addEventListener("click", () => this.held?.button?.run());
     this.#remove.addEventListener("click", remove);
   }
 
   async send() {
-    this.#show();
+    this.#show(undefined);
     this.#sent(0);
     const { signal } = (this.#sending = new AbortController());
     try {
       const media = await this.uploads.send(this.file, { only: this.only, signal, onprogress: (sent) => this.#sent(sent) });
-      if (signal.aborted) return;
-      const kept = this.done(media);
-      if (kept) this.#show({ message: kept, retry: true });
+      if (!signal.aborted) this.settle(media);
     } catch (cause) {
       if (signal.aborted) return;
       const { message, retry } = cause as Partial<UploadError>;
       if (retry === undefined) console.error("[submissions] an upload failed", cause);
-      this.#show({ message: retry === undefined ? "Something went wrong." : message!, retry: retry ?? true });
+      const { name } = this.file;
+      this.#show({
+        message: `${name} didn't upload. ${retry === undefined ? "Something went wrong." : message}`,
+        waiting: `${name} didn't upload. ${retry === false ? "Remove it first." : "Try again, or remove it."}`,
+        ...(retry !== false && { button: { label: "Try again", run: () => void this.send() } }),
+      });
     }
+  }
+
+  /** Put the stored file where it goes, or say what keeps it off the page. */
+  settle(media: Media) {
+    const held = this.land(media);
+    if (held) this.#show(held);
   }
 
   stop() {
@@ -68,7 +87,7 @@ class Upload {
 
   /** Move to its button, which says what can be done. */
   focus() {
-    (this.#retry.hidden ? this.#remove : this.#retry).focus();
+    (this.#act.hidden ? this.#remove : this.#act).focus();
   }
 
   #sent(sent: number) {
@@ -76,27 +95,27 @@ class Upload {
     this.#percent.textContent = `${Math.floor(sent * 100)}%`;
   }
 
-  #show(failure?: { readonly message: string; readonly retry: boolean }) {
+  #show(held: Held | undefined) {
     const focused = this.element.contains(document.activeElement);
-    this.failed = failure !== undefined;
-    this.element.toggleAttribute("data-failed", this.failed);
-    this.#text.textContent = failure ? `${this.file.name} didn't upload. ${failure.message}` : `Uploading ${this.file.name}`;
-    this.#progress.hidden = this.#percent.hidden = this.failed;
-    this.#retry.hidden = !failure?.retry;
-    this.#remove.textContent = failure ? "Remove" : "Cancel";
+    this.held = held;
+    this.element.toggleAttribute("data-held", held !== undefined);
+    this.#text.textContent = held?.message ?? `Uploading ${this.file.name}`;
+    this.#progress.hidden = this.#percent.hidden = held !== undefined;
+    this.#act.hidden = !held?.button;
+    this.#act.textContent = held?.button?.label ?? "";
+    this.#remove.textContent = held ? "Remove" : "Cancel";
     if (focused) this.focus();
   }
 }
-
-/** Keeps a file waiting when the frontmatter it goes in isn't YAML at that moment. */
-export const UNREADABLE = "The page's properties can't be read. Check the lines between the two ---, then try again.";
 
 /** A form field that a file goes in. */
 export interface FieldPlace {
   /** Where the field is in the frontmatter now, or `undefined` once the entry it was in is gone. */
   path(): readonly (string | number)[] | undefined;
-  /** Write the reference there, and answer what kept it out, if anything did. */
-  write(reference: string): string | undefined;
+  /** What the field holds now. */
+  value(): unknown;
+  /** Write the reference there. The field may be gone, or in frontmatter that isn't YAML at that moment. */
+  write(reference: string): "written" | "gone" | "unreadable";
   /** Tells the field that its file arrived, or was removed. */
   settled?(): void;
   /** Whether the form shows the row itself. The editor shows it otherwise, under the frontmatter. */
@@ -110,6 +129,10 @@ interface Item {
   /** Where it lands in the text. */
   pos: number;
   field?: FieldPlace;
+  /** What the field held when the file was added, as JSON. Anything else there since is someone's own, and stays. */
+  replaces?: string;
+  /** Set once the field it was for is gone: it goes only where the person says. */
+  lost?: boolean;
 }
 
 class UploadWidget extends WidgetType {
@@ -137,23 +160,29 @@ class UploadWidget extends WidgetType {
 class Tray {
   items: Item[] = [];
   decorations: DecorationSet = Decoration.none;
-  /** While a file's reference is written: the files that go after it in the same place. */
-  #later: ReadonlySet<Item> = new Set();
   #gone = false;
 
   constructor(readonly view: EditorView) {}
 
   /** Send `files` to land at `pos`. */
   add(files: readonly File[], pos: number) {
-    const line = this.view.state.doc.lineAt(pos);
-    for (const file of files) this.#start(file, { pos: HEADING.test(line.text) ? line.to : pos });
+    for (const file of files) this.#start(file, this.#placeAt(file, pos));
     this.#draw();
+  }
+
+  /** Where `file` goes when it is added at `pos`: in the picture's field there, or else in the text. */
+  #placeAt(file: File, pos: number): Pick<Item, "pos" | "field" | "replaces"> {
+    const field = file.type.startsWith("image/") ? this.view.state.facet(pictureFieldAt)(this.view, pos) : undefined;
+    const taken = field && this.items.some((item) => JSON.stringify(item.field?.path()) === JSON.stringify(field.path()));
+    if (field && !taken) return { pos: 0, field, replaces: JSON.stringify(field.value()) };
+    const line = this.view.state.doc.lineAt(pos);
+    return { pos: HEADING.test(line.text) ? line.to : pos, field: undefined, replaces: undefined };
   }
 
   /** Send `file` to land in a field, in place of one still on its way there. Answers its row. */
   addToField(file: File, field: FieldPlace): HTMLElement {
     for (const item of this.items) if (item.field === field) this.#drop(item);
-    return this.#start(file, { pos: 0, field }, "image").upload.element;
+    return this.#start(file, { pos: 0, field, replaces: JSON.stringify(field.value()) }, "image").upload.element;
   }
 
   /** The row of the file on its way to the field at `path`, handed to `field`, when there is one. */
@@ -176,12 +205,22 @@ class Tray {
     for (const item of this.items) if (item.field?.shown && part.contains(item.upload.element)) this.#drop(item);
   }
 
-  /** The form shows every field there is, so a file still waiting for one has nowhere to go. */
-  dropUnclaimed() {
-    for (const item of this.items) if (item.field && !item.field.shown) this.#drop(item);
+  /** How many files are on their way to a field below `path` that the form doesn't show yet. */
+  waiting(path: readonly (string | number)[]): number {
+    return this.items.filter(({ field }) => field && !field.shown && path.every((step, depth) => field.path()?.[depth] === step)).length;
   }
 
-  #start(file: File, place: Pick<Item, "pos" | "field">, only?: MediaKind): Item {
+  /** The form shows every field there is, so a file still waiting for one has lost its place. */
+  loseUnclaimed() {
+    for (const item of this.items) if (item.field && !item.field.shown) this.#lose(item);
+  }
+
+  /** The place `item` was for is gone. It stays under the frontmatter, for the person to put somewhere else. */
+  #lose(item: Item) {
+    Object.assign(item, { field: undefined, pos: 0, lost: true });
+  }
+
+  #start(file: File, place: Pick<Item, "pos" | "field" | "replaces">, only?: MediaKind): Item {
     const remove = () => {
       this.#drop(item);
       item.field?.settled?.();
@@ -199,28 +238,68 @@ class Tray {
     this.items = this.items.filter((each) => each !== item);
   }
 
-  /** Put the stored file on the page. */
-  #land(item: Item, media: Media): string | undefined {
+  /** Put the stored file on the page, or answer what keeps it off. */
+  #land(item: Item, media: Media): Held | undefined {
     const focused = item.upload.element.contains(document.activeElement);
+    const { name } = item.upload.file;
     const { field } = item;
-    if (field) {
-      const kept = field.write(media.reference);
-      if (kept) return kept;
-      this.#drop(item);
-      field.settled?.();
-      if (focused && !field.shown) this.view.focus();
-      this.#draw();
-      return undefined;
+    const held = field?.path() && field.value();
+    if (field?.path() && JSON.stringify(held) !== item.replaces) {
+      return {
+        message: `${name} is uploaded, but its field ${typeof held === "string" ? `now says ${held}` : "has changed"}.`,
+        waiting: `${name} isn't on the page. Use it, or remove it.`,
+        button: {
+          label: "Use this image",
+          run: () => {
+            item.replaces = JSON.stringify(field.value());
+            item.upload.settle(media);
+          },
+        },
+      };
     }
-    this.#later = new Set(this.items.slice(this.items.indexOf(item) + 1));
-    this.#drop(item);
+    const answer = field?.write(media.reference);
+    if (answer === "unreadable") {
+      return {
+        message: `${name} isn't on the page yet. The page's properties can't be read. Check the lines between the two ---.`,
+        waiting: `${name} isn't on the page yet. Try again, or remove it.`,
+        button: { label: "Try again", run: () => item.upload.settle(media) },
+      };
+    }
+    if (answer === "gone") {
+      this.#lose(item);
+      this.#draw();
+    }
+    if (item.lost) {
+      return {
+        message: `${name} is uploaded, but the field it was for is gone.`,
+        waiting: `${name} isn't on the page. Insert it, or remove it.`,
+        button: {
+          label: "Insert at cursor",
+          run: () => {
+            Object.assign(item, this.#placeAt(item.upload.file, this.view.state.selection.main.to), { lost: false });
+            item.upload.settle(media);
+          },
+        },
+      };
+    }
+    if (field) this.#drop(item);
+    else this.#insert(item, media.reference);
+    field?.settled?.();
+    if (focused && !field?.shown) this.view.focus();
+    this.#draw();
+    return undefined;
+  }
+
+  /** Write a file into the text. Those added after it in the same place land after it, whichever arrives first. */
+  #insert(item: Item, reference: string) {
     const { state } = this.view;
-    const changes = state.changes(written(state, item.pos, media, item.upload.file.name));
+    const change = insertion(state, item.pos, reference, item.upload.file.name);
+    const next = this.items.slice(this.items.indexOf(item) + 1).filter(({ pos, field }) => !field && insertion(state, pos, reference, "").from === change.from);
+    this.#drop(item);
+    const changes = state.changes({ from: change.from, insert: change.insert });
     // A cursor waiting there goes on after the picture.
     this.view.dispatch({ changes, selection: state.selection.map(changes, 1), userEvent: "input.upload" });
-    this.#later = new Set();
-    if (focused) this.view.focus();
-    return undefined;
+    for (const later of next) later.pos = change.end;
   }
 
   #draw() {
@@ -229,7 +308,7 @@ class Tray {
 
   /** Each row where its file will land, below the frontmatter at the earliest. */
   #place({ doc }: EditorState) {
-    const start = bodyStart(doc);
+    const start = textStart(doc);
     this.decorations = Decoration.set(this.items.filter(({ field }) => !field?.shown)
       .map((item) => Decoration.widget({ widget: new UploadWidget(item), side: -1 }).range(item.field ? start : Math.max(item.pos, start))), true);
   }
@@ -238,10 +317,10 @@ class Tray {
     if (docChanged) {
       for (const item of this.items) {
         // What is typed where a picture will land comes after it.
-        item.pos = changes.mapPos(item.pos, this.#later.has(item) ? 1 : -1);
+        item.pos = changes.mapPos(item.pos, -1);
         if (item.field?.anchor === undefined) continue;
         const anchor = changes.mapPos(item.field.anchor, 1, MapMode.TrackDel);
-        if (anchor === null) this.#drop(item);
+        if (anchor === null) this.#lose(item);
         else item.field.anchor = anchor;
       }
     }
@@ -256,16 +335,15 @@ class Tray {
 
 export const uploadTray = ViewPlugin.fromClass(Tray, { decorations: (tray) => tray.decorations });
 
-/** What the note doesn't have yet, and moves to it: the first file still on its way, else the first that failed. */
+/** What the note doesn't have yet, and moves to it: the first file still on its way, else the first that waits for the person. */
 export function pendingUpload(view: EditorView): { readonly message: string; focus(): void } | undefined {
   const items = view.plugin(uploadTray)?.items ?? [];
-  const item = items.find(({ upload }) => !upload.failed) ?? items[0];
+  const item = items.find(({ upload }) => !upload.held) ?? items[0];
   if (!item) return undefined;
-  const { name } = item.upload.file;
   return {
-    message: item.upload.failed ? `${name} didn't upload. Try again, or remove it.` : `${name} is still uploading. Wait for it, or cancel it.`,
+    message: item.upload.held?.waiting ?? `${item.upload.file.name} is still uploading. Wait for it, or cancel it.`,
     focus() {
-      if (!item.field?.shown) view.dispatch({ effects: EditorView.scrollIntoView(Math.max(item.pos, bodyStart(view.state.doc))) });
+      if (!item.field?.shown) view.dispatch({ effects: EditorView.scrollIntoView(item.field ? textStart(view.state.doc) : Math.max(item.pos, textStart(view.state.doc))) });
       item.upload.focus();
     },
   };
@@ -284,34 +362,52 @@ const UPLOAD_BEFORE = /!\[[^\]]*\]\(media:[^)\s]*\)$/;
 const UPLOAD_AFTER = /^!\[[^\]]*\]\(media:/;
 /** A heading, quoted or not, which holds no picture: one added there goes under it. */
 const HEADING = /^(?:[ \t]*>[ \t]?)*#{1,6}[ \t]/;
-/** Up to a place in a line of frontmatter where a value goes. */
-const VALUE = /(?:^|\s)(?:[^\s#][^#]*?:|-)\s*$/;
+const FENCE = /^(?:---|\+\+\+)\s*$/;
 
-/** The change that puts `media` in the note at `pos`. */
-function written(state: EditorState, pos: number, media: Media, fileName: string) {
+/**
+ * Where the note's frontmatter ends, YAML or TOML, or `undefined` without any. One that never ends takes the whole note:
+ * a line put above it or in it would turn what it sets, such as `private: true`, into text.
+ */
+function metadataEnd(doc: Text): number | undefined {
+  const fence = FENCE.exec(doc.line(1).text)?.[0].trimEnd();
+  if (!fence) return undefined;
+  for (let number = 2; number <= doc.lines; number++) {
+    const line = doc.line(number);
+    if (line.text.trimEnd() === fence) return line.to;
+  }
+  return doc.length;
+}
+
+/** Where the note's text starts, under its frontmatter. */
+const textStart = (doc: Text) => {
+  const end = metadataEnd(doc);
+  return end === undefined ? 0 : Math.min(end + 1, doc.length);
+};
+
+/**
+ * The change that puts the file `reference` names in the note's text at `pos`, or at the text's start from anywhere above
+ * it, and where the file ends in the note after it.
+ */
+export function insertion(state: Pick<EditorState, "doc" | "lineBreak">, pos: number, reference: string, fileName: string): { from: number; insert: string; end: number } {
   const { doc, lineBreak } = state;
-  const end = frontmatterEnd(doc);
+  const text = `![${altFor(fileName, parseMediaReference(reference)?.kind ?? "file")}](${reference})`;
+  /** Positions count every line break as one character. */
+  const change = (from: number, above: string, below: string) => ({ from, insert: `${above}${text}${below}`, end: from + above.replaceAll(lineBreak, "\n").length + text.length });
+  const metadata = metadataEnd(doc);
+  if (metadata !== undefined && pos <= metadata) {
+    // A paragraph of its own.
+    return metadata < doc.length ? change(metadata + 1, "", `${lineBreak}${doc.lineAt(metadata + 1).text ? lineBreak : ""}`) : change(metadata, lineBreak, "");
+  }
   const line = doc.lineAt(pos);
   const before = line.text.slice(0, pos - line.from);
-  if (pos <= end && line.from > 0 && line.to < end && !line.text.slice(pos - line.from).trim() && VALUE.test(before)) {
-    // Beside a property's name, the property takes the file.
-    return { from: pos, insert: `${/\s$/.test(before) ? "" : " "}${media.reference}` };
-  }
-  const kind = parseMediaReference(media.reference)?.kind ?? "file";
-  const text = `![${altFor(fileName, kind)}](${media.reference})`;
-  if (end && pos <= end) {
-    // Never between the frontmatter's `---` lines, nor on the last of them: a paragraph of its own under them.
-    const start = bodyStart(doc);
-    return start > end ? { from: start, insert: `${text}${lineBreak}${doc.lineAt(start).text ? lineBreak : ""}` } : { from: end, insert: `${lineBreak}${text}` };
-  }
   const quotes = /^(?:[ \t]*>[ \t]?)*/.exec(line.text)![0];
   if (HEADING.test(line.text)) {
     const below = line.number < doc.lines && doc.line(line.number + 1).text.slice(quotes.length).trim();
-    return { from: line.to, insert: `${lineBreak}${quotes.trimEnd()}${lineBreak}${quotes}${text}${below ? `${lineBreak}${quotes.trimEnd()}` : ""}` };
+    return change(line.to, `${lineBreak}${quotes.trimEnd()}${lineBreak}${quotes}`, below ? `${lineBreak}${quotes.trimEnd()}` : "");
   }
   // Uploads added together each get a line, in the quote they are in. A table's row has only the one.
   const apart = line.text.includes("|") ? " " : `${lineBreak}${quotes}`;
-  return { from: pos, insert: `${UPLOAD_BEFORE.test(before) ? apart : ""}${text}${UPLOAD_AFTER.test(line.text.slice(pos - line.from)) ? apart : ""}` };
+  return change(pos, UPLOAD_BEFORE.test(before) ? apart : "", UPLOAD_AFTER.test(line.text.slice(pos - line.from)) ? apart : "");
 }
 
 /** The files a drop brings. Text files stay text: the editor reads what is in them. */
@@ -354,27 +450,29 @@ export function addFiles(view: EditorView) {
   });
 }
 
-/** The button that adds files, above the source in the modes without a toolbar. */
+/** The button that adds files, above the source in the modes without a toolbar, once the reader may add any. */
 export const uploadBar = ViewPlugin.fromClass(class {
   readonly bar = Object.assign(document.createElement("div"), { className: "svartz-submissions-rich" });
-  readonly button = Object.assign(document.createElement("button"), { type: "button", className: "sv-action" });
+  button: HTMLButtonElement | undefined;
 
-  constructor(view: EditorView) {
-    const uploads = view.state.facet(siteUploads);
-    if (!uploads) return;
-    this.button.textContent = addLabel(uploads);
-    this.button.disabled = !view.state.facet(EditorView.editable);
-    this.button.addEventListener("click", () => addFiles(view));
-    const row = Object.assign(document.createElement("div"), { className: "svartz-submissions-toolbar" });
-    row.append(this.button);
-    this.bar.append(row);
-    // Once the view is in the page.
-    queueMicrotask(() => {
-      if (view.dom.isConnected && this.bar.hasChildNodes()) view.dom.before(this.bar);
-    });
+  constructor(readonly view: EditorView) {
+    this.update(view);
   }
 
-  update({ state }: ViewUpdate) {
+  update({ state }: Pick<ViewUpdate, "state">) {
+    const uploads = state.facet(siteUploads);
+    if (!uploads) return;
+    if (!this.button) {
+      this.button = Object.assign(document.createElement("button"), { type: "button", className: "sv-action", textContent: addLabel(uploads) });
+      this.button.addEventListener("click", () => addFiles(this.view));
+      const row = Object.assign(document.createElement("div"), { className: "svartz-submissions-toolbar" });
+      row.append(this.button);
+      this.bar.append(row);
+      // Once the view is in the page.
+      queueMicrotask(() => {
+        if (this.view.dom.isConnected && this.bar.hasChildNodes()) this.view.dom.before(this.bar);
+      });
+    }
     this.button.disabled = !state.facet(EditorView.editable);
   }
 

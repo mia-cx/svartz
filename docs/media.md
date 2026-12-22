@@ -64,7 +64,10 @@ A theme or plugin that takes a file in its own field reads it with `parseMediaRe
 
 On a vault with [`@svartz/plugin-submissions`](../packages/plugin-submissions/README.md), whoever may upload can drop a file on the text, paste it, or pick it with **Add images** (**Add images or files** for an account that may send videos or PDFs too), in every mode. On a phone, the button opens the camera roll. A page type's `media` field takes a picture the same three ways, shows the one it holds, and still takes a web address.
 
-- The file's name and progress show where it will land, and writing goes on around it. The picture lands there however much is written meanwhile, in whichever mode.
+- The editor opens without waiting to hear what the reader may upload, and offers uploads once the site answers.
+- The file's name and progress show where it will land, and writing goes on around it. The picture lands there however much is written meanwhile, in whichever mode. Files added together keep the order they were picked in.
+- In frontmatter, a file only goes into a blank field of the page's type that takes one. Added anywhere else there, it goes to the start of the text.
+- A picture never replaces what someone wrote in its field after adding it, and never disappears when its field is gone. It stays in the editor, with **Use this image** or **Insert at cursor**. Removing an entry with its button also cancels the uploads in it.
 - A file over the account's limit, or of a kind it may not send, is refused before any of it is sent, with the limit named.
 - A file that fails stays in its place with what went wrong, and **Try again** where another try can help. The file doesn't have to be picked again.
 - A save waits until every file is on the page or removed.
@@ -74,7 +77,7 @@ Uploads need HTTPS, or `localhost`. Without this plugin, or for a reader who may
 
 ### Location and camera data
 
-Before a file leaves the browser, the editor takes out what a camera or phone wrote into it: the GPS position, the camera and its owner, dates (when a video was filmed among them), comments, embedded previews, and the video in a motion photo. The picture isn't encoded again, so it loses no quality. What a browser needs to draw it stays: its colour profile, its transparency and animation, and which way up it goes.
+Before a file leaves the browser, the editor takes out what a camera or phone wrote into it: the GPS position, the camera and its owner, dates (when a video was filmed among them), comments, embedded previews (which can still show what was cropped away), and the video in a motion photo. The picture isn't encoded again, so it loses no quality. What a browser needs to draw it stays: its colour profile, its transparency and animation, and which way up it goes.
 
 | Type | Cleaned |
 | --- | --- |

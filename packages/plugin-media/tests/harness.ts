@@ -95,6 +95,6 @@ export async function startSite() {
 }
 
 /** A sideways photo as a phone writes it, with where and with what it was taken. */
-export const photo = (): Promise<Buffer> =>
-  sharp({ create: { width: 400, height: 300, channels: 3, background: "teal" } }).jpeg()
-    .withExif({ IFD0: { Make: "PhoneCorp" }, IFD3: { GPSLatitudeRef: "N", GPSLatitude: "51/1 30/1 0/1" } }).withMetadata({ orientation: 6 }).toBuffer();
+export const photo = (format: "jpeg" | "png" | "webp" | "avif" | "gif" = "jpeg", orientation = 6): Promise<Buffer> =>
+  sharp({ create: { width: 400, height: 300, channels: 3, background: { r: orientation, g: 90, b: 90 } } }).toFormat(format)
+    .withExif({ IFD0: { Make: "PhoneCorp" }, IFD3: { GPSLatitudeRef: "N", GPSLatitude: "51/1 30/1 0/1" } }).withMetadata({ orientation }).toBuffer();

@@ -43,7 +43,7 @@ describe("sending a file", () => {
   });
 
   it("leaves out where and with what a photo was taken, and keeps it the right way up", async () => {
-    const taken = await (await fetch("/made/photo.jpg")).blob();
+    const taken = await (await fetch("/made/photo.jpeg")).blob();
     expect(await taken.text()).toContain("PhoneCorp");
 
     const { name, width, height } = await (await as("ada"))!.send(file(taken));
@@ -52,6 +52,17 @@ describe("sending a file", () => {
     expect(await stored.text()).not.toContain("PhoneCorp");
     const shown = await createImageBitmap(stored);
     expect([width, height, shown.width, shown.height]).toEqual([300, 400, 300, 400]);
+  });
+
+  it.each(["jpeg", "png", "webp", "avif", "gif"])("gives a %s photo the size a page shows it at, however it was held", async (format) => {
+    for (const orientation of [1, 3, 6, 8]) {
+      const taken = await (await fetch(`/made/photo.${format}?orientation=${orientation}`)).blob();
+      const { name, width, height } = await (await as("ada"))!.send(file(taken));
+      const shown = new Image();
+      shown.src = `/as/guest/wiki/_svartz/media/${name}/`;
+      await shown.decode();
+      expect([orientation, width, height]).toEqual([orientation, shown.naturalWidth, shown.naturalHeight]);
+    }
   });
 
   it.each([

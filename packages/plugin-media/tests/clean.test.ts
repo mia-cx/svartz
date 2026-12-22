@@ -106,6 +106,21 @@ describe("what hides in odd places", () => {
     expect(await drawn(after)).toEqual(await drawn(plain));
   });
 
+  it("goes from a JPEG's own preview, which can show what was cropped away", async () => {
+    const plain = await photo().jpeg({ quality: 90 }).toBuffer();
+    // As older cameras and editors write it: 4 by 3 pixels in the JFIF segment, and a second preview after it.
+    const pixels = Buffer.alloc(4 * 3 * 3, "PREVIEW");
+    const jfif = (rest: number[], more = Buffer.alloc(0)) => segment(0xe0, Buffer.concat([Buffer.from("JFIF\0"), Buffer.from([1, 2, 1, 0, 72, 0, 96, ...rest]), more]));
+    const before = Buffer.concat([
+      plain.subarray(0, 2), jfif([4, 3], pixels), segment(0xe0, Buffer.concat([Buffer.from("JFXX\0"), Buffer.from([0x13, 4, 3]), pixels])), plain.subarray(2),
+    ]);
+    const after = cleaned(before);
+    expect([before.includes("PREVIEW"), after.includes("PREVIEW"), after.includes("JFXX")]).toEqual([true, false, false]);
+    // Its version and pixel density stay, and it says it has no preview.
+    expect(after.includes(jfif([0, 0]))).toBe(true);
+    expect(await drawn(after)).toEqual(await drawn(plain));
+  });
+
   it("goes from a PNG: text, times and what follows its end", async () => {
     const plain = await photo().png().toBuffer();
     const chunk = (type: string, content: string) => {

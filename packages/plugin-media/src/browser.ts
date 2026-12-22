@@ -37,9 +37,6 @@ export interface MediaUploads {
   uploads(): Promise<Uploads | undefined>;
 }
 
-/** Longest a page waits to hear what the reader may upload before it goes on without uploads. */
-const LIMITS_TIMEOUT_MS = 5000;
-
 const rootOf = ({ mountPath }: BrowserOptions, { base }: BrowserScriptContext) => `${base}${mountPath}/_svartz/media/`;
 
 export function provides(options: BrowserOptions, context: BrowserScriptContext): MediaUploads {
@@ -48,7 +45,7 @@ export function provides(options: BrowserOptions, context: BrowserScriptContext)
     async uploads() {
       // Browsers hash only on HTTPS and localhost, and an upload needs its hash.
       if (!crypto.subtle) return undefined;
-      const answer = await fetch(root, { signal: AbortSignal.timeout(LIMITS_TIMEOUT_MS) });
+      const answer = await fetch(root);
       if (!answer.ok) return undefined;
       const { limits } = await answer.json() as { limits: KindLimits };
       const types: Record<string, string[]> = {};

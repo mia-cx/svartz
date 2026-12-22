@@ -72,11 +72,21 @@ const tiffIn = (block: Uint8Array) => (ascii(block, 0, 6) === EXIF ? block.subar
 
 /** Whether a JPEG's segment says how to show the picture. */
 function keepsSegment(marker: number, content: Uint8Array): boolean {
-  if (marker === 0xe0) return ascii(content, 0, 5) === "JFIF\0";
   if (marker === 0xe2) return ascii(content, 0, 12) === "ICC_PROFILE\0";
   if (marker === 0xee) return ascii(content, 0, 5) === "Adobe";
   // Any other application data, and comments.
   return !(marker >= 0xe0 && marker <= 0xef) && marker !== 0xfe;
+}
+
+/** Where JFIF's version and pixel density end, and the size of its preview starts. */
+const JFIF_PREVIEW = 12;
+
+/** A JFIF segment without the small preview it may hold, which can still show what was cropped away. */
+function withoutPreview(content: Uint8Array): Uint8Array {
+  const segment = new Uint8Array(4 + JFIF_PREVIEW + 2);
+  segment.set([0xff, 0xe0, 0, segment.length - 2]);
+  segment.set(content.subarray(0, JFIF_PREVIEW), 4);
+  return segment;
 }
 
 function cleanJpeg(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
@@ -102,7 +112,8 @@ function cleanJpeg(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
       while (end < bytes.length && !(bytes[end] === 0xff && bytes[end + 1] !== 0 && !(bytes[end + 1]! >= 0xd0 && bytes[end + 1]! <= 0xd7))) end++;
       if (end >= bytes.length) return unclean("a JPEG has no end");
     }
-    if (keepsSegment(marker, content)) kept.push(bytes.subarray(at, end));
+    if (marker === 0xe0 && ascii(content, 0, 5) === "JFIF\0") kept.push(withoutPreview(content));
+    else if (keepsSegment(marker, content)) kept.push(bytes.subarray(at, end));
     at = end;
   }
   const upright: Uint8Array[] = [];

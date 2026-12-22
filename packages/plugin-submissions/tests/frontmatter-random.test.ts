@@ -5,7 +5,11 @@
  */
 import { EditorState, type ChangeSpec } from "@codemirror/state";
 import { expect, it } from "vitest";
-import { addRecord, encode, Frontmatter, readValues } from "../src/frontmatter";
+import type { FormField, PageForms } from "@svartz/core";
+import { extractFrontmatter } from "../../plugins/src/internal/parse";
+import { addRecord, encode, Frontmatter, readValues, valueAt } from "../src/frontmatter";
+import { pictureField } from "../src/page-form";
+import { insertion } from "../src/uploads";
 
 /** Mulberry32. */
 function randomFrom(seed: number) {
@@ -158,4 +162,61 @@ it.each([1, 2, 3])("keeps everything an edit doesn't name (seed %i)", (seed) => 
     if (!["set", "clear", "dropRecord", "changeItem", "dropItem", "clearRecordKey", "changeRecord"].includes(kind)) expect(ownComments(after), context).toEqual(ownComments(before));
     edits++;
   }
+});
+
+const image = (name: string): FormField => ({ name, label: name, required: false, input: { type: "image" }, problem: () => undefined });
+const text = (name: string): FormField => ({ ...image(name), input: { type: "text" } });
+const records = (name: string): FormField => ({ ...image(name), input: { type: "records", fields: [text("a"), image("b"), image("c")] } });
+/** A page type where some fields take a picture and others don't. */
+const FORMS: PageForms = { types: [], fields: () => [image("one"), text("list"), records("recs"), records("alone"), image("last")] };
+const TOML = ['title = "Tide"', "tags = [\n  \"a\",\n]", "# note", "", 'one = ""', "[last]", 'b = "+++"'];
+
+it.each([1, 2, 3])("takes a file anywhere in a page, and changes nothing else (seed %i)", (seed) => {
+  const { pick, chance, random, note } = generator(randomFrom(seed));
+  const REFERENCE = `media:${"a".repeat(64)}.png#40x30`;
+  const landed = { field: 0, text: 0 };
+  while (landed.field + landed.text < 4000) {
+    // Keys often stand without a value here, which is where a file could go wrong.
+    const yaml = note().replace(/^( *(?:- )?[abc]|one|last):.*$/gm, (line, key: string) => (chance(0.3) ? `${key}:` : line));
+    const lineBreak = pick(["\n", "\r\n"]);
+    const before = (chance(0.2) ? `+++\n${TOML.filter(() => chance(0.6)).join("\n")}\n+++\nBody\n` : yaml).replaceAll("\n", lineBreak);
+    const metadata = (source: string) => {
+      try {
+        return extractFrontmatter(source);
+      } catch {
+        return undefined;
+      }
+    };
+    const opened = metadata(before);
+    if (!opened) continue;
+    let state = EditorState.create({ doc: before, extensions: EditorState.lineSeparator.of(lineBreak) });
+    const pos = Math.floor(random() * (state.doc.length + 1));
+    const view = { get state() { return state; }, dispatch: (change: { changes: ChangeSpec }) => void (state = state.update(change).state) };
+    const place = pictureField(view as unknown as Parameters<typeof pictureField>[0], FORMS, pos);
+    const path = place?.path();
+    if (place) expect(place.write(REFERENCE)).toBe("written");
+    else view.dispatch({ changes: insertion(state, pos, REFERENCE, "sunset.png") });
+
+    const after = state.sliceDoc();
+    const read = metadata(after);
+    const context = `at ${pos} in\n${before}\n=>\n${after}`;
+    expect(read, context).toBeDefined();
+    const values = (source: Record<string, unknown> | undefined) => comparable((source ?? {}) as Value);
+    if (path) {
+      expect(valueAt(read!.frontmatter, path), context).toBe(REFERENCE);
+      expect(valueAt(opened.frontmatter, path) ?? null, context).toBeNull();
+      // Taken out again, the page reads as it did.
+      const frontmatter = Frontmatter.read(state.doc, lineBreak)!;
+      expect(values(readValues(state.update({ changes: frontmatter.blank(path) }).state.sliceDoc())), context).toEqual(values(opened.frontmatter));
+      expect(read!.bodyMarkdown, context).toBe(opened.bodyMarkdown);
+      landed.field++;
+    } else {
+      expect(values(read!.frontmatter), context).toEqual(values(opened.frontmatter));
+      expect(read!.bodyMarkdown.replace(`![sunset](${REFERENCE})`, "").replace(/\s/g, ""), context).toBe(opened.bodyMarkdown.replace(/\s/g, ""));
+      expect(read!.bodyMarkdown, context).toContain(`![sunset](${REFERENCE})`);
+      landed.text++;
+    }
+  }
+  // Both ways were really tried.
+  expect(Math.min(landed.field, landed.text)).toBeGreaterThan(50);
 });

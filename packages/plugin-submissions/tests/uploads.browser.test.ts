@@ -45,6 +45,10 @@ const field = (name: string, label: string, input: FormField["input"], more: Par
 const TYPES: Record<string, readonly FormField[]> = {
   artwork: [field("name", "Name", { type: "text" }), field("image", "Image", { type: "image" }, { required: true })],
   war: [field("sides", "Sides", { type: "records", fields: [field("side", "Side", { type: "text" }), field("flag", "Flag", { type: "image" })] })],
+  atlas: [field("regions", "Regions", { type: "records", fields: [
+    field("region", "Region", { type: "text" }),
+    field("spots", "Spots", { type: "records", fields: [field("spot", "Spot", { type: "text" }), field("photo", "Photo", { type: "image" })] }),
+  ] })],
   plain: [field("by", "By", { type: "page", several: false }, { problem: (raw) => (LINK.test(String(raw)) ? undefined : "no") })],
 };
 const FORMS: PageForms = { types: Object.keys(TYPES).map((name) => ({ name, label: name })), fields: ({ type }) => TYPES[String(type)] };
@@ -75,7 +79,7 @@ afterEach(async () => {
 });
 
 type Mode = "Rich text" | "Live Preview" | "Source";
-async function edit(note: string, mode: Mode, { plugin = media() as MediaUploads | null, forms = undefined as PageForms | undefined } = {}) {
+async function edit(note: string, mode: Mode, { plugin = media() as MediaUploads | null, forms = undefined as PageForms | undefined, offered = true } = {}) {
   markdown = note;
   unmount = mount("/wiki/tide/", OPTIONS, {
     base: "", ...forms && { pageForms: async () => forms },
@@ -83,6 +87,8 @@ async function edit(note: string, mode: Mode, { plugin = media() as MediaUploads
   });
   await page.getByRole("button", { name: "Edit" }).click();
   await show(mode);
+  // Uploads are offered once the site has answered, which the editor doesn't wait for.
+  if (plugin && offered) await expect.element(page.getByRole("button", { name: /^Add images/ })).toBeVisible();
 }
 const show = async (mode: Mode) => {
   await page.getByRole("radio", { name: mode }).click();
@@ -122,9 +128,12 @@ const pick = async (button: string | RegExp, files: File[]) => {
 };
 const editor = () => page.getByRole("textbox", { name: "Page source" });
 const line = (text: string) => [...document.querySelectorAll(".cm-line")].find((each) => each.textContent!.includes(text))!;
-/** The cursor at the end of the line that says `text`. */
+/** The cursor at the end of the first line that says `text`. */
 const cursorAfter = async (text: string) => {
-  await page.getByText(text).click();
+  await vi.waitFor(() => expect(line(text)).toBeDefined());
+  const { width, height } = line(text).getBoundingClientRect();
+  // Beside its text: a waiting file can fill the rows above it.
+  await page.elementLocator(line(text)).click({ position: { x: width - 2, y: height - 4 } });
   await userEvent.keyboard("{End}");
 };
 const row = (name: string) => page.getByRole("group", { name: `Upload of ${name}` });
@@ -172,6 +181,16 @@ describe("files", () => {
     (await sending("one.png")).arrive(reference("a"));
     await expect.element(row("one.png")).not.toBeInTheDocument();
     expect(await saved()).toContain(`> A wave.![one](${reference("a")})\n> ![two](${reference("b")})\n> ![the_plan.pdf](media:${"c".repeat(64)}.pdf)\n`);
+  });
+
+  it("added above the frontmatter, where the cursor starts in Source, go under it in their order", async () => {
+    await edit(NOTE.replace("# Tide", "Tide"), "Source");
+    await pick("Add images or files", [picture("one.png"), picture("two.png"), picture("three.png")]);
+    for (const [name, digit] of [["two.png", "b"], ["three.png", "c"], ["one.png", "a"]] as const) {
+      (await sending(name)).arrive(reference(digit));
+      await expect.element(row(name)).not.toBeInTheDocument();
+    }
+    expect((await saved()).split("\r\n").filter(Boolean)).toEqual(["---", "title: Tide", "---", `![one](${reference("a")})`, `![two](${reference("b")})`, `![three](${reference("c")})`, "Tide", "A wave."]);
   });
 
   it("added in a heading, where the cursor starts, go under it in their order", async () => {
@@ -230,8 +249,9 @@ describe("files", () => {
   });
 
   it("aren't asked for on a site without uploads, or from a reader who may send none", async () => {
-    for (const plugin of [null, { uploads: async () => undefined }]) {
-      await edit("---\r\ntype: artwork\r\nimage: https://example.com/a.png\r\n---\r\nText\r\n", "Rich text", { plugin, forms: FORMS });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const plugin of [null, { uploads: async () => undefined }, { uploads: async () => Promise.reject(new Error("offline")) }]) {
+      await edit("---\r\ntype: artwork\r\nimage: https://example.com/a.png\r\n---\r\nText\r\n", "Rich text", { plugin, forms: FORMS, offered: false });
       await expect.element(page.getByRole("textbox", { name: /^Image/ })).toHaveValue("https://example.com/a.png");
       expect(document.querySelectorAll('[aria-label^="Add images"], [aria-label^="Replace image"], [aria-label^="Choose image"]')).toHaveLength(0);
       await show("Source");
@@ -239,6 +259,28 @@ describe("files", () => {
       expect(page.getByRole("button", { name: /^Add images/ }).elements()).toEqual([]);
       unmount!();
     }
+    error.mockRestore();
+  });
+
+  it.each(["Rich text", "Live Preview"] as const)("are taken in %s as soon as a slow site says so, and never hold the editor up", async (mode) => {
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    const slow: MediaUploads = { uploads: async () => (await answered, media().uploads()) };
+    await edit("---\r\ntype: artwork\r\n---\r\nText\r\n", mode, { plugin: slow, forms: FORMS, offered: false });
+    const writing = mode === "Rich text" ? page.getByRole("textbox", { name: "Name" }) : page.getByText("Text", { exact: true });
+    await writing.click();
+    await userEvent.keyboard("{End}Ti");
+    expect(page.getByRole("button", { name: /^Add images|^Choose image/ }).elements()).toEqual([]);
+    answer();
+    await expect.element(page.getByRole("button", { name: /^Add images/ })).toBeVisible();
+    // Whoever was writing goes on where they were.
+    await userEvent.keyboard("de");
+    if (mode === "Rich text") {
+      await pick("Choose image: Image", [picture()]);
+      (await sending("sunset.png")).arrive(reference("a"));
+      await expect.element(page.getByRole("button", { name: "Replace image: Image" })).toBeVisible();
+    }
+    expect(await saved()).toBe(mode === "Rich text" ? `---\r\ntype: artwork\r\nname: Tide\r\nimage: ${reference("a")}\r\n---\r\nText\r\n` : "---\r\ntype: artwork\r\n---\r\nTextTide\r\n");
   });
 
   it("a reader may only send pictures of are asked for as pictures", async () => {
@@ -314,11 +356,17 @@ describe("a file that doesn't arrive", () => {
 describe("a picture added in the frontmatter", () => {
   const typed = "---\r\ntype: artwork\r\nimage:\r\nname: Tide\r\n---\r\n\r\nText\r\n";
   it.each([
-    ["beside a property's name goes in the property", typed, "image:", typed.replace("image:", `image: ${reference("a")}`)],
+    ["beside the name of a field for one goes in the field", typed, "image:", typed.replace("image:", `image: ${reference("a")}`)],
+    ["beside the name of any other field goes under it", typed.replace("name: Tide", "name:"), "name:", typed.replace("name: Tide", "name:").replace("---\r\n\r\nText", `---\r\n![sunset](${reference("a")})\r\n\r\nText`)],
     ["anywhere else goes under it", typed, "name: Tide", typed.replace("---\r\n\r\nText", `---\r\n![sunset](${reference("a")})\r\n\r\nText`)],
+    ["beside a name whose value is a list below it goes under it all", "---\r\ntags:\r\n  - murals\r\n---\r\nText\r\n", "tags:", `---\r\ntags:\r\n  - murals\r\n---\r\n![sunset](${reference("a")})\r\n\r\nText\r\n`],
+    ["beside a name whose list isn't indented goes under it all", "---\r\ntags:\r\n# for search\r\n- murals\r\n---\r\nText\r\n", "tags:", `---\r\ntags:\r\n# for search\r\n- murals\r\n---\r\n![sunset](${reference("a")})\r\n\r\nText\r\n`],
+    ["beside a picture's name in an entry goes in the entry", "---\r\ntype: war\r\nsides:\r\n  - flag:\r\n    side: Red\r\n  - side: Blue\r\n---\r\nText\r\n", "- flag:", `---\r\ntype: war\r\nsides:\r\n  - flag: ${reference("a")}\r\n    side: Red\r\n  - side: Blue\r\n---\r\nText\r\n`],
+    ["written as TOML goes under it", '+++\r\ntitle = "Tide"\r\n+++\r\nText\r\n', "title", `+++\r\ntitle = "Tide"\r\n+++\r\n![sunset](${reference("a")})\r\n\r\nText\r\n`],
+    ["written as TOML, with no text yet, goes under it", '+++\r\ntitle = "Tide"\r\n+++', "title", `+++\r\ntitle = "Tide"\r\n+++\r\n![sunset](${reference("a")})`],
     ["of a page that is only frontmatter goes under it", "---\r\ntitle: Tide\r\n---", "title: Tide", `---\r\ntitle: Tide\r\n---\r\n![sunset](${reference("a")})`],
   ])("%s", async (_case, note, at, result) => {
-    await edit(note, "Source");
+    await edit(note, "Source", { forms: FORMS });
     await cursorAfter(at);
     paste(editor().element(), [picture()]);
     (await sending("sunset.png")).arrive(reference("a"));
@@ -414,12 +462,94 @@ describe("the form's picture", () => {
     const { arrive } = await sending("sunset.png");
     await page.getByRole("textbox", { name: "mood" }).fill("{ calm: ");
     arrive(reference("a"));
-    await expect.element(row("sunset.png")).toHaveTextContent("The page's properties can't be read.");
+    await expect.element(row("sunset.png")).toHaveTextContent("sunset.png isn't on the page yet. The page's properties can't be read.");
     await page.getByRole("textbox", { name: "mood" }).fill("{ wild: 1 }");
     await row("sunset.png").getByRole("button", { name: "Try again" }).click();
-    (await sending("sunset.png")).arrive(reference("a"));
     await expect.element(row("sunset.png")).not.toBeInTheDocument();
+    // The site has it already.
+    expect(sendings).toHaveLength(1);
     expect(await saved()).toBe(`---\r\ntype: artwork\r\nimage: ${reference("a")}\r\nmood: { wild: 1 }\r\n---\r\nText\r\n`);
+  });
+
+  it("follows its entry inside another one that moved, in Source", async () => {
+    await open("---\r\ntype: atlas\r\nregions:\r\n  - region: North\r\n  - region: South\r\n    spots:\r\n      - spot: Pier\r\n---\r\nText\r\n");
+    paste(page.getByRole("group", { name: "Pier", exact: true }).getByLabelText("Photo", { exact: true }).element(), [picture()]);
+    const { arrive } = await sending("sunset.png");
+    await show("Source");
+    await page.getByText("- region: North").click();
+    await userEvent.keyboard("{Home}{Shift>}{ArrowDown}{/Shift}{Delete}");
+    arrive(reference("a"));
+    await expect.element(row("sunset.png")).not.toBeInTheDocument();
+    expect(await saved()).toBe(`---\r\ntype: atlas\r\nregions:\r\n  - region: South\r\n    spots:\r\n      - spot: Pier\r\n        photo: ${reference("a")}\r\n---\r\nText\r\n`);
+  });
+
+  it("for a new entry comes back with that entry from another mode", async () => {
+    await open(WAR);
+    await page.getByRole("button", { name: "Add entry" }).click();
+    paste(flagOf("Entry 3").element(), [picture()]);
+    const { arrive, options } = await sending("sunset.png");
+    await show("Source");
+    await expect.element(row("sunset.png")).toBeVisible();
+    await show("Rich text");
+    await expect.element(page.getByRole("group", { name: "Entry 3", exact: true }).getByRole("group", { name: "Upload of sunset.png" })).toBeVisible();
+    expect(options.signal!.aborted).toBe(false);
+    arrive(reference("a"));
+    await expect.element(row("sunset.png")).not.toBeInTheDocument();
+    expect(await saved()).toBe(WAR.replace("Blue\r\n", `Blue\r\n  - flag: ${reference("a")}\r\n`));
+  });
+
+  it.each(["Source", "Rich text"] as const)("never takes the place of what someone wrote since, and is offered instead of it in %s", async (mode) => {
+    const held = ARTWORK.replace("# its name", "# its name\r\nimage: old.png # the mural");
+    await open(held);
+    paste(page.getByRole("textbox", { name: /^Image/ }).element(), [picture()]);
+    const { arrive } = await sending("sunset.png");
+    await show("Source");
+    await page.getByText("old.png").dblClick();
+    await cursorAfter("image: old.png");
+    await userEvent.keyboard("{Home}{Shift>}{End}{/Shift}image: new.png");
+    await show(mode);
+    arrive(reference("a"));
+    await expect.element(row("sunset.png")).toHaveTextContent("sunset.png is uploaded, but its field now says new.png.");
+    await publish();
+    await expect.element(page.getByRole("alert")).toHaveTextContent("sunset.png isn't on the page. Use it, or remove it.");
+    const kept = held.replace("old.png # the mural", "new.png");
+    if (mode === "Source") {
+      await row("sunset.png").getByRole("button", { name: "Use this image" }).click();
+      await expect.element(row("sunset.png")).not.toBeInTheDocument();
+      return expect(await saved()).toBe(kept.replace("new.png", reference("a")));
+    }
+    await row("sunset.png").getByRole("button", { name: "Remove" }).click();
+    await expect.element(page.getByRole("textbox", { name: /^Image/ })).toHaveValue("new.png");
+    expect(await saved()).toBe(kept);
+  });
+
+  it("is offered for another place when its entry is deleted", async () => {
+    await open(WAR);
+    paste(flagOf("Blue").element(), [picture()]);
+    const { arrive } = await sending("sunset.png");
+    await show("Source");
+    await cursorAfter("- side: Blue");
+    await userEvent.keyboard("{Shift>}{Home}{/Shift}{Backspace}{Backspace}{Backspace}");
+    arrive(reference("a"));
+    await expect.element(row("sunset.png")).toHaveTextContent("sunset.png is uploaded, but the field it was for is gone.");
+    await publish();
+    await expect.element(page.getByRole("alert")).toHaveTextContent("sunset.png isn't on the page. Insert it, or remove it.");
+    await cursorAfter("Text");
+    await row("sunset.png").getByRole("button", { name: "Insert at cursor" }).click();
+    await expect.element(row("sunset.png")).not.toBeInTheDocument();
+    expect(await saved()).toBe(WAR.replace("  - side: Blue\r\n", "").replace("Text", `Text![sunset](${reference("a")})`));
+  });
+
+  it("stays in sight when the page gets a type without its field", async () => {
+    await open();
+    paste(page.getByRole("textbox", { name: /^Image/ }).element(), [picture()]);
+    const { arrive, options } = await sending("sunset.png");
+    await page.getByLabelText("Page type", { exact: true }).selectOptions("plain");
+    await expect.element(page.getByLabelText("By", { exact: true })).toBeVisible();
+    await expect.element(row("sunset.png")).toBeVisible();
+    expect(options.signal!.aborted).toBe(false);
+    arrive(reference("a"));
+    await expect.element(row("sunset.png").getByRole("button", { name: "Insert at cursor" })).toBeVisible();
   });
 
   it("goes with the entry it was for", async () => {

@@ -5,7 +5,8 @@
 import type { FormField, FormInput, PageForms } from "@svartz/core";
 import type { EditorState, Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { encode, Frontmatter, isBlank, readValues, valueAt, type Path } from "./frontmatter";
+import { addRecord, encode, Frontmatter, isBlank, readValues, valueAt, type Path } from "./frontmatter";
+import type { FieldPlace } from "./uploads";
 
 /** What a field holds that it can't read, or lacks. */
 export interface Mistake {
@@ -139,6 +140,85 @@ export function newMistakes({ doc, lineBreak }: Pick<EditorState, "doc" | "lineB
   };
   const isNew = opened.doc.toString().trim() === "";
   return forms.fields(values)?.flatMap((field) => mistakesOf(field, values[field.name], [field.name], isNew ? undefined : { raw: before?.[field.name] }, moved ? byPlace : inOrder)) ?? [];
+}
+
+/**
+ * The field at `at` as a picture on its way finds it while no form shows: in its own entry, wherever that and the
+ * entries around it have moved. `before` are the keys it goes after.
+ */
+export function fieldPlace(view: Pick<EditorView, "state" | "dispatch">, at: Path, before: readonly string[]): FieldPlace {
+  const read = () => Frontmatter.read(view.state.doc, view.state.lineBreak);
+  const opened = read();
+  /** The innermost entry around the field that is in the note, and how much of the path leads to it. */
+  let written = 0;
+  let anchor: number | undefined;
+  for (const [depth, step] of at.entries()) {
+    if (typeof step !== "number") continue;
+    const entry = opened?.entries(at.slice(0, depth))[step];
+    if (!entry) break;
+    written = depth + 1;
+    anchor = Math.min(entry.from + 1, entry.to);
+  }
+  const find = (frontmatter: Frontmatter): Path | undefined => {
+    const path: (string | number)[] = [];
+    for (const [depth, step] of at.entries()) {
+      if (typeof step !== "number") {
+        path.push(step);
+        continue;
+      }
+      const entries = frontmatter.entries(path);
+      // An entry with nothing in it yet comes after those that have something.
+      const now = depth < written ? entries.findIndex(({ from, to }) => from <= place.anchor! && place.anchor! <= to) : entries.length;
+      if (now < 0) return undefined;
+      path.push(now);
+    }
+    return path;
+  };
+  const place: FieldPlace = {
+    shown: false,
+    ...(anchor !== undefined && { anchor }),
+    path() {
+      const frontmatter = read();
+      return frontmatter && find(frontmatter);
+    },
+    value: () => valueAt(read()?.values, place.path() ?? at),
+    write(reference) {
+      const { doc, lineBreak } = view.state;
+      const frontmatter = read();
+      if (!frontmatter) return "unreadable";
+      const path = find(frontmatter);
+      if (!path) return "gone";
+      const around = valueAt(frontmatter.values, path.slice(0, -1));
+      if (path.length > 1 && !isBlank(around) && (typeof around !== "object" || Array.isArray(around))) return "gone";
+      const source = (flow: boolean) => encode(reference, "", { flow });
+      const index = path.at(-2);
+      const changes = typeof index === "number" && path.length - 1 > written
+        ? addRecord(doc, lineBreak, path.slice(0, -2), index, String(path.at(-1)), source)
+        : frontmatter.set(path, source(frontmatter.inFlow(path)), before);
+      view.dispatch({ changes, userEvent: "input.upload" });
+      return "written";
+    },
+  };
+  return place;
+}
+
+/** The blank field that takes a picture on the line at `pos`, as the note's page type has it. */
+export function pictureField(view: Pick<EditorView, "state" | "dispatch">, forms: PageForms, pos: number): FieldPlace | undefined {
+  const frontmatter = Frontmatter.read(view.state.doc, view.state.lineBreak);
+  const path = frontmatter?.blankAt(pos);
+  if (!frontmatter || !path) return undefined;
+  let fields = forms.fields(frontmatter.values) ?? [];
+  let input: FormInput | undefined;
+  let before: string[] = [];
+  for (const step of path) {
+    if (typeof step === "number") continue;
+    if (input) fields = input.type === "records" ? input.fields : [];
+    const index = fields.findIndex(({ name }) => name === step);
+    if (index < 0) return undefined;
+    input = fields[index]!.input;
+    before = fields.slice(0, index).map(({ name }) => name);
+  }
+  return input?.type === "image" ? fieldPlace(view, path, before) : undefined;
 }
 
 /** The type `markdown` says it has. */

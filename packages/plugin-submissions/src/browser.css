@@ -494,7 +494,7 @@
 	margin-inline: var(--sv-space-1);
 }
 
-.svartz-submissions-upload[data-failed] {
+.svartz-submissions-upload[data-held] {
 	border-color: var(--sv-signal);
 }
 
@@ -1059,6 +1059,11 @@
 	.svartz-submissions-toolbar button {
 		flex: 1 1 1.75rem;
 		inline-size: auto;
+	}
+
+	/* One button on its own keeps its size. */
+	.svartz-submissions-toolbar .sv-action {
+		flex: none;
 	}
 
 	/* Labels above their inputs, which need the width. */

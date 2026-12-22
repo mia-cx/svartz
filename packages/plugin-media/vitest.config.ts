@@ -20,17 +20,18 @@ async function startBrowserSite() {
 /**
  * The site behind the browser tests: the deployed Worker with its D1 and R2. A page asks as an account by the base
  * it uses, `/as/<handle>` or `/as/guest`; below `/as/offline` every request breaks off.
- * `/made/photo.jpg` is a photo with its location in it.
+ * `/made/photo.<format>` is a photo with its location in it, held as `?orientation=` says.
  */
 let site: ReturnType<typeof startBrowserSite> | undefined;
 const body = async (request: IncomingMessage) => Buffer.concat(await Array.fromAsync(request as AsyncIterable<Buffer>));
 const wiki: Plugin = {
   name: "media:site",
   async configureServer({ middlewares }) {
-    // Start the Worker and sign in before the browser's upload lookup starts its five-second deadline.
+    // Start the Worker and sign in first: on a small machine that takes longer than an assertion waits.
     const { fetch, cookies } = await (site ??= startBrowserSite());
     middlewares.use(async (request, response, next) => {
-      if (request.url === "/made/photo.jpg") return response.end(await photo());
+      const made = /^\/made\/photo\.(\w+)(?:\?orientation=(\d))?$/.exec(request.url ?? "");
+      if (made) return response.end(await photo(made[1] as Parameters<typeof photo>[0], made[2] ? Number(made[2]) : undefined));
       const [, handle, path] = /^\/as\/([a-z]+)(\/.*)$/.exec(request.url ?? "") ?? [];
       if (!handle || !path?.startsWith(MEDIA)) return next();
       if (handle === "offline") return request.socket.destroy();

@@ -213,6 +213,30 @@ export class Frontmatter {
     return spans.map(([from, to, item]) => ({ from: this.start + (isSeq(node) && !node.flow ? from : item.range![0]), to: this.start + Math.max(to, this.endOf(item)) }));
   }
 
+  /** The key without a value whose own line holds `place` in the document, or none where something is written. */
+  blankAt(place: number): Path | undefined {
+    const at = place - this.start;
+    const search = (node: unknown, path: Path): Path | undefined => {
+      if (isSeq(node)) {
+        for (const [index, item] of node.items.entries()) {
+          const found = search(item, [...path, index]);
+          if (found) return found;
+        }
+      }
+      if (!isMap(node)) return undefined;
+      for (const pair of node.items as KeyPair[]) {
+        const key = [...path, String(pair.key.value)];
+        const end = this.colonEnd(pair);
+        const blank = this.pairEnd(pair) === end;
+        if (blank && pair.key.range![0] <= at && at <= (node.flow ? end : this.lineEnd(end))) return key;
+        const found = blank ? undefined : search(pair.value, key);
+        if (found) return found;
+      }
+      return undefined;
+    };
+    return search(this.root, []);
+  }
+
   private changes(edits: readonly Edit[]): ChangeSpec[] {
     return edits.map(({ from, to, insert }) => ({ from: this.start + from, to: this.start + to, insert: insert.replaceAll("\n", this.lineBreak) }));
   }

@@ -74,7 +74,9 @@ export function mount(pathname: string, options: BrowserOptions, context: Browse
       // The open panel covers its button, so only the wait for the editor can take a second press.
       if (loading) return;
       loading = true;
-      const [{ openEditor }, forms, uploads] = await Promise.all([import("./editor"), loadForms(context.pageForms), loadUploads(context)]).finally(() => (loading = false));
+      // The editor doesn't wait for this answer, which can take a while on a slow connection.
+      const uploads = loadUploads(context);
+      const [{ openEditor }, forms] = await Promise.all([import("./editor"), loadForms(context.pageForms)]).finally(() => (loading = false));
       // The page may have gone while the editor loaded; its panel would outlive the cleanup below.
       if (unmounted) return;
       close = openEditor({

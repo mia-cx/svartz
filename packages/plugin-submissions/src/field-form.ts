@@ -10,10 +10,10 @@ import type { LinkTarget } from "./api";
 import { addRecord, encode, Frontmatter, isBlank, toSource, valueAt, type Path } from "./frontmatter";
 import { REMOVE_ICON } from "./icons";
 import { mediaRoot } from "./live-preview";
-import { entryName, mistakesOf, PAGE_LINK } from "./page-form";
+import { entryName, fieldPlace, mistakesOf, PAGE_LINK } from "./page-form";
 import { linkTo, nameOf, pageCalled, pagePicker, type PagePicker } from "./page-picker";
 import { ASK, type SiteForms } from "./site-forms";
-import { droppedFiles, pastedFiles, pickFiles, siteUploads, UNREADABLE, uploadTray, type FieldPlace } from "./uploads";
+import { droppedFiles, pastedFiles, pickFiles, siteUploads, uploadTray, type FieldPlace } from "./uploads";
 import { loadLinks } from "./wikilinks";
 
 /** One field where it is now. */
@@ -68,6 +68,8 @@ export class FieldForm {
   #written: (() => void)[] = [];
   /** Lets go of the files on their way to the form's fields. */
   #uploads: (() => void)[] = [];
+  /** Lets each image field take uploads, for a form drawn before the site said that the reader may send any. */
+  #offers: (() => void)[] = [];
   #disabled = false;
 
   /** `dispatch` writes to the note as the panel's own edit. */
@@ -87,7 +89,7 @@ export class FieldForm {
     this.names = new Set(fields?.map(({ name }) => name));
     this.element.hidden = !fields?.length;
     this.element.replaceChildren(...this.#sections(fields ?? []));
-    if (values) this.view.plugin(uploadTray)?.dropUnclaimed();
+    if (values) this.view.plugin(uploadTray)?.loseUnclaimed();
   }
 
   lock(disabled: boolean) {
@@ -98,7 +100,13 @@ export class FieldForm {
   destroy() {
     for (const custom of this.#customs.splice(0)) custom.destroy();
     for (const release of this.#uploads.splice(0)) release();
+    this.#offers = [];
     this.#written = [];
+  }
+
+  /** Take uploads from here on. */
+  offerUploads() {
+    for (const offer of this.#offers) offer();
   }
 
   #sections(fields: readonly FormField[]): HTMLElement[] {
@@ -283,13 +291,13 @@ export class FieldForm {
    */
   #image(slot: Slot, id: string, check: () => boolean): Control {
     const { view } = this;
-    const uploads = view.state.facet(siteUploads);
+    let types: readonly string[] | undefined;
     const picture = make("img", { alt: "", hidden: true });
     const { input } = this.#line(slot, id, "text");
     input.inputMode = "url";
     const choose = make("button", { type: "button", className: "sv-action" });
     const remove = make("button", { type: "button", className: "sv-action", textContent: "Remove image" });
-    const controls = make("div", { className: "svartz-submissions-image-controls" }, input, ...(uploads?.types.image ? [choose] : []), remove);
+    const controls = make("div", { className: "svartz-submissions-image-controls" }, input, remove);
     const element = make("div", { className: "svartz-submissions-image" }, picture, controls);
     /** The row of the picture on its way. */
     let row: HTMLElement | undefined;
@@ -313,7 +321,7 @@ export class FieldForm {
       controls.hidden = row !== undefined;
       element.toggleAttribute("data-held", input.hidden || controls.hidden);
       // The field's label is for whichever control stands for it.
-      const labelled = !stored ? input : uploads?.types.image ? choose : remove;
+      const labelled = !stored ? input : types ? choose : remove;
       for (const control of [input, choose, remove]) control.removeAttribute("id");
       labelled.id = id;
       choose.setAttribute("aria-label", `${choose.textContent}: ${slot.field.label}`);
@@ -333,10 +341,11 @@ export class FieldForm {
     const place: FieldPlace = {
       shown: true,
       path: slot.path,
+      value: () => this.#raw(slot),
       write: (reference) => {
-        if (!this.#read()) return UNREADABLE;
+        if (!this.#read()) return "unreadable";
         this.#type(slot, reference);
-        return undefined;
+        return "written";
       },
       settled: () => {
         const focused = row?.contains(document.activeElement);
@@ -355,7 +364,11 @@ export class FieldForm {
       show();
       check();
     };
-    if (uploads?.types.image) {
+    const offer = () => {
+      types = view.state.facet(siteUploads)?.types.image;
+      if (!types || choose.parentNode) return;
+      const accept = types;
+      remove.before(choose);
       // Held from here on: asking for it while the editor swaps modes, when the form goes, would end it.
       const tray = view.plugin(uploadTray)!;
       const take = ([file]: readonly File[]) => {
@@ -365,7 +378,7 @@ export class FieldForm {
         wait(tray.addToField(file, place));
         if (focused) row!.querySelector<HTMLElement>("button:not([hidden])")!.focus();
       };
-      choose.addEventListener("click", () => pickFiles(element, uploads.types.image!, false, take));
+      choose.addEventListener("click", () => pickFiles(element, accept, false, take));
       element.addEventListener("paste", (event) => {
         const files = pastedFiles(event.clipboardData);
         if (files.length === 0) return;
@@ -389,44 +402,13 @@ export class FieldForm {
       });
       // One that was on its way when the form was last drawn.
       wait(tray.claim(slot.path(), place));
-      this.#uploads.push(() => tray.release(place, () => this.#away(slot)));
-    }
+      this.#uploads.push(() => tray.release(place, () => fieldPlace(view, slot.path(), slot.before)));
+      show();
+    };
+    this.#offers.push(offer);
     show();
+    offer();
     return { element, input, awaits: () => row !== undefined };
-  }
-
-  /** The field as a picture on its way finds it while no form shows: in its own entry, wherever that has moved. */
-  #away(slot: Slot): FieldPlace {
-    const { view } = this;
-    const at = slot.path();
-    const [list, index, key] = [at.slice(0, -2), at.at(-2), at.at(-1)!];
-    const entries = () => Frontmatter.read(view.state.doc, view.state.lineBreak)?.entries(list) ?? [];
-    const entry = typeof index === "number" ? entries()[index] : undefined;
-    const path = () => {
-      if (place.anchor === undefined) return at;
-      const now = entries().findIndex(({ from, to }) => from <= place.anchor! && place.anchor! <= to);
-      return now < 0 ? undefined : [...list, now, key];
-    };
-    const place: FieldPlace = {
-      shown: false,
-      path,
-      ...(entry && { anchor: Math.min(entry.from + 1, entry.to) }),
-      write(reference) {
-        const { doc, lineBreak } = view.state;
-        const frontmatter = Frontmatter.read(doc, lineBreak);
-        if (!frontmatter) return UNREADABLE;
-        const target = path();
-        if (!target) return undefined;
-        const source = (flow: boolean) => encode(reference, "", { flow });
-        const changes = typeof index === "number" && !entry
-          // An entry that had nothing in it yet starts with its picture.
-          ? addRecord(doc, lineBreak, list, entries().length, String(key), source)
-          : frontmatter.set(target, source(frontmatter.inFlow(target)), slot.before);
-        view.dispatch({ changes, userEvent: "input.upload" });
-        return undefined;
-      },
-    };
-    return place;
   }
 
   /** What a page field shows for a link: the page's title once the site's pages are known, else the name in the link. */
@@ -568,6 +550,15 @@ export class FieldForm {
     const raw = this.#raw(slot);
     if (Array.isArray(raw)) raw.forEach((_, index) => draw(index));
     else if (!isBlank(raw)) draw("alone");
+    // An entry whose only content is a picture still on its way isn't in the note yet.
+    const tray = this.view.plugin(uploadTray);
+    const pending = () => tray?.waiting([...slot.path(), written()]) ?? 0;
+    for (let left = pending(); left > 0;) {
+      draw();
+      const now = pending();
+      if (now >= left) break;
+      left = now;
+    }
     name();
     this.#written.push(name);
     // A link is called by its page's title, once the site's pages are known.
