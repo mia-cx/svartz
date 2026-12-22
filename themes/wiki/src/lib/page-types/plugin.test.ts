@@ -1,0 +1,106 @@
+/** Typed pages through the real pipeline, from parsing frontmatter to the index. */
+import { runStages, type PluginContext, type ProcessedFile } from '@svartz/core';
+import { createCorePlugins } from '@svartz/plugins';
+import { afterEach, expect, it, vi } from 'vitest';
+import { extensions } from '../index.js';
+
+const note = (path: string, frontmatter: string, body = ''): ProcessedFile => ({
+	path,
+	slug: path.replace(/\.md$/, '').toLowerCase(),
+	extension: '.md',
+	content: `---\n${frontmatter}\n---\n${body}`
+});
+
+/** Afresh for each build, which parses the file in place. */
+const placeType = () =>
+	note('types/Place.md', 'defines: place\nfields:\n  ruler: { kind: link }\n  allies: { kind: links }\n  size: { kind: number }\n  flag: { kind: media }\n  image: { kind: media }');
+
+/** Builds the index of `files` and answers it with every warning printed. */
+async function build(files: ProcessedFile[], theme: Record<string, unknown> = {}) {
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+	const ctx = {
+		config: {
+			id: 'wiki',
+			path: '/vault',
+			include: [],
+			exclude: [],
+			publicationMode: 'exclusion',
+			linkResolution: 'closest',
+			theme: { base: '@svartz/theme-wiki', ...theme },
+			frontmatter: {
+				titleField: 'title',
+				descriptionField: 'description',
+				tagsField: 'tags',
+				aliasesField: 'aliases',
+				createdAtField: 'created_at',
+				updatedAtField: 'updated_at',
+				publishedField: 'published_at'
+			},
+			mountPath: '',
+			site: { title: 'Wiki' },
+			discovery: { socialImages: { enabled: false }, favicon: { enabled: false } },
+			target: { type: 'static' },
+			passwordGroups: {},
+			plugins: []
+		},
+		files,
+		artifacts: new Map(),
+		meta: new Map([['svartz:theme', { routes: [] }]])
+	} as unknown as PluginContext;
+	const plugins = [...createCorePlugins(), ...extensions.flatMap((extension) => extension.plugins ?? [])];
+	await runStages(plugins, ctx, ['parseFrontmatter', 'filterUnpublished', 'allocateRoutes', 'resolveLinks', 'indexContent']);
+	// Of the emitters, only this one reads a page's image; the others write to disk.
+	await runStages(plugins.filter((plugin) => 'id' in plugin && plugin.id === 'core:emit-images'), ctx, ['emitArtifacts']);
+	return { index: ctx.index!, warnings: warn.mock.calls.map(([message]) => String(message)) };
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+it('counts link fields as backlinks, resolved as links in the body are, and never to an unpublished page', async () => {
+	const { index, warnings } = await build([
+		placeType(),
+		note('places/Vessa.md', 'type: place\nruler: "[[Quill]]"\nallies: ["[[Harbour|the harbour]]", "[[Secret]]", "[[Quill]]"]', 'Home of [[Quill]].'),
+		note('people/Quill.md', 'title: Harbourmaster Quill'),
+		note('places/Harbour.md', 'title: Harbour'),
+		note('places/Secret.md', 'draft: true')
+	]);
+	expect(index.backlinks['people/quill']).toEqual(['places/vessa']);
+	expect(index.backlinks['places/harbour']).toEqual(['places/vessa']);
+	const vessa = index.entries.find(({ slug }) => slug === 'places/vessa')!;
+	expect(vessa.links.map(({ raw, href }) => [raw, href])).toEqual([
+		['[[Quill]]', '/people/quill/'],
+		['[[Harbour|the harbour]]', '/places/harbour/'],
+		['[[Secret]]', null]
+	]);
+	expect(warnings).toEqual([]);
+});
+
+it('warns with the page and field for each mistake, and still builds', async () => {
+	const { index, warnings } = await build([
+		placeType(),
+		note('places/Vessa.md', 'type: place\nsize: vast\nmotto: Keep it lit\nflag: vessa.svg\ninfobox: { rows: { Size: 9 } }'),
+		note('places/Harbour.md', 'type: plaec')
+	]);
+	expect(warnings).toEqual([
+		'[svartz:theme-wiki] places/Vessa.md: field "size" expected a number, got "vast"',
+		'[svartz:theme-wiki] places/Vessa.md: field "motto" isn\'t a field of the page type "place"',
+		expect.stringMatching(/^\[svartz:theme-wiki\] places\/Vessa\.md: has both `type: place` and `infobox:`/),
+		expect.stringMatching(/^\[svartz:theme-wiki\] places\/Vessa\.md: field "flag" names the file "vessa\.svg"/),
+		expect.stringMatching(/^\[svartz:theme-wiki\] places\/Harbour\.md: has the type "plaec"/)
+	]);
+	expect(index.entries).toHaveLength(3);
+});
+
+it('builds a typed page whose image is missing', async () => {
+	const { index, warnings } = await build([placeType(), note('places/Vessa.md', 'type: place\nimage: vessa.png')]);
+	expect(warnings).toEqual([expect.stringMatching(/places\/Vessa\.md: field "image" names the file "vessa\.png", which isn't published/)]);
+	expect(index.entries.map(({ slug }) => slug)).toEqual(['places/vessa', 'types/place']);
+});
+
+it('reads types from the folder `theme.typesFolder` names, and leaves `type` alone in a vault without any', async () => {
+	const pages = () => [note('kinds/Place.md', 'defines: place\nfields: { ruler: { kind: link } }'), note('Vessa.md', 'type: place\nruler: "[[Quill]]"'), note('Quill.md', 'title: Quill')];
+	expect((await build(pages(), { typesFolder: 'kinds' })).index.backlinks.quill).toEqual(['vessa']);
+	vi.restoreAllMocks();
+	const { index, warnings } = await build(pages());
+	expect([index.backlinks.quill, warnings]).toEqual([[], []]);
+});

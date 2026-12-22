@@ -1,6 +1,6 @@
 ---
 title: "Wiki"
-description: "Organize articles into sections with categories, infoboxes, and recent changes."
+description: "Organize articles into sections with page types, categories, infoboxes, and recent changes."
 ---
 
 Try the [Lanternfall Wiki](https://wiki.demo.svartz.dev). Install `@svartz/theme-wiki` and configure `svartz.config.ts`:
@@ -37,8 +37,63 @@ infobox:
         Height: 32 cm
 ```
 
-`featured` picks a home-page feature; `hatnote` or `infobox` selects the article renderer in a composed vault. Use top-level `image` for a vault attachment; `infobox.image` does not publish a local attachment on its own. Use `order` to put pages or sections first.
+`featured` picks a home-page feature; `type`, `hatnote` or `infobox` selects the article renderer in a composed vault. Use top-level `image` for a vault attachment; `infobox.image` does not publish a local attachment on its own. Use `order` to put pages or sections first.
+
+## Page types
+
+A **page type** gives every page of one kind the same infobox. A note in the vault's `types/` folder defines the type and its fields; a page picks it with `type` and fills the fields in as plain frontmatter.
+
+```yaml
+# types/Item.md
+title: Item
+defines: item
+fields:
+  image: { kind: media }
+  rarity: { kind: choice, options: { common: neutral, rare: violet } }
+  cost: { kind: number, label: Cost in coins }
+  sold by: { kind: links, to: character }
+  added: { kind: date, section: Release }
+```
+
+```yaml
+# items/Storm lantern.md
+type: item
+image: storm-lantern.svg
+rarity: rare
+cost: 6
+sold by: ["[[Harbourmaster Quill]]"]
+added: 2026-08-10
+```
+
+The type's own page shows its body, as documentation for editors, above a table of its fields. Each field has a kind:
+
+| Kind | A page writes | The infobox shows |
+| --- | --- | --- |
+| `text` | `role: Harbourmaster` | The text. `[[links]]` in it work, but only link kinds count as backlinks. |
+| `number` | `cost: 6` | The number, grouped from five digits: 40,000. |
+| `date` | `added: 2026-08-10` | Aug 10, 2026 |
+| `link` | `home: "[[Vessa]]"` | A link to the page. Keep the quotes. |
+| `links` | `allies: ["[[Quill]]", "[[Mirelle Ashford]]"]` | A link to each page. |
+| `choice` | `status: unlockable` | A badge. Needs `options`: a list, or a map of each option to its badge colour. |
+| `colour` | `glass: "#f3c969"` | A swatch and the hex code. Keep the quotes: YAML reads a bare `#` as a comment. |
+| `url` | `patch notes: https://example.com/1-3` | A link to the address. |
+| `media` | `image: https://example.com/lantern.png` | The image. The first one without a `section` leads the infobox. |
+
+- Fields show in the order the type lists them: those without a `section` first, then each section. Blank fields are left out.
+- A field's `label` defaults to its name. The type's own `label` defaults to its page's title.
+- `to` names the page type a link should point at, or a list of them. It shows in the field table; links to other pages still work.
+- `options` colours are `blue`, `cyan`, `teal`, `green`, `amber`, `orange`, `red`, `violet` and `neutral`.
+- `link` and `links` fields count as links from the page: they join the graph and the other page's "What links here". They find a page by its file name or alias, as links in the body do.
+- A value its kind can't read, or a field the type doesn't have, shows as plain text, and the build prints a warning naming the page and the field. The build still succeeds.
+- A field can't use the name of page metadata, such as `title`, `tags`, `aliases`, `order`, `notices` or `type`. The build warns and skips it.
+- A `media` value is a web address. An attachment's file name works in `image`, or wherever another part of the vault already publishes the file.
+
+Set `theme.typesFolder` to keep page types in another folder. The nested `infobox:` block above still suits a one-off page. A page with both uses its type and prints a warning.
+
+The build and an editor can read types with [[reference/api/theme-wiki/page-types/index|@svartz/theme-wiki/page-types]].
+
+## Extending the theme
 
 The theme extends [[themes/minimal|minimal]], retaining its search, drawer, contents, and shared options. Wiki swaps the article chrome and listings. Its ordinary feed lists built notes; a community site can link the live [[plugins/history|Recent changes page]] separately.
 
-API reference: [[reference/api/theme-wiki/index|@svartz/theme-wiki]], configured with [[reference/api/theme-minimal/MinimalThemeConfig|MinimalThemeConfig]].
+API reference: [[reference/api/theme-wiki/index|@svartz/theme-wiki]], configured with [[reference/api/theme-wiki/WikiThemeConfig|WikiThemeConfig]].

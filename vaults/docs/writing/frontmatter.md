@@ -31,4 +31,4 @@ created_at: 2026-04-01
 | `comments: false` | Hide Giscus for this note when the vault enables it. |
 | `versions: true` | Opt a note into [[writing/post-versions\|Git post versions]]. |
 
-Rename the standard title, description, tags, aliases, and date keys with [[reference/configuration|vault frontmatter settings]]. Themes can read their own fields. Check the [[themes|theme reference]] before adding those fields.
+Rename the standard title, description, tags, aliases, and date keys with [[reference/configuration|vault frontmatter settings]]. Themes can read their own fields, and a wiki can define its own with [[themes/wiki#Page types|page types]]. Check the [[themes|theme reference]] before adding those fields.

@@ -19,7 +19,7 @@ vaults: [{ id: "wiki", path: "vault", target: { type: "static" }, theme: { base:
 
 The rail also has a Random page button. Page actions (Copy page, View as Markdown, and a plugin's Edit) sit beside the article title like Wikipedia's tabs, and a plugin's site actions (New page) follow Random page in the rail. On narrow screens the rail becomes a menu drawer and the infobox leads the article.
 
-The wiki extends `@svartz/theme-minimal`, which supplies search, the drawer, contents, and the footer. A note with an `infobox` or a `hatnote` renders as a wiki article in any site that composes the wiki, and `theme: wiki` in a note's frontmatter picks it explicitly.
+The wiki extends `@svartz/theme-minimal`, which supplies search, the drawer, contents, and the footer. A note with a page type, an `infobox` or a `hatnote` renders as a wiki article in any site that composes the wiki, and `theme: wiki` in a note's frontmatter picks it explicitly.
 
 ## Section bar
 
@@ -62,7 +62,39 @@ infobox:
 
 `infobox.image` also works, but only for URLs: the pipeline publishes attachments named by top-level `image`, `cover`, or `socialImage`. The types are exported as `Infobox` and `InfoboxSection`. Plugins that generate wiki pages should emit this shape.
 
+## Page types
+
+A note in the vault's `types/` folder defines a page type: its label, and its fields in order. A page sets `type` and the fields as flat frontmatter, and its infobox follows from the definition.
+
+```yaml
+# types/Item.md
+title: Item
+defines: item
+fields:
+  image: { kind: media }
+  rarity: { kind: choice, options: { common: neutral, rare: violet } }
+  cost: { kind: number, label: Cost in coins }
+  sold by: { kind: links, to: character }
+  added: { kind: date, section: Release }
+```
+
+```yaml
+# items/Storm lantern.md
+type: item
+image: storm-lantern.svg
+rarity: rare
+cost: 6
+sold by: ["[[Harbourmaster Quill]]"]
+added: 2026-08-10
+```
+
+The kinds are `text`, `number`, `date`, `link`, `links`, `choice`, `colour`, `url` and `media`. A mistake shows as plain text and prints a build warning; it never fails the build. The type's own page lists its fields below its body. The [wiki theme docs](https://svartz.dev/themes/wiki/) cover each kind and rule.
+
+`@svartz/theme-wiki/page-types` exports the reader and the kinds. It imports nothing from Svelte or Node, so an editor in the browser can use it.
+
 ## Settings
+
+`theme.typesFolder` names the folder page types live in, `types` by default.
 
 `theme.routes` renames the list URLs (`tags`, `folders`, `feed`); `theme.footer.links` and `theme.comments` work as in every Svartz theme.
 

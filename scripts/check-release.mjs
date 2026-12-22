@@ -26,7 +26,7 @@ const packages = [
   ['@svartz/config', 'packages/config', ['dist/index.js', 'dist/index.d.ts']],
   ['@svartz/ui', 'packages/ui', ['dist/index.js', 'dist/runtime/index.js', 'dist/stores.d.ts']],
   ['@svartz/theme-minimal', 'themes/minimal', ['dist/index.js', 'dist/runtime.js']],
-  ['@svartz/theme-wiki', 'themes/wiki', ['dist/index.js', 'dist/runtime.js']],
+  ['@svartz/theme-wiki', 'themes/wiki', ['dist/index.js', 'dist/runtime.js', 'dist/page-types/index.js']],
   ['@svartz/theme-blog', 'themes/blog', ['dist/index.js', 'dist/runtime.js']],
   ['@svartz/theme-docs', 'themes/docs', ['dist/index.js', 'dist/runtime.js']],
   ['@svartz/theme-api-docs', 'themes/api-docs', ['dist/index.js', 'dist/runtime.js']],
