@@ -1,8 +1,9 @@
 <!--
-	The article renderer's body, for a note with a page type, an `infobox` or a
-	`hatnote`: the article head with the page actions beside the title, the
-	hatnote, then the note with its infobox floated beside it. Narrow columns put
-	the infobox first. A page type's own page lists its fields below its body.
+	The article renderer's body, for a note with a page type, an `infobox`, a
+	`hatnote` or `notices`: the article head with the page actions beside the
+	title, the hatnote, the notices, then the note with its infobox floated beside
+	it. Narrow columns put the infobox first. A page type's own page lists its
+	fields below its body, and a notice's own page the pages that carry it.
 -->
 <script lang="ts">
 	import '../article.css';
@@ -12,19 +13,25 @@
 	import ArticleHead from './ArticleHead.svelte';
 	import FieldTable from './FieldTable.svelte';
 	import Infobox from './Infobox.svelte';
+	import NoticeList from '../notices/NoticeList.svelte';
+	import Notices from '../notices/Notices.svelte';
 
 	let { shell, data, entry, summary, actions, content }: RendererProps<Article> = $props();
 
 	const infobox = $derived(infoboxContent(data, entry, (name) => assetHref(shell.vault, entry, name)));
+	/** With only notices, it reads as the plain note it was, which shows no description. */
+	const plain = $derived(!data.fields && !data.infobox && !data.hatnote && !data.defines);
 </script>
 
 <div class="article wiki-prose">
 	<ArticleHead title={entry.title} site={shell.site.title}>{@render actions()}</ArticleHead>
 	{#if data.hatnote}<p class="hatnote"><DescText value={data.hatnote} entries={shell.vault.entries} /></p>{/if}
+	{#if data.notices?.length}<Notices notices={data.notices} pageTitle={entry.title} entries={shell.vault.entries} />{/if}
 	{#if infobox}<Infobox {infobox} {entry} vault={shell.vault} />{/if}
-	{@render summary()}
+	{#if !plain}{@render summary()}{/if}
 	{@render content()}
 	{#if data.defines}<FieldTable type={data.defines} vault={shell.vault} />{/if}
+	{#if data.definesNotice}<NoticeList notice={data.definesNotice} vault={shell.vault} />{/if}
 </div>
 
 <style>

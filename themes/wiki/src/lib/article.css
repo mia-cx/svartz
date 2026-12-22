@@ -8,7 +8,7 @@
 }
 
 /* Boxed blocks stay beside a floated infobox instead of running under it. */
-.wiki-prose .sv-prose :is(.sv-callout, .sv-code, .svartz-embed) {
+.wiki-prose .sv-prose :is(.sv-callout, .sv-code, .svartz-embed, .wiki-notice) {
 	overflow: hidden;
 }
 

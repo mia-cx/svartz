@@ -52,6 +52,7 @@
     "vite": "^7.0.0 || ^8.0.0"
   },
   "devDependencies": {
+    "@svartz/theme-wiki": "workspace:*",
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
     "@types/node": "^22.0.0",
     "@vitest/coverage-v8": "^4.1.12",

@@ -1,4 +1,4 @@
-import type { IndexEntry, JsonLdNode, SvartzPlugin, ThemeRenderCapabilities, TocEntry, VaultView } from '@svartz/core';
+import type { IndexEntry, JsonLdNode, SvartzPlugin, ThemeRenderCapabilities, ThemeRouteDefinition, TocEntry, VaultView } from '@svartz/core';
 import type { ExplorerItem, ExplorerNode, ThemePageProps } from '@svartz/ui';
 import type { Component, Snippet } from 'svelte';
 
@@ -162,6 +162,8 @@ export interface ThemeExtension {
 	readonly note?: Component<RendererProps<undefined>>;
 	/** List pages; the primary theme's apply, a folder's from its folder note's `theme:`. `notFound` is the primary theme's 404. */
 	readonly pages?: Partial<Record<ListPageName, Component<ThemePageProps>>>;
+	/** Pages at addresses of this theme's own, in any composed site. The build extension lists the same ones; a note at the address wins. */
+	readonly routes?: readonly ThemeRouteDefinition[];
 	readonly chrome?: ThemeChrome;
 	/** Content components (`callout`, `codeBlock`, …) this theme overrides. */
 	readonly components?: Readonly<Record<string, Component>>;
@@ -184,5 +186,7 @@ export interface ThemeBuildExtension {
 	readonly description?: string;
 	readonly version?: string;
 	readonly plugins?: readonly SvartzPlugin[];
+	/** The runtime extension's `routes`, which the build prerenders and lists in the sitemap. */
+	readonly routes?: readonly ThemeRouteDefinition[];
 	readonly capabilities?: ThemeRenderCapabilities;
 }

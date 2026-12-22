@@ -1,4 +1,5 @@
 import type { RendererSite } from '@svartz/theme-minimal/runtime';
+import { noticeAt, pageNotices, siteNotices, type Notice } from './notices/notices.js';
 import { isRecord, newestFirst, noteDate, type ExplorerNode } from '@svartz/ui';
 import {
 	bySection,
@@ -80,13 +81,15 @@ export function readInfobox(properties: Properties): Infobox | undefined {
 export const readHatnote = (properties: Properties) =>
 	typeof properties.hatnote === 'string' ? properties.hatnote : undefined;
 
-/** A note's part in the vault's page types: the type it is a page of, or the one it defines. */
+/** A note's part in the vault's page types and notices: the ones it is a page of or carries, and the one it defines. */
 export interface PageRole {
 	readonly type?: PageType;
 	readonly defines?: PageType;
+	readonly notices?: readonly Notice[];
+	readonly definesNotice?: Notice;
 }
 
-/** What the article renderer adds to a note: its infobox, hatnote, and page type's documentation. */
+/** What the article renderer adds to a note: its infobox, hatnote and notices, and what it documents. */
 export interface Article {
 	readonly infobox?: Infobox;
 	readonly hatnote?: string;
@@ -94,25 +97,35 @@ export interface Article {
 	readonly fields?: readonly FieldValue[];
 	/** The page type this note defines, whose fields it lists. */
 	readonly defines?: PageType;
+	/** The notices above the article. */
+	readonly notices?: readonly Notice[];
+	/** The notice this note defines, whose pages it lists. */
+	readonly definesNotice?: Notice;
 }
 
 /** The note's article, or undefined for a plain note. A page's type decides its infobox, over a nested `infobox`. */
-export function readArticle(properties: Properties, { type, defines }: PageRole = {}): Article | undefined {
+export function readArticle(properties: Properties, { type, defines, notices, definesNotice }: PageRole = {}): Article | undefined {
 	const hatnote = readHatnote(properties);
-	if (type) return { hatnote, fields: readFields(type, properties) };
+	if (type) return { hatnote, fields: readFields(type, properties), notices, definesNotice };
 	const infobox = readInfobox(properties);
-	return infobox || hatnote || defines ? { infobox, hatnote, defines } : undefined;
+	return infobox || hatnote || defines || notices?.length || definesNotice ? { infobox, hatnote, defines, notices, definesNotice } : undefined;
 }
 
 /** Each site's page types, read once: every page of the site asks for them. */
 const typesBySite = new WeakMap<RendererSite['entries'], PageTypes>();
 
-/** The note's part in the page types its site defines. */
+/** The note's part in the page types and notices its site defines. */
 export function pageRole(page: PageSource, site: RendererSite | undefined): PageRole {
 	if (!site) return {};
 	let types = typesBySite.get(site.entries);
 	if (!types) typesBySite.set(site.entries, (types = readPageTypes(site.entries, { folder: typesFolder(site.themeConfig), metadataFields: site.metadataFields }).types));
-	return { type: pageTypeOf(page, types), defines: definedBy(page.path, types) };
+	const notices = siteNotices(site.entries);
+	return {
+		type: pageTypeOf(page, types),
+		defines: definedBy(page.path, types),
+		notices: pageNotices(page, notices, site.metadataFields).notices,
+		definesNotice: noticeAt(page.path, notices)
+	};
 }
 
 /** One line of an infobox. */

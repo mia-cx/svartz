@@ -1122,6 +1122,63 @@ describe("Split", () => {
     expect(preview.getByRole("link", { name: "Ada Lovelace" }).element().classList).toContain("sv-link-internal");
   });
 
+  // Proves a button drawn inside a link keeps its click, as a gallery's thumbnail does: it opens the lightbox and no tab.
+  it("follows a link, but not a button inside one", async () => {
+    let pane!: HTMLElement;
+    const view = { render: () => void (pane.innerHTML = '<a href="/docs/map.png">Map <button type="button">Enlarge</button></a>'), destroy: () => {} };
+    serve(() => Response.json({}), () => Response.json({ markdown: GUIDE }));
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    unmount = mount("/docs/wiki/guide/", OPTIONS, { base: "/docs", mountContent: async (target: HTMLElement) => (pane = target, view) });
+    await page.getByRole("button", { name: "Edit" }).click();
+    await page.getByRole("radio", { name: "Split" }).click();
+    const enlarge = page.getByRole("button", { name: "Enlarge" });
+    await expect.element(enlarge).toBeVisible();
+    enlarge.element().addEventListener("click", (event) => event.preventDefault());
+
+    (enlarge.element() as HTMLElement).click();
+    expect(open).not.toHaveBeenCalled();
+    (pane.querySelector("a") as HTMLElement).click();
+    expect(open).toHaveBeenCalledOnce();
+    open.mockRestore();
+  });
+
+  // Proves a rename shows before it's published: a notice in the preview names the page as the draft titles it.
+  it.each([
+    ["the draft's own title", "title: \"Ada's guide\"", undefined, "Ada's guide"],
+    ["the published title when the draft has none", "tags: [a]", undefined, "Guide"],
+    ["a title without the comment after it", "title: Winter campaign # rename for 1.3", undefined, "Winter campaign"],
+    ["a folded title", "title: >-\n  Winter\n  campaign", undefined, "Winter campaign"],
+    ["the published title while the YAML is broken", "title: \"Winter", undefined, "Guide"],
+    ["the field the vault keeps titles in", "title: Not this\nname: This", "name", "This"],
+  ])("titles the preview with %s", async (_case, frontmatter, titleField, expected) => {
+    const titles: Array<string | undefined> = [];
+    const view = { render: (_html: string, shown?: { title?: string }) => void titles.push(shown?.title), destroy: () => {} };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+      url.includes("/links/") ? Response.json({ ...LINKS, titleField }) : Response.json({ markdown: `---\n${frontmatter}\n---\n\nBody.\n`, sha: SOURCE_SHA, destination: "pull-request" })));
+    // The editor loads an endpoint's links once, so each case is a site of its own.
+    unmount = mount("/docs/wiki/guide/", { ...OPTIONS, endpoint: `/wiki/_svartz/${encodeURIComponent(_case)}` }, { base: "/docs", mountContent: async () => view });
+    await page.getByRole("button", { name: "Edit" }).click();
+    await page.getByRole("radio", { name: "Split" }).click();
+    await expect.poll(() => titles.at(-1)).toBe(expected);
+  });
+
+  // Proves a content component that names its page, as a wiki's notices do, names the previewed one and not the one behind the editor.
+  it("titles the preview as the page it shows: the published page's title, or a new page's own", async () => {
+    const titles: Array<string | undefined> = [];
+    const view = { render: (_html: string, shown?: { title?: string }) => void titles.push(shown?.title), destroy: () => {} };
+    serve(() => Response.json({}), () => Response.json({ markdown: GUIDE }));
+    unmount = mount("/docs/wiki/guide/", OPTIONS, { base: "/docs", mountContent: async () => view });
+    await page.getByRole("button", { name: "Edit" }).click();
+    await page.getByRole("radio", { name: "Split" }).click();
+    await expect.poll(() => titles.at(-1)).toBe("Guide");
+    await userEvent.keyboard("{Escape}");
+
+    await page.getByRole("button", { name: "New page" }).click();
+    await page.getByRole("textbox", { name: "Title" }).fill("Raid of 2026");
+    await page.getByRole("radio", { name: "Split" }).click();
+    await expect.poll(() => titles.at(-1)).toBe("Raid of 2026");
+  });
+
   it("leaves the source's bytes as they were", async () => {
     const fetch = await openSplit(() => Response.json({ url: "https://github.com/acme/wiki/pull/7", number: 7 }, { status: 201 }));
     await userEvent.keyboard("Welcome.");

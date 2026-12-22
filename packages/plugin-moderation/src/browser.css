@@ -394,3 +394,14 @@
 	gap: var(--sv-space-4, 1rem);
 	margin-block-start: var(--sv-space-3, 0.75rem);
 }
+
+/* A notice at one end of its row, how many pages carry it at the other. */
+.sv-moderation-notices a {
+	justify-content: space-between;
+	gap: var(--sv-space-4, 1rem);
+}
+
+.sv-moderation-notices .sv-account-muted {
+	font-weight: 400;
+	font-variant-numeric: tabular-nums;
+}

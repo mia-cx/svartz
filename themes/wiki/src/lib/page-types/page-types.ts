@@ -16,6 +16,7 @@
  *
  * `extends: artwork` in another definition starts from these fields: it can add some, and redefine what it names.
  */
+import { SECTION_NOTICES } from '../notices/notices.js';
 import {
 	builtInKinds,
 	isEmpty,
@@ -97,7 +98,8 @@ const RESERVED = new Set([
 	...['title', 'description', 'tags', 'aliases', 'alias', 'permalink', 'slug', 'order', 'theme'],
 	...['created_at', 'updated_at', 'published_at', 'draft', 'private', 'hidden', 'encrypted', 'password_group', 'hide_locked', 'versions'],
 	...['toc', 'enableToc', 'comments', 'cssclass', 'cssclasses', 'publish'],
-	...['type', 'defines', 'extends', 'notices', 'infobox', 'hatnote', 'featured']
+	...['type', 'defines', 'extends', 'notices', 'infobox', 'hatnote', 'featured'],
+	SECTION_NOTICES
 ]);
 
 /** Frontmatter that Svartz reads, but that a page type may also define: a page sets it without its type having it. */

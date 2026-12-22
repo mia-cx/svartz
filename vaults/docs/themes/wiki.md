@@ -1,6 +1,6 @@
 ---
 title: "Wiki"
-description: "Organize articles into sections with page types, categories, infoboxes, and recent changes."
+description: "Organize articles into sections with page types, notices, categories, infoboxes, and recent changes."
 ---
 
 Try the [Lanternfall Wiki](https://wiki.demo.svartz.dev). Install `@svartz/theme-wiki` and configure `svartz.config.ts`:
@@ -37,7 +37,7 @@ infobox:
         Height: 32 cm
 ```
 
-`featured` picks a home-page feature; `type`, `hatnote` or `infobox` selects the article renderer in a composed vault. Use top-level `image` for a vault attachment; `infobox.image` does not publish a local attachment on its own. Use `order` to put pages or sections first.
+`featured` picks a home-page feature; `type`, `notices`, `hatnote` or `infobox` selects the article renderer in a composed vault. Use top-level `image` for a vault attachment; `infobox.image` does not publish a local attachment on its own. Use `order` to put pages or sections first.
 
 ## Page types
 
@@ -154,6 +154,54 @@ A lantern has every field of an item, then `burn time`. Its pages count as items
 Set `theme.typesFolder` to keep page types in another folder. The nested `infobox:` block above still suits a one-off page. A page with both uses its type and prints a warning.
 
 The build and an editor can read types with [[reference/api/theme-wiki/page-types/index|@svartz/theme-wiki/page-types]].
+
+## Notices
+
+A **notice** tells readers the state of a page: a short row with an icon, a title and a sentence, above the article. Name the ones a page carries in its frontmatter:
+
+```yaml
+notices: [stub, outdated]
+```
+
+To flag one section, use a callout with the notice's name. A title or text of your own replaces the notice's:
+
+```md
+> [!stub]
+
+> [!disputed]
+> Two alliances claim this raid.
+```
+
+Every wiki has these five. `{page}` stands for the page's title:
+
+| Name | Tone | Tells readers |
+| --- | --- | --- |
+| `stub` | info | There's more to say about {page}. |
+| `outdated` | caution | {page} has changed since this was written. |
+| `disputed` | critical | Editors disagree about whether this is accurate. |
+| `needs-sources` | caution | Some of this doesn't say where it comes from. |
+| `ongoing` | info | {page} is still in progress, so this may change. |
+
+A note in the vault's `notices/` folder adds a notice, named by its file:
+
+```yaml
+# notices/Ongoing war.md, for `notices: [ongoing-war]` and `> [!ongoing-war]`
+title: Ongoing war
+icon: swords
+tone: caution
+text: "{page} is still being fought, so this may change from day to day."
+```
+
+- `tone` is `info`, `caution` or `critical`, and sets the colour. The default is `info`.
+- `icon` is one of `book-open`, `calendar`, `clock`, `construction`, `eye-off`, `flag`, `hammer`, `heart`, `history`, `image`, `info`, `languages`, `lock`, `map-pin`, `megaphone`, `octagon-alert`, `quote`, `scale`, `shield`, `sprout`, `star`, `swords`, `triangle-alert`, `trophy` and `users`. Without one, the tone picks.
+- `text` can hold `[[links]]` and `code`, and `{page}` works inside both. Keep the quotes: YAML can't read a bare `{page}` at the start.
+- A note named after one of the five, such as `notices/stub.md`, replaces it. What the note leaves out stays as it was.
+- A note in the folder that has another name and sets none of `icon`, `tone` and `text` is an ordinary page.
+- A callout named after a notice is always that notice, even when the name is also a callout type, such as `todo`.
+- A name no notice has shows nothing, and the build prints a warning naming the page. So does a setting it can't read. The build still succeeds.
+- A password-protected note can't define a notice, since public pages show it.
+
+Each notice has a page at `/notices/<name>/` that lists every page carrying it, on the whole page or on a section. For a notice the vault defines, the list follows the note's own text, and `/notices/<name>/` redirects there when the note's address differs. A note that has a shipped notice's address without defining it, as a password-protected one does, leaves that notice without a list, and the build says so. The lists are public, as categories are. With the [[plugins/moderation|moderation plugin]], moderators find them all under **Page notices** on the dashboard.
 
 ## Callouts
 

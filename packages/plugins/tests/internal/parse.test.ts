@@ -49,6 +49,26 @@ Body content here.`;
     expect(bodyMarkdown.trim()).toBe("Body content here.");
   });
 
+  // Proves a note that built before reads the same: each of these is a block an author can leave behind.
+  it.each([
+    ["an empty line", "", {}],
+    ["only a comment", "# Add a title later", {}],
+    ["a literal null", "null", {}],
+    ["only an end marker", "...", {}],
+    ["an end marker after the fields", "title: Hello\n...", { title: "Hello" }],
+    ["a line of more than three dashes, which ends it", "title: Hello\n----\nnot: [yaml", { title: "Hello" }],
+    ["a folded title", "title: >-\n  Hello\n  there", { title: "Hello there" }],
+  ])("reads %s, with either line ending", (_case, source, expected) => {
+    for (const lineEnd of ["\n", "\r\n"]) {
+      const content = `---\n${source}\n---\nBody.`.replaceAll("\n", lineEnd);
+      expect(extractFrontmatter(content)).toEqual({ frontmatter: expected, bodyMarkdown: "Body." });
+    }
+  });
+
+  it.each(["false", "- a", "just text"])("drops frontmatter that is no set of fields: %s", (source) => {
+    expect(extractFrontmatter(`---\n${source}\n---\nBody.`)).toEqual({ frontmatter: undefined, bodyMarkdown: "Body." });
+  });
+
   it("sanitizes templater tags in frontmatter before parsing", () => {
     const content = `---
 created: <% tp.file.creation_date() %>

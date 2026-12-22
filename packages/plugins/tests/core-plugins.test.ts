@@ -74,6 +74,15 @@ describe("createCorePlugins", () => {
     }
   });
 
+  it("builds a note whose frontmatter holds only a comment", async () => {
+    const parseFrontmatter = createCorePlugins().find((plugin) => plugin.id === "core:parse-frontmatter");
+    const file = { path: "daily.md", slug: "daily", extension: ".md", content: "---\n# Add a title later\n---\nBody." };
+
+    await parseFrontmatter?.parseFrontmatter?.run({ files: [file], meta: new Map() } as never);
+
+    expect(file).toMatchObject({ frontmatter: {}, content: "Body." });
+  });
+
   it("clears parse caches when markdown changes are handled", () => {
     const plugins = createCorePlugins();
     const parseFrontmatter = plugins.find((plugin) => plugin.id === "core:parse-frontmatter");

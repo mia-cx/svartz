@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import type { ResolvedConfig } from "@svartz/core";
+import { runStages, STAGE_NAMES, type PluginContext, type ProcessedFile, type ResolvedConfig } from "@svartz/core";
+import { createCorePlugins } from "@svartz/plugins";
+import createWiki from "@svartz/theme-wiki";
 import { createHostIndexSource, createHostRegistrySource, deploymentBasePath, getGeneratedHostIndexPath, getGeneratedHostRegistryPath, getGeneratedHostStylesPath, readHostAdapterName, svelteKitPaths } from "../src/host-registry";
 
 const vault = (id: string, mountPath: string): ResolvedConfig => ({
@@ -81,6 +83,55 @@ describe("host registry", () => {
       expect(["-/account", "guides/-/account", "docs/guides/-/account", "team/-/history"].map(routes)).toEqual([false, false, false, false]);
       expect(["docs/-/guide", "docs/-/accounts", "docs/-/", "docs/-/-/account"].map(routes)).toEqual([false, false, false, false]);
     } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  // Proves a hidden note's address stays its own: a reader who knows it gets the password prompt, never a redirect or a
+  // listing, whatever else asks for it. The notes go through the real pipeline, and every claimant asks at once.
+  it("lets nothing claim a hidden note's address: aliases, notices, listings, versions or another vault", async () => {
+    const root = await mkdtemp(join(tmpdir(), "svartz-host-registry-"));
+    vi.stubEnv("WIKI_STAFF", "secret");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const note = (path: string, frontmatter: string): ProcessedFile => ({ path, slug: path, extension: ".md", content: `---\n${frontmatter}\n---\nText.\n` });
+      const hidden = ["secret", "tags/docs", "feed", "notices/stub", "notices/caf-", "v2/welcome"];
+      const config = { ...vault("wiki", "/wiki"), publicationMode: "exclusion", theme: { base: "@svartz/theme-wiki" }, passwordGroups: { staff: { env: "WIKI_STAFF" } }, outDir: join(root, "wiki", "dist") } as ResolvedConfig;
+      const theme = createWiki();
+      const ctx = {
+        config,
+        files: [
+          ...hidden.map((slug) => note(`${slug}.md`, "password_group: staff\nhide_locked: true")),
+          note("Welcome.md", `tags: [docs]\naliases: [${hidden.join(", ")}, hello]`),
+          note("notices/Caf\u00e9.md", "tone: info"),
+        ],
+        artifacts: new Map(),
+        meta: new Map<string, unknown>([["svartz:theme", theme], ["svartz:protectionReady", true]]),
+      } as unknown as PluginContext;
+      await runStages([...createCorePlugins(), ...theme.pluginPreset!.plugins!], ctx, STAGE_NAMES.slice(STAGE_NAMES.indexOf("parseFrontmatter"), STAGE_NAMES.indexOf("indexContent") + 1));
+      const { routes: wiki } = ctx.index!;
+
+      // A vault at the root whose alias reaches into the wiki's mount.
+      const blog = { all: ["/", "/wiki/secret/"], notes: ["/"], redirects: { "/wiki/secret/": "/" } };
+      for (const [id, routes] of [["blog", blog], ["wiki", wiki]] as const) {
+        await mkdir(join(root, id, "artifacts"), { recursive: true });
+        await writeFile(join(root, id, "artifacts/index.ts"), `export const index = ${JSON.stringify({ routes })};\n`);
+        await writeFile(join(root, id, "artifacts/plugin-pages.ts"), "export const pluginPages = [];\n");
+      }
+      const registry = join(root, "runtime.ts");
+      await writeFile(registry, createHostRegistrySource([{ ...vault("blog", ""), outDir: join(root, "blog", "dist") }, config], undefined, new Map([["wiki", "/wiki/v2"]])));
+      const { routes } = await import(registry) as { routes: { all: string[]; redirects: Record<string, string>; temporaryRedirects: Record<string, string> } };
+
+      const addresses = hidden.map((slug) => `/wiki/${slug}/`);
+      const claimed = [routes.redirects, routes.temporaryRedirects].flatMap(Object.keys).concat(wiki.tags, wiki.folders, wiki.feed, wiki.theme ?? []);
+      expect(addresses.filter((address) => claimed.includes(address))).toEqual([]);
+      expect(routes.all).toEqual(expect.arrayContaining(addresses));
+      // What is free still redirects.
+      expect(routes.redirects["/wiki/hello/"]).toBe("/wiki/welcome/");
+      expect(routes.temporaryRedirects["/wiki/v2/hello/"]).toBe("/wiki/welcome/");
+    } finally {
+      vi.unstubAllEnvs();
+      vi.restoreAllMocks();
       await rm(root, { recursive: true, force: true });
     }
   });

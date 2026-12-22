@@ -163,3 +163,25 @@ it("deduplicates frontmatter and inline tags without splitting case variants", (
   expect(ctx.index?.entries[0]?.tags).toEqual(["topic"]);
   expect(ctx.index?.tags).toContainEqual({ slug: "topic", title: "topic", noteCount: 1, href: "/blog/tags/topic/" });
 });
+
+// Proves a hidden note keeps its address to itself: no list claims it, so the sitemap, which lists what these name, never does.
+it("leaves a listing out of the index where a hidden protected note holds its address", () => {
+  const hidden = (slug: string) => ({ path: `${slug}.md`, slug, extension: ".md", content: "Secret", frontmatter: {}, protection: { group: "staff", hidden: true } });
+  const ctx = {
+    config: {
+      id: "blog", mountPath: "/blog", theme: { base: "minimal" },
+      frontmatter: { titleField: "title", tagsField: "tags", aliasesField: "aliases", descriptionField: "description", createdAtField: "created_at", updatedAtField: "updated_at", publishedField: "published_at" },
+      discovery: { dateSources: ["filesystem"] },
+    } as ResolvedConfig,
+    files: [
+      { path: "one.md", slug: "one", extension: ".md", content: "# One", frontmatter: { tags: ["docs"] } },
+      hidden("tags/docs"), hidden("feed"), hidden("notices/stub"),
+    ],
+    meta: new Map([["svartz:theme", { routes: ["stub", "outdated"].map((id) => ({ id, pattern: `/notices/${id}`, component: {} })) }]]),
+  } as unknown as PluginContext;
+
+  indexContent().indexContent!.run(ctx);
+  expect(ctx.index?.routes).toMatchObject({ tags: ["/blog/tags/"], feed: [], theme: ["/blog/notices/outdated/"] });
+  // The page itself still builds.
+  expect(ctx.index?.routes.all).toContain("/blog/notices/stub/");
+});

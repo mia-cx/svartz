@@ -2,6 +2,7 @@
 title: Storm lantern
 description: A sealed lantern that keeps burning through a tide.
 tags: [items]
+notices: [next-update, outdated]
 created_at: 2026-08-10
 updated_at: 2026-12-22
 type: lantern

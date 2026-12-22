@@ -11,6 +11,7 @@
 import { fileURLToPath } from "node:url";
 import { definePlugin, getCompilerContributions, type NormalizedSvartzPlugin, type SvartzPlugin } from "@svartz/core";
 import { PLUGIN_ID, type BrowserOptions } from "./api";
+import type { NoticeList } from "./notices-panel";
 import { PERMISSIONS } from "./permissions";
 import type { BuildData, ModerationOptions, ModerationServerOptions } from "./server";
 
@@ -20,6 +21,9 @@ export { PLUGIN_ID as MODERATION_PLUGIN_ID, REASON_MAX_LENGTH, TARGET_KINDS } fr
 
 /** Reports each signed-in reader may send per hour unless `limits.reportsPerHour` says otherwise. */
 export const DEFAULT_REPORTS_PER_HOUR = 10;
+
+/** Where a theme's build plugin leaves its notices' lists in `ctx.meta`, by the end of `indexContent`. */
+const NOTICE_LISTS = "svartz:noticeLists";
 
 /** The folder user pages live in unless auth's `userPages` names another. */
 const DEFAULT_USER_PAGES = "users";
@@ -89,6 +93,7 @@ export function moderation(options: ModerationOptions = {}): NormalizedSvartzPlu
         // Sync records the vault's saves, which say which pull requests are the vault's to close.
         const records = (submissions?.sync as { database?: { env?: unknown } } | undefined)?.database?.env;
         const root = (compiler.serverData.get("submissions") as { vaultRoot?: unknown } | undefined)?.vaultRoot;
+        const notices = ctx.meta.get(NOTICE_LISTS) as readonly NoticeList[] | undefined;
         const data: BuildData = {
           pages,
           ...typeof annotations?.env === "string" && { annotations: { database: annotations.env } },
@@ -101,6 +106,7 @@ export function moderation(options: ModerationOptions = {}): NormalizedSvartzPlu
             },
           },
           ...history && { history },
+          ...notices?.length && { notices },
         };
         compiler.serverData.set(PLUGIN_ID, data);
         compiler.browserResources.set(PLUGIN_ID, {

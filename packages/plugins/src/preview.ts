@@ -16,6 +16,7 @@ import remarkGfm from "./internal/gfm";
 import { findLinkSpans, mediaEmbeds, replaceEmbeds, type PositionedLink } from "./internal/link-spans";
 import { markdownProcessor } from "./internal/markdown-processor";
 import { buildSlugMap, resolveLink } from "./internal/resolve";
+import { extractFrontmatter } from "./internal/parse";
 import { pathRoute, routeHref } from "./internal/routes";
 import { transformMarkdown } from "./internal/ofm";
 import { rehypeMedia } from "./media";
@@ -164,4 +165,17 @@ export async function renderPreview(markdown: string, options: PreviewOptions): 
     }
   });
   return toHtml(tree);
+}
+
+/**
+ * The title `markdown` gives itself in the frontmatter field `titleField`, read as the build reads it; `undefined` when
+ * it has none, or while its frontmatter can't be read, as halfway through typing.
+ */
+export function previewTitle(markdown: string, titleField = "title"): string | undefined {
+  try {
+    const title = extractFrontmatter(markdown).frontmatter?.[titleField];
+    return typeof title === "string" && title ? title : undefined;
+  } catch {
+    return undefined;
+  }
 }

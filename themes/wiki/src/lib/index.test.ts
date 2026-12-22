@@ -4,10 +4,13 @@ import createNodeTheme from './index.js';
 import createRuntimeTheme from './runtime.js';
 
 describe('@svartz/theme-wiki manifests', () => {
-	it("is the wiki on minimal's routes, in both manifests", () => {
+	it("is the wiki on minimal's routes and its notices', in both manifests", () => {
 		for (const theme of [createRuntimeTheme(), createNodeTheme()]) {
 			expect([theme.id, theme.displayName]).toEqual(['@svartz/theme-wiki', 'Svartz Wiki']);
-			expect(theme.routes.map((route) => route.id)).toEqual(['home', 'tags-index', 'tag', 'feed', 'folders-index', 'folder', 'note']);
+			expect(theme.routes.map((route) => route.pattern)).toEqual([
+				...['/', '/tags', '/tags/:slug', '/feed', '/folders', '/folders/:slug', '/:slug'],
+				...['/notices/stub', '/notices/outdated', '/notices/disputed', '/notices/needs-sources', '/notices/ongoing']
+			]);
 		}
 	});
 
@@ -28,9 +31,9 @@ describe('@svartz/theme-wiki manifests', () => {
 		expect(Object.keys(theme.components ?? {})).toEqual(expect.arrayContaining(['callout', 'codeBlock', 'link', 'embed']));
 	});
 
-	it('replaces the core syntax plugin and adds page types, at build time only', () => {
+	it('replaces the core syntax plugin and adds page types and notices, at build time only', () => {
 		const plugins = createNodeTheme().pluginPreset?.plugins ?? [];
-		expect(plugins.map((plugin) => ('id' in plugin ? plugin.id : undefined))).toEqual(['core:transform-syntax', 'theme-wiki:page-types']);
+		expect(plugins.map((plugin) => ('id' in plugin ? plugin.id : undefined))).toEqual(['core:transform-syntax', 'theme-wiki:page-types', 'theme-wiki:notices']);
 		expect(createRuntimeTheme().pluginPreset).toBeUndefined();
 	});
 });

@@ -54,6 +54,8 @@ export interface SiteOptions {
   readonly comments?: string;
   /** The pages the build published. Default {@link PAGES}. */
   readonly pages?: BuildData["pages"];
+  /** The lists of the theme's notices. */
+  readonly notices?: BuildData["notices"];
   /** Identity ids config names admins. */
   readonly admins?: readonly string[];
   /** Put the history plugin on the vault, with `garden.md` and `users/grace.md` as its Markdown pages. */
@@ -71,13 +73,14 @@ const HISTORY_PERMISSIONS: PermissionDeclaration[] = [
  */
 export function createSite(db: Database, {
   vault = "notes", annotations = true, submissions = true, reportsPerHour = DEFAULT_REPORTS_PER_HOUR, accounts = true, comments = "SVARTZ_DB", pages = PAGES,
-  admins = [], history = false,
+  admins = [], history = false, notices,
 }: SiteOptions = {}) {
   const data: BuildData = {
     pages,
     ...annotations && { annotations: { database: comments } },
     ...submissions && { submissions: { repo: SUBMISSIONS.repo, records: { database: "DB", root: SUBMISSIONS.root } } },
     ...history && { history: { paths: { "garden.md": "garden", "users/grace.md": "users/grace" } } },
+    ...notices && { notices },
   };
   const options: ModerationServerOptions = { limits: { reportsPerHour } };
   const server = createServer({

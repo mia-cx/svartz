@@ -15,9 +15,9 @@ function resolveFor(plugin: NormalizedSvartzPlugin, type: string, others: unknow
  * A build of the garden vault that published `entries`, with `plugins` beside moderation, which runs after the server
  * data `before` them set.
  */
-async function build(plugins: unknown[], entries: unknown[] = [], before: Record<string, unknown> = {}) {
+async function build(plugins: unknown[], entries: unknown[] = [], before: Record<string, unknown> = {}, meta: Record<string, unknown> = {}) {
   const plugin = moderation();
-  const ctx = { config: { mountPath: "/garden" }, plugins: [plugin, ...plugins], index: { entries }, files: [], meta: new Map() } as unknown as PluginContext;
+  const ctx = { config: { mountPath: "/garden" }, plugins: [plugin, ...plugins], index: { entries }, files: [], meta: new Map(Object.entries(meta)) } as unknown as PluginContext;
   for (const [id, data] of Object.entries(before)) getCompilerContributions(ctx).serverData.set(id, data);
   await plugin.emitArtifacts!.run(ctx);
   return ctx.compiler!;
@@ -97,6 +97,12 @@ describe("the moderation plugin", () => {
       submissions: { repo: "wikiplace/wikiplace.live" },
       ...data,
     });
+  });
+
+  it("tells the server the lists of the theme's notices", async () => {
+    const notices = [{ title: "Stub", href: "/garden/notices/stub/", count: 2 }];
+
+    expect((await build([], [], {}, { "svartz:noticeLists": notices })).serverData.get("moderation")).toEqual({ pages: {}, notices });
   });
 
   it("names no owning plugin the vault lacks", async () => {

@@ -40,6 +40,8 @@ export async function createPreview(
   // `.js`, as tsup emits it beside this module in dist; Vite bundles it as a worker.
   const worker = new Worker(new URL("./preview-worker.js", import.meta.url), { type: "module", name: "svartz-submissions-preview" });
   let latest: PreviewSource | undefined;
+  /** What to call the page being rendered when its draft gives no title: the published one's, or a new page's name. */
+  let fallbackTitle: string | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let busy = false;
   /** Whether the source changed since the render in flight started. */
@@ -54,21 +56,24 @@ export async function createPreview(
     busy = true;
     stale = false;
     const { markdown, note } = latest;
-    const path = "path" in note ? note.path : links.notes.find(({ href }) => href === note.page)?.path ?? "index.md";
-    worker.postMessage({ markdown, options: { ...links, path, base } } satisfies PreviewRequest);
+    const published = links.notes.find(({ href, path }) => "path" in note ? path === note.path : href === note.page);
+    const path = "path" in note ? note.path : published?.path ?? "index.md";
+    fallbackTitle = published?.title ?? path.slice(path.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "");
+    worker.postMessage({ markdown, options: { ...links, path, base }, titleField: links.titleField } satisfies PreviewRequest);
   }
 
   worker.addEventListener("message", ({ data }: MessageEvent<PreviewReply>) => {
     busy = false;
     if (stale) return render();
     if ("error" in data) console.error("[submissions] couldn't render the preview", data.error);
-    else view.render(data.html);
+    else view.render(data.html, { title: data.title ?? fallbackTitle });
   });
 
   // Links open beside the editor, and a heading's anchor scrolls the preview, so following one never leaves the page.
   function follow(event: MouseEvent) {
-    const link = (event.target as Element).closest<HTMLAnchorElement>("a[href]");
-    if (!link) return;
+    const link = (event.target as Element).closest<HTMLElement>("a[href], button");
+    // A button inside a link, such as a gallery's thumbnail, does its own work.
+    if (!(link instanceof HTMLAnchorElement)) return;
     event.preventDefault();
     const href = link.getAttribute("href")!;
     if (href.startsWith("#")) pane.querySelector(`[id="${CSS.escape(href.slice(1))}"]`)?.scrollIntoView();

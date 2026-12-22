@@ -18,8 +18,8 @@ export interface BrowserScriptContext {
 
 /** HTML shown through a page's content components, from {@link BrowserScriptContext.mountContent}. */
 export interface ContentView {
-  /** Show `html` in place of what shows. */
-  render(html: string): void;
+  /** Show `html` in place of what shows, as the page titled `page.title`, which a content component may name. */
+  render(html: string, page?: { readonly title?: string }): void;
   destroy(): void;
 }
 

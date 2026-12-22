@@ -12,7 +12,7 @@
  *   `returnTo` with the outcome as `status`.
  * - `GET viewer/` answers `{ suspends }`: whether the reader may suspend accounts, for the Suspend action on user pages.
  *
- * The dashboard's Reports panel (`panel.ts`) lists the queue, the Suspensions panel (`suspensions.ts`) the suspensions
+ * The dashboard's Reports panel (`panel.ts`) lists the queue, the Page notices panel (`notices-panel.ts`) the theme's notices, the Suspensions panel (`suspensions.ts`) the suspensions
  * in force and the form for one account, and the Audit log panel (`audit-panel.ts`) auth's audit log. Reports are kept in the accounts database, `SVARTZ_DB`,
  * beside the accounts they name and auth's audit log, so a close and its audit entry commit in one batch. Without
  * `SVARTZ_DB` every route answers 503. The first request that reaches the database migrates it to the plugin's schema.
@@ -21,6 +21,7 @@ import { ACCOUNTS_DATABASE_ENV, audit, can, liftSuspension, readAccount, readSig
 import type { ServerContext, ServerModuleFactory } from "@svartz/core";
 import { REASON_MAX_LENGTH } from "./api";
 import { auditPanel } from "./audit-panel";
+import { noticesPanel } from "./notices-panel";
 import { reportsPanel, reportsPath } from "./panel";
 import { sameSitePath, withStatus } from "./paths";
 import { READ_REPORTS, WRITE_ACCOUNTS, WRITE_REPORTS } from "./permissions";
@@ -197,7 +198,7 @@ const moderationServer: ServerModuleFactory<ModerationServerOptions, BuildData> 
   }
 
   return {
-    dashboard: { title: "Moderation", panels: [reportsPanel(data), suspensionsPanel, auditPanel] },
+    dashboard: { title: "Moderation", panels: [reportsPanel(data), ...data.notices ? [noticesPanel(data.notices)] : [], suspensionsPanel, auditPanel] },
     handle: async (request, context) => {
       const path = new URL(request.url).pathname.slice(context.base.length);
       if (path === "/viewer/") {
