@@ -11,6 +11,7 @@ export interface Composition {
 	readonly themeConfig?: Readonly<Record<string, unknown>>;
 }
 
+/** @deprecated Nothing throws it: a mistake in a page's theme gives a warning in the build. */
 export class ThemeSelectionError extends Error {
 	override readonly name = 'ThemeSelectionError';
 }
@@ -27,6 +28,28 @@ const themeKey = (page: Page | undefined) => {
 	return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 };
 
+const warned = new Set<string>();
+
+/** Says a mistake once, in the build's log and never in a reader's browser: many pages ask for one page's theme. */
+function warnOnce(message: string): void {
+	if (typeof window !== 'undefined' || warned.has(message)) return;
+	warned.add(message);
+	console.warn(`[svartz:theme] ${message}`);
+}
+
+/** The nearest of `pages` whose `theme:` names a theme the site has, and that theme. The others' are ignored. */
+function namedTheme(composition: Composition, pages: readonly Page[]): ThemeExtension | undefined {
+	for (const page of pages) {
+		const named = themeKey(page);
+		if (named === undefined) continue;
+		const theme = themeNamed(composition, named);
+		if (theme) return theme;
+		const names = composition.extensions.map(shortName).join(', ');
+		warnOnce(`${page.path ?? page.slug}: \`theme: ${named}\` isn't one of this site's themes (${names}), so it is ignored`);
+	}
+	return undefined;
+}
+
 /**
  * The theme and renderer for a page. The page's own `theme:` wins, then the
  * nearest folder note's (`folderNotes`, nearest first), then whichever
@@ -34,42 +57,32 @@ const themeKey = (page: Page | undefined) => {
  * a plain note in the primary theme, and gets `undefined`. `vault` is the
  * page's vault, for renderers that read more than the page itself.
  *
- * Throws a `ThemeSelectionError` naming the page when `theme:` names a theme
- * the site doesn't compose, when two renderers detect the page, or when a
- * renderer rejects the page's metadata.
+ * A mistake never stops the page: the build warns, naming it, and a `theme:`
+ * the site doesn't compose is ignored, as is a renderer that rejects the
+ * page's metadata. A page two renderers detect is a plain note.
  */
 export function choosePage(composition: Composition, page: Page, folderNotes: readonly Page[] = [], vault?: Pick<VaultView, 'entries' | 'metadataFields' | 'fieldKinds'>): PageChoice | undefined {
 	const site = vault && { entries: vault.entries, metadataFields: vault.metadataFields, fieldKinds: vault.fieldKinds, themeConfig: composition.themeConfig ?? {} };
 	const where = page.path ?? page.slug;
-	const fail = (reason: string, cause?: unknown): never => {
-		throw new ThemeSelectionError(`[svartz:theme] "${where}" can't render: ${reason}`, { cause });
-	};
-	const source = [page, ...folderNotes].find((candidate) => themeKey(candidate) !== undefined);
-	const named = themeKey(source);
-	const chosen = named === undefined ? undefined : themeNamed(composition, named);
-	if (named !== undefined && !chosen) {
-		const names = composition.extensions.map(shortName).join(', ');
-		fail(`${source === page ? 'its' : `its folder note's (${source!.path ?? source!.slug})`} \`theme: ${named}\` isn't one of this site's themes (${names}).`);
-	}
+	const chosen = namedTheme(composition, [page, ...folderNotes]);
 
 	const claims: { theme: ThemeExtension; renderer: PageRenderer; data: unknown }[] = [];
 	for (const theme of chosen ? [chosen] : composition.extensions) {
 		for (const renderer of theme.renderers ?? []) {
-			let data: unknown;
 			try {
-				data = renderer.detect(page.properties, page as IndexEntry, site);
+				const data = renderer.detect(page.properties, page as IndexEntry, site);
+				if (data !== undefined) claims.push({ theme, renderer, data });
 			} catch (error) {
-				fail(`the ${renderer.id} renderer rejected its metadata: ${error instanceof Error ? error.message : String(error)}`, error);
+				warnOnce(`${where}: the ${renderer.id} renderer rejected its metadata, so the page shows as a plain note: ${error instanceof Error ? error.message : String(error)}`);
 			}
-			if (data !== undefined) claims.push({ theme, renderer, data });
 		}
 	}
 	// One renderer listed by two themes (a shared schema renderer) is one claim.
 	const distinct = [...new Map(claims.map((claim) => [claim.renderer, claim])).values()];
+	if (distinct.length === 1) return distinct[0];
 	if (distinct.length > 1) {
-		fail(`${distinct.map((claim) => `${claim.renderer.id} (${claim.theme.id})`).join(' and ')} both render it. Set \`theme:\` to choose one.`);
+		warnOnce(`${where}: ${distinct.map((claim) => `${claim.renderer.id} (${claim.theme.id})`).join(' and ')} both render it, so it shows as a plain note. Set \`theme:\` to choose one`);
 	}
-	if (distinct[0]) return distinct[0];
 	return chosen && chosen !== composition.primary ? { theme: chosen } : undefined;
 }
 
@@ -77,15 +90,5 @@ export function choosePage(composition: Composition, page: Page, folderNotes: re
  * The theme that lists a folder's page: the folder note's `theme:`, then its
  * ancestors' (`folderNotes`, nearest first), then the primary theme.
  */
-export function folderTheme(composition: Composition, folderNotes: readonly Page[]): ThemeExtension {
-	const source = folderNotes.find((note) => themeKey(note) !== undefined);
-	const named = themeKey(source);
-	if (named === undefined) return composition.primary;
-	const theme = themeNamed(composition, named);
-	if (!theme) {
-		throw new ThemeSelectionError(
-			`[svartz:theme] "${source!.path ?? source!.slug}" names \`theme: ${named}\`, which isn't one of this site's themes (${composition.extensions.map(shortName).join(', ')}).`
-		);
-	}
-	return theme;
-}
+export const folderTheme = (composition: Composition, folderNotes: readonly Page[]): ThemeExtension =>
+	namedTheme(composition, folderNotes) ?? composition.primary;

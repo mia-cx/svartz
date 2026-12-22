@@ -110,7 +110,7 @@ navboxes:
   - { title: Sells, from: item, via: sold by, groupBy: rarity, sortBy: cost }
 ```
 
-A mistake shows as plain text and prints a build warning. Only types that extend each other in a circle fail the build. The type's own page lists its fields below its body. The [wiki theme docs](https://svartz.dev/themes/wiki/) cover each kind and rule.
+A mistake shows as plain text and prints a build warning. The type's own page lists its fields below its body. The [wiki theme docs](https://svartz.dev/themes/wiki/) cover each kind and rule.
 
 `@svartz/theme-wiki/page-types` exports the reader and the kinds. It imports nothing from Svelte or Node, so an editor in the browser can use it. A plugin can add its own kinds: see [Add a field kind](https://svartz.dev/guides/add-field-kind/).
 

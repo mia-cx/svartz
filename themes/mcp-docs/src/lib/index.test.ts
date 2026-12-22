@@ -1,7 +1,7 @@
 import { materializeTheme } from '@svartz/core';
 import { extensions as api } from '@svartz/theme-api-docs/runtime';
 import { choosePage, composeThemes, compositionOf } from '@svartz/theme-minimal/runtime';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import createRuntimeTheme, { extensions as mcp } from './runtime.js';
 
 const page = (path: string, properties: Record<string, unknown>) => ({ path, slug: path.replace(/\.md$/, ''), properties });
@@ -31,8 +31,8 @@ describe('@svartz/theme-mcp-docs', () => {
 	it("leaves an HTTP page on an MCP-only site as a plain note, and names the page when a tool's metadata is invalid", () => {
 		const site = compositionOf(createRuntimeTheme());
 		expect(choosePage(site, page('rest/get-pet.md', { operation: { method: 'GET', path: '/pets' } }))).toBeUndefined();
-		expect(() => choosePage(site, page('mcp/broken.md', { operation: { protocol: 'mcp', kind: 'tool' } }))).toThrow(
-			/"mcp\/broken\.md" can't render: the mcp renderer rejected its metadata/
-		);
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		expect(choosePage(site, page('mcp/broken.md', { operation: { protocol: 'mcp', kind: 'tool' } }))).toBeUndefined();
+		expect(warn.mock.calls.flat()).toEqual([expect.stringContaining('mcp/broken.md: the mcp renderer rejected its metadata')]);
 	});
 });

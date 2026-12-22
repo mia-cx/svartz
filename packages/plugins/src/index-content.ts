@@ -25,7 +25,7 @@ import { countWords, extractDescription, stripMarkdownToText } from "./internal/
 import { hasImpossibleDay } from "./internal/calendar";
 import { normalizeDateTime, publicationOverride } from "./internal/datetime";
 import { allocateRedirects, alternateNames, hiddenSlugs, markdownHref, routeHref } from "./internal/routes";
-import { folderNoteRank, isFolderNote, normalizeSlugSegment, tagFromTitle } from "./internal/slug";
+import { folderNoteRank, isFolderNote, normalizeSlugSegment, tagAddress, tagFromTitle } from "./internal/slug";
 import { portableMarkdown } from "./internal/agent-markdown";
 import { createAssetResolver } from "./internal/asset-references";
 import { buildSlugMap, resolveLink } from "./internal/resolve";
@@ -152,8 +152,7 @@ export const indexContent = definePlugin(() => ({
       const categoryTitles = new Map<string, string>();
       // Every title that makes each tag, whatever its case: two of them share one page.
       const spellings = new Map<string, Map<string, string>>();
-      const readTitle = (title: string, isPublic: boolean): string => {
-        const tag = tagFromTitle(title);
+      const readTitle = (title: string, isPublic: boolean, tag = tagFromTitle(title)): string => {
         if (!tag) return tag;
         const titles = spellings.get(tag) ?? new Map<string, string>();
         const key = title.toLowerCase().replace(/\s+/g, " ");
@@ -170,8 +169,9 @@ export const indexContent = definePlugin(() => ({
       const readTag = (authored: string, isPublic: boolean): string => {
         const tag = authored.trim().replace(/^#/, "");
         // A tag has no spaces, so this is a title. Others keep their spelling: `c++` and `c#` are two tags.
-        if (!readsTitles || !/\s/.test(tag)) return tag.toLowerCase();
-        return readTitle(tag, isPublic);
+        if (readsTitles && /\s/.test(tag)) return readTitle(tag, isPublic);
+        const address = tagAddress(tag);
+        return address === tag.toLowerCase() ? address : readTitle(tag, isPublic, address);
       };
       const folderMembers = new Map<string, string[]>();
       const folderNotes = new Map<string, { slug: string; rank: number; title?: string }>();

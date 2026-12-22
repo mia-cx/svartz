@@ -406,17 +406,20 @@ describe("svartz CLI", () => {
     }
   }, 240_000);
 
-  it("publishes every page when one of them has dead links, a missing image and a taken slug", async () => {
+  it("publishes every page when one of them has dead links, a missing image, a taken slug, a strange tag and an unknown theme", async () => {
     const vault = await mkdtemp(resolve(os.tmpdir(), "svartz-mistakes-"));
     try {
       await writeFile(resolve(vault, "index.md"), "# Home\n");
       await writeFile(resolve(vault, "Taken.md"), "---\nslug: setup\n---\nFirst.\n");
-      await writeFile(resolve(vault, "Wrong.md"), "---\nslug: setup\nimage: missing.png\n---\n[Gone](/gone/page/) [Broken](http://localhost:port/) ![](/none.png)\n\nStill here.\n");
+      await writeFile(resolve(vault, "Wrong.md"), "---\nslug: setup\nimage: missing.png\ntags: [\"100%\"]\ntheme: nope\n---\n[Gone](/gone/page/) [Undecodable](/%E0%A4%A) <a name=\"50%\"></a> [Half](#50%) [Broken](http://localhost:port/) ![](/none.png)\n\nStill here.\n");
       const log = await buildFixture({ path: vault, site: { title: "Wiki", url: "https://example.test" } });
 
       expect(await readFile(resolve(DIST_ROOT, "wrong/index.html"), "utf8")).toContain("Still here.");
       expect(await readFile(resolve(DIST_ROOT, "setup/index.html"), "utf8")).toContain("First.");
+      expect(await readFile(resolve(DIST_ROOT, "tags/100-percent/index.html"), "utf8")).toContain("100%");
       expect(log).toContain("[svartz] /wrong/ links to /gone/page/, which this site doesn't have");
+      expect(log).toMatch(/\[svartz\] \/wrong\/ has the address \/%E0%A4%\S*A, which can't be read/);
+      expect(log).toContain("[svartz:theme] Wrong.md: `theme: nope` isn't one of this site's themes");
       expect(log).toContain("http://localhost:port/");
       expect(log).toContain('[svartz:images] Wrong.md: `image` names "missing.png"');
       expect(log).toContain("[svartz:routes] Wrong.md: `slug` gives the address /setup/, which Taken.md already has");

@@ -45,6 +45,20 @@ export const tagFromTitle = (title: string): string =>
     .join("/")
     .replace(/(^|\/)index$/, "$1index-category");
 
+/**
+ * A tag as its address has it: itself in lower case, unless an address can't hold it. Then it follows the rule for file
+ * names, so `100%` becomes `100-percent`, and parts between slashes that are blank or only dots go. `c#` becomes
+ * `c-sharp`, to stay apart from `c`.
+ */
+export const tagAddress = (tag: string): string => {
+  const parts = tag.toLowerCase().split("/");
+  if (!/[%?#\\]/.test(tag) && !parts.some((part) => /^\.*$/.test(part.trim()))) return tag.toLowerCase();
+  return parts
+    .map((part) => normalizeSlugSegment(part.trim().replace(/(?<=\p{L})#$/u, "-sharp").replace(/[\\#?]/g, " ").trim()).replace(/^-+|-+$/g, ""))
+    .filter((part) => !/^\.*$/.test(part))
+    .join("/");
+};
+
 /** {@link folderNoteRank} of a file that isn't a folder note. */
 const NOT_FOLDER_NOTE = 3;
 
