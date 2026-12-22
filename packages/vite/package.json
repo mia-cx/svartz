@@ -42,7 +42,7 @@
     "@svartz/plugins": "workspace:^",
     "@svartz/theme-minimal": "workspace:*",
     "@tailwindcss/vite": "^4.3.5",
-    "effect": "^3.19.19",
+    "effect": "^3.22.6",
     "jiti": "^2.7.0",
     "mrmime": "^2.0.1"
   },

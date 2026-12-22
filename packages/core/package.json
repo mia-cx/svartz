@@ -32,7 +32,7 @@
     "vitest": "^4.1.12"
   },
   "dependencies": {
-    "effect": "^3.19.19",
+    "effect": "^3.22.6",
     "unified": "^11.0.5"
   }
 }
