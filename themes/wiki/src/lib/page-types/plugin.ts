@@ -10,6 +10,7 @@ import {
 	typesFolder,
 	withRecords,
 	type PageSource,
+	type PageType,
 	type Problem
 } from './page-types.js';
 
@@ -20,7 +21,10 @@ const warn = ({ path, field, message }: Problem) =>
 
 const sourceOf = ({ path, frontmatter }: ProcessedFile): PageSource => ({ path, properties: frontmatter ?? {} });
 
-function run(ctx: PluginContext) {
+/** The typed notes' types, by the note's path, from {@link readNotes} to {@link fileIntoCategories}. */
+const TYPED_NOTES = 'theme-wiki:typedNotes';
+
+function readNotes(ctx: PluginContext) {
 	const notes = ctx.files.filter(({ path }) => NOTE.test(path));
 	const { dateFormat: _, ...metadataKeys } = ctx.config.frontmatter;
 	const { types, problems } = readPageTypes(notes.map(sourceOf), {
@@ -35,6 +39,8 @@ function run(ctx: PluginContext) {
 	const checkedImages = new Map<string, ReadonlySet<string>>();
 	// Set even without page types: a dev server keeps `ctx.meta` from build to build.
 	ctx.meta.set('svartz:checkedImages', checkedImages);
+	const typedNotes = new Map<string, PageType>();
+	ctx.meta.set(TYPED_NOTES, typedNotes);
 	// `type:` may mean anything to a vault that defines no page types.
 	if (types.size === 0) return;
 
@@ -51,6 +57,7 @@ function run(ctx: PluginContext) {
 			}
 			continue;
 		}
+		typedNotes.set(file.path, type);
 		pageProblems(page, type).forEach(warn);
 		checkedImages.set(file.path, new Set(type.fields.map(({ name }) => name)));
 
@@ -66,7 +73,27 @@ function run(ctx: PluginContext) {
 			}
 		}
 		file.rawLinks = [...links.values()];
-		file.categories = pageCategories(type, page.properties);
+	}
+}
+
+/**
+ * Files typed notes under the categories their fields give. Links are resolved by now, so a category made from one is
+ * named by the title of the page it leads to, unless that page is protected.
+ */
+function fileIntoCategories(ctx: PluginContext) {
+	const typedNotes = ctx.meta.get(TYPED_NOTES) as ReadonlyMap<string, PageType>;
+	if (typedNotes.size === 0) return;
+	const { mountPath, frontmatter: keys } = ctx.config;
+	const publicNotes = new Map(ctx.files.filter(({ path, protection }) => NOTE.test(path) && !protection).map((file) => [file.slug, file]));
+	for (const file of ctx.files) {
+		const type = typedNotes.get(file.path);
+		if (!type) continue;
+		file.categories = pageCategories(type, file.frontmatter ?? {}, ({ raw }) => {
+			const href = file.linkTargets?.[raw];
+			const slug = href?.slice((mountPath ?? '').length).replace(/^\/|\/$/g, '');
+			const title = slug === undefined ? undefined : publicNotes.get(slug || 'index')?.frontmatter?.[keys.titleField];
+			return typeof title === 'string' && title ? title : undefined;
+		});
 	}
 }
 
@@ -79,5 +106,6 @@ function run(ctx: PluginContext) {
  */
 export const pageTypes = (): SvartzPlugin => ({
 	id: 'theme-wiki:page-types',
-	allocateRoutes: { run, options: { enforce: 'post', fatal: true } }
+	allocateRoutes: { run: readNotes, options: { enforce: 'post', fatal: true } },
+	indexContent: { run: fileIntoCategories, options: { enforce: 'pre', fatal: true } }
 });

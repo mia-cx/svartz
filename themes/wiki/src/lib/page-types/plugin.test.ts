@@ -215,3 +215,32 @@ it('fails on page types that extend each other in a circle, and names them', asy
 	const files = [note('types/Raid.md', 'defines: raid\nextends: conflict'), note('types/Conflict.md', 'defines: conflict\nextends: raid')];
 	await expect(build(files)).rejects.toMatchObject({ errors: [{ message: expect.stringContaining('conflict → raid → conflict') }] });
 });
+
+it('files pages that link to one page together, by its title, however they spell the link', async () => {
+	vi.stubEnv('WIKI_STAFF', 'secret');
+	const type = note('types/Artwork.md', 'defines: artwork\nfields:\n  alliance: { kind: link, category: "{value} artworks" }');
+	const artwork = (name: string, link: string) => note(`${name}.md`, `type: artwork\nalliance: "[[${link}]]"`);
+	const { index } = await build(
+		[
+			type,
+			note('alliances/osu.md', 'title: The Osu! circle\naliases: [Circle]'),
+			note('alliances/Plain.md', ''),
+			note('alliances/Vault.md', 'title: Staff only\npassword_group: staff'),
+			...[artwork('A', 'osu'), artwork('B', 'Circle'), artwork('C', 'alliances/osu|them'), artwork('D', 'Plain'), artwork('E', 'Nobody'), artwork('F', 'Vault')]
+		],
+		{ passwordGroups: { staff: { env: 'WIKI_STAFF' } }, meta: { 'svartz:protectionReady': true } }
+	);
+	expect(index.tags.map(({ title, noteCount }) => [title, noteCount])).toEqual([
+		['Nobody artworks', 1],
+		['Plain artworks', 1],
+		['The Osu! circle artworks', 3],
+		// What a protected page is called stays with it; this is what the public page wrote.
+		['Vault artworks', 1]
+	]);
+});
+
+it("reads a category's title typed as a tag as that category, punctuation and all", async () => {
+	const type = note('types/Guide.md', 'defines: guide\nfields:\n  level: { kind: text, category: "{value} guides" }');
+	const { index } = await build([type, note('A.md', 'type: guide\nlevel: Beginner’s'), note('B.md', 'tags: ["#Beginner’s guides", c++]'), note('C.md', 'type: guide\nlevel: C')]);
+	expect(index.tags.map(({ slug, noteCount }) => [slug, noteCount])).toEqual([['beginner-s-guides', 2], ['c-guides', 1], ['c++', 1]]);
+});

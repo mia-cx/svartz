@@ -147,10 +147,14 @@ export const indexContent = definePlugin(() => ({
       const tagCounts = new Map<string, number>();
       // How public notes' categories read, by tag. One only protected notes have stays out of the public index.
       const categoryTitles = new Map<string, string>();
+      // The same titles as an author may type them among a note's tags.
+      const typedCategories = new Map<string, string>();
+      const readTag = (tag: string) => tag.trim().replace(/^#/, "").toLowerCase();
       for (const file of ctx.files) {
         for (const title of file.protection ? [] : file.categories ?? []) {
           const tag = tagFromTitle(title);
           if (tag && !categoryTitles.has(tag)) categoryTitles.set(tag, title);
+          if (tag) typedCategories.set(readTag(title), tag);
         }
       }
       const folderMembers = new Map<string, string[]>();
@@ -188,13 +192,9 @@ export const indexContent = definePlugin(() => ({
         const tags = [...new Set([
           ...(Array.isArray(frontmatter[fm.tagsField]) ? frontmatter[fm.tagsField] as unknown[] : [])
             .filter((tag): tag is string => typeof tag === "string")
-            .map((tag) => tag.trim().replace(/^#/, "").toLowerCase())
+            .map(readTag)
             .filter(Boolean)
-            // `Griefed artworks` typed as a tag means the category of that name, which has a hyphen in its tag.
-            .map((tag) => {
-              const hyphenated = tag.replace(/\s+/g, "-");
-              return categoryTitles.has(hyphenated) ? hyphenated : tag;
-            }),
+            .map((tag) => typedCategories.get(tag) ?? tag),
           ...(file.inlineTags ?? []),
           ...(file.categories ?? []).map(tagFromTitle).filter(Boolean),
         ])];

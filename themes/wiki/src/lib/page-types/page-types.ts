@@ -24,6 +24,7 @@ import {
 	textKind,
 	type FieldKind,
 	type FieldKinds,
+	type PageLink,
 	type Parsed,
 	type Properties,
 	type RecordSettings
@@ -304,13 +305,14 @@ export const withRecords = (values: readonly FieldValue[]): FieldValue[] =>
 
 /**
  * The categories a page's fields file it under, by title: `status: griefed` with `{value} artworks` gives "Griefed
- * artworks". A link stands for the page it names, and a value its kind can't read files the page nowhere.
+ * artworks". A link stands for the page it leads to, by the title `titleOf` gives, so every spelling of a link files
+ * into one category; without a title it is the name as written. A value its kind can't read files the page nowhere.
  */
-export function pageCategories(type: PageType, properties: Properties): string[] {
+export function pageCategories(type: PageType, properties: Properties, titleOf: (link: PageLink) => string | undefined = () => undefined): string[] {
 	const titles = withRecords(readFields(type, properties)).flatMap(({ definition, result }) => {
 		if (!definition?.category || !result.ok) return [];
 		const { category, kind } = definition;
-		const pages = (kind.links?.(result.value) ?? []).map(({ target }) => target.split('/').at(-1)!);
+		const pages = (kind.links?.(result.value) ?? []).map((link) => titleOf(link) ?? link.target.split('/').at(-1)!);
 		// A slash in a category starts one within another, which only the pattern should do.
 		return (pages.length > 0 ? pages : [plainText(result.value)]).map((name) => upperFirst(category.replaceAll(VALUE, () => name.replaceAll('/', '-'))));
 	});

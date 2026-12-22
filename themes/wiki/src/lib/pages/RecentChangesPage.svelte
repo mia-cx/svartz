@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { formatDate, tagHrefFor, type ThemePageProps } from '@svartz/ui';
+	import { formatDate, type ThemePageProps } from '@svartz/ui';
+	import CategoryLink from '../components/CategoryLink.svelte';
 	import PageTitle from '../components/PageTitle.svelte';
-	import { byDay, categoryTitle } from '../wiki.js';
+	import { byDay } from '../wiki.js';
 
 	let { vault }: ThemePageProps = $props();
 
 	const days = $derived(byDay(vault.entries));
-	const tagHref = $derived(tagHrefFor(vault));
 </script>
 
 <PageTitle title="Recent changes" summary="The most recent edits to this wiki, newest first." />
@@ -18,7 +18,7 @@
 				<li>
 					<a href={note.href} data-sv-internal>{note.title}</a>
 					{#if note.description}<span class="description">{note.description}</span>{/if}
-					{#each note.tags as tag (tag)}<a class="sv-tag" href={tagHref(tag)}>{categoryTitle(vault, tag)}</a>{/each}
+					{#each note.tags as tag (tag)}<CategoryLink class="sv-tag" {tag} {vault} />{/each}
 				</li>
 			{/each}
 		</ul>

@@ -183,10 +183,6 @@ export function wikiRoutes(themeConfig?: Properties) {
 	return { tags: prefix('tags'), folders: prefix('folders'), feed: prefix('feed') };
 }
 
-/** How a tag reads as a category: by its title when a page type's field made it, such as "Griefed artworks". */
-export const categoryTitle = (vault: { readonly tags: readonly { readonly slug: string; readonly title: string }[] }, tag: string) =>
-	vault.tags.find(({ slug }) => slug === tag)?.title ?? tag;
-
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
 /** Pages grouped under their first letter, A–Z; digits and symbols go under `#` first. */

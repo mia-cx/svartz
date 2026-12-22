@@ -128,7 +128,7 @@ fields:
   rarity: { kind: choice, options: [common, rare], category: "{value} items" }
 ```
 
-A page with `rarity: rare` joins "Rare items". The category is the tag `rare-items`, so a page with `tags: [rare-items]` or `tags: [Rare items]` is on the same category page. In a `link` or `links` field, `{value}` is the name of each page it links to. A `records` field takes a `category` without `{value}`; the fields in it can use either.
+A page with `rarity: rare` joins "Rare items". The category is the tag `rare-items`, so a page with `tags: [rare-items]` or `tags: [Rare items]` is on the same category page. In a `link` or `links` field, `{value}` is the title of each page it links to. A `records` field takes a `category` without `{value}`; the fields in it can use either.
 
 ### Extending a page type
 

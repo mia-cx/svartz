@@ -40,7 +40,10 @@ const TYPE = entry('types/Artwork.md', 'Artwork', {
 	}
 });
 
-function show(shown: IndexEntry, { type = TYPE, metadataFields, assets = [] }: { type?: IndexEntry; metadataFields?: string[]; assets?: Index['assets'] } = {}) {
+function show(
+	shown: IndexEntry,
+	{ type = TYPE, metadataFields, assets = [], tags = [] }: { type?: IndexEntry; metadataFields?: string[]; assets?: Index['assets']; tags?: Index['tags'] } = {}
+) {
 	const entries = [type, ...(shown === type ? [] : [shown])];
 	const hrefs = entries.map(({ href }) => href);
 	const index: Index = {
@@ -49,7 +52,7 @@ function show(shown: IndexEntry, { type = TYPE, metadataFields, assets = [] }: {
 		graph: {},
 		backlinks: {},
 		search: [],
-		tags: [],
+		tags,
 		folders: [],
 		routes: { mountPath: '', notes: hrefs, redirects: {}, tags: [], folders: [], feed: [], theme: [], all: hrefs },
 		assets,
@@ -198,5 +201,15 @@ it('says on a type\'s own page which fields are required, what its records hold,
 		['Date', 'date', 'Required. A date, such as 2026-08-01'],
 		['By', 'by', 'A link to a page'],
 		['State', 'state', 'One of: whole, partial']
+	]);
+});
+
+it('links the categories that have a page, and shows one only protected pages are in as text', async () => {
+	const unlocked = { ...entry('art/Tide.md', 'Tide', { type: 'artwork' }), tags: ['griefed-artworks', 'staff-artworks'] };
+	show(unlocked, { tags: [{ slug: 'griefed-artworks', title: 'Griefed artworks', noteCount: 2, href: '/tags/griefed-artworks/' }] });
+	await expect.element(page.getByRole('link', { name: 'Griefed artworks' })).toHaveAttribute('href', '/tags/griefed-artworks/');
+	expect([...document.querySelectorAll('.categories li')].map((item) => [item.textContent!.trim(), item.querySelector('a') !== null])).toEqual([
+		['Griefed artworks', true],
+		['staff-artworks', false]
 	]);
 });
