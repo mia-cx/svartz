@@ -190,3 +190,7 @@ export function allocateRedirects(
   }
   return redirects;
 }
+
+/** Where the notes are that only their readers may know of, as slugs. Nothing public may link to one's address. */
+export const hiddenSlugs = (files: readonly ProcessedFile[]): ReadonlySet<string> =>
+  new Set(files.filter(({ protection }) => protection?.hidden).map(({ slug }) => routeSlug(slug)));

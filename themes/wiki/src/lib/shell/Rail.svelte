@@ -7,7 +7,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import type { RegionProps } from '@svartz/theme-minimal/runtime';
-	import { SiteActions } from '@svartz/ui';
+	import { listingHref, SiteActions } from '@svartz/ui';
 	import Contents from '../components/Contents.svelte';
 	import DrawerMenu from '../components/DrawerMenu.svelte';
 	import { sectionMenu, wikiRoutes, type MenuFolder } from '../wiki.js';
@@ -19,13 +19,15 @@
 	const mount = $derived(shell.vault.routes.mountPath);
 	// The history plugin's page lists every edit to the wiki; the theme's own list only dates each page.
 	const edits = $derived(`${mount}/-/changes/`);
-	const changes = $derived(shell.vault.routes.pluginPages?.includes(edits) ? edits : `${mount}/${prefixes.feed}/`);
-	const portal = $derived([
-		{ label: 'Main page', href: shell.homeHref },
-		{ label: 'Recent changes', href: changes },
-		{ label: 'All pages', href: `${mount}/${prefixes.folders}/` },
-		{ label: 'Categories', href: `${mount}/${prefixes.tags}/` }
-	]);
+	const changes = $derived(shell.vault.routes.pluginPages?.includes(edits) ? edits : listingHref(shell.vault, prefixes.feed));
+	const portal = $derived(
+		[
+			{ label: 'Main page', href: shell.homeHref },
+			{ label: 'Recent changes', href: changes },
+			{ label: 'All pages', href: listingHref(shell.vault, prefixes.folders) },
+			{ label: 'Categories', href: listingHref(shell.vault, prefixes.tags) }
+		].filter((link): link is { label: string; href: string } => link.href !== undefined)
+	);
 
 	function randomPage() {
 		const candidates = shell.vault.entries.filter((note) => note.href !== shell.currentHref);

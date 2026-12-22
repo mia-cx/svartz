@@ -1,14 +1,14 @@
 <!-- Below an article: its categories bar, what links here, and when it was last edited. The main page has none. -->
 <script lang="ts">
 	import type { RegionProps } from '@svartz/theme-minimal/runtime';
-	import { formatDate, isoDate, noteDate } from '@svartz/ui';
+	import { formatDate, isoDate, listingHref, noteDate } from '@svartz/ui';
 	import CategoryLink from '../components/CategoryLink.svelte';
 	import { ARTICLE_RENDERER, articleLists, wikiRoutes } from '../wiki.js';
 
 	let { shell }: RegionProps = $props();
 
 	const entry = $derived(shell.currentHref === shell.homeHref ? undefined : shell.entry);
-	const categoriesHref = $derived(`${shell.vault.routes.mountPath}/${wikiRoutes(shell.themeConfig).tags}/`);
+	const categoriesHref = $derived(listingHref(shell.vault, wikiRoutes(shell.themeConfig).tags));
 	// The pages in the article's own lists are right above, so they aren't repeated.
 	const listed = $derived(
 		new Set(

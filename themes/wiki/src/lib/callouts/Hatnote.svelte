@@ -1,14 +1,13 @@
 <!-- `> [!main] [[Page]]` and `> [!see] [[A]], [[B]]`: a line under a heading that points to other pages, styled as the article's own hatnote. -->
 <script lang="ts">
 	import type { ContentComponentProps } from '@svartz/ui';
-	import { isUntitled } from './callouts.js';
 
 	const LABELS: Record<string, string> = { main: 'Main article:', see: 'See also:' };
 
-	let { calloutType = 'see', title, children }: ContentComponentProps = $props();
+	let { calloutType = 'see', untitled, children }: ContentComponentProps = $props();
 </script>
 
-<div class="wiki-hatnote" class:untitled={isUntitled(calloutType, title)} role="note">
+<div class="wiki-hatnote" class:untitled role="note">
 	{LABELS[calloutType]}
 	{@render children?.()}
 </div>
@@ -32,8 +31,7 @@
 		font-weight: inherit;
 	}
 
-	/* A link means the author wrote this title, even to a page named "Main". */
-	.untitled > :global(p > .callout-marker + strong:not(:has(*))) {
+	.untitled > :global(p > .callout-marker + strong) {
 		display: none;
 	}
 </style>
