@@ -41,7 +41,8 @@ it.each([
 	['> [!main] [[Alliance wars]]', 'Main article: Alliance wars', ['/alliance-wars/']],
 	['> [!see] [[Alliance wars]], [[Palette|the palette]]', 'See also: Alliance wars, the palette', ['/alliance-wars/', '/palette/']],
 	['> [!main]\n> [[Alliance wars]]', 'Main article: Alliance wars', ['/alliance-wars/']],
-	['> [!main] [[Main]]', 'Main article: Main', ['/main/']]
+	['> [!main] [[Main]]', 'Main article: Main', ['/main/']],
+	['> [!see] See', 'See also: See', []]
 ])('shows %j as a line that links its pages', async (markdown, text, links) => {
 	await show(markdown);
 

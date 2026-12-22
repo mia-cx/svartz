@@ -9,13 +9,14 @@ export interface GraphInput {
 	readonly notes: readonly GraphNote[];
 	/** Outgoing links by slug (`vault.graph`). */
 	readonly links: Readonly<Record<string, readonly string[]>>;
-	readonly tagHref: (tag: string) => string;
+	readonly tagHref: (tag: string) => string | undefined;
 }
 
 export interface GraphNode {
 	readonly id: string;
 	readonly label: string;
-	readonly href: string;
+	/** Absent for a tag without a page. */
+	readonly href?: string;
 	readonly kind: 'note' | 'tag';
 	/** Link count, which sizes the node. */
 	degree: number;

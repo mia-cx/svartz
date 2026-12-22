@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { count, folderContents, tagHrefFor, type ThemePageProps } from '@svartz/ui';
+	import { count, folderContents, tagPageHref, type ThemePageProps } from '@svartz/ui';
 	import ListHeader from '../components/ListHeader.svelte';
 	import PageList from '../components/PageList.svelte';
 
@@ -14,4 +14,4 @@
 	title={folder?.title ?? slug.split('/').at(-1) ?? 'Folder'}
 	summary="{count(contents.notes.length, 'note')} under this folder."
 />
-<PageList notes={contents.notes} folders={contents.folders} tagHref={tagHrefFor(vault)} />
+<PageList notes={contents.notes} folders={contents.folders} tagHref={tagPageHref(vault)} />

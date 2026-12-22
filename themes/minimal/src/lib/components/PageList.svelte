@@ -10,7 +10,7 @@
 	}: {
 		notes: readonly IndexEntry[];
 		folders?: readonly { slug: string; title: string; href: string; noteCount: number }[];
-		tagHref: (tag: string) => string;
+		tagHref: (tag: string) => string | undefined;
 	} = $props();
 </script>
 
