@@ -128,7 +128,7 @@ fields:
   rarity: { kind: choice, options: [common, rare], category: "{value} items" }
 ```
 
-A page with `rarity: rare` joins "Rare items". The category is the tag `rare-items`, so a page with `tags: [rare-items]` or `tags: [Rare items]` is on the same category page. In a wiki whose page types give categories, every tag with a space in it is read as a title like this. So the first time one of your types uses `category`, the tags with spaces your wiki already has get new addresses: `/tags/old maps/` becomes `/tags/old-maps/`. A tag without spaces keeps its spelling, so `c++` and `c#` stay apart. In a `link` or `links` field, `{value}` is the title of each page it links to. A `records` field takes a `category` without `{value}`; the fields in it can use either.
+A page with `rarity: rare` joins "Rare items". The category is the tag `rare-items`, so a page with `tags: [rare-items]` or `tags: [Rare items]` is on the same category page. In a wiki whose page types give categories, every tag with a space in it is read as a title like this. So the first time one of your types uses `category`, the tags with spaces your wiki already has get new addresses: `/tags/old maps/` becomes `/tags/old-maps/`. A tag without spaces keeps its spelling, so `c++` and `c#` stay apart. Titles that differ only in punctuation, such as "C++ guides" and "C# guides", share one address and one page, and the build warns about them. In a `link` or `links` field, `{value}` is the title of each page it links to. A `records` field takes a `category` without `{value}`; the fields in it can use either.
 
 ### Extending a page type
 
@@ -185,7 +185,7 @@ navboxes:
 - A page in a list isn't repeated under "What links here".
 - A type inherits the lists of the type it extends. A list with the same `title` replaces the inherited one, and a page's own list replaces its type's.
 - Unpublished pages are never listed. A password-protected page is listed only for a reader who has unlocked it.
-- A mistake prints a build warning. One in `title`, `from`, `via` or `where` leaves the list out, and one in `groupBy`, `sortBy` or `order` only leaves that out.
+- A mistake prints a build warning. One in `title`, `from`, `via` or `where`, or a key that isn't in the table, leaves the list out, and one in `groupBy`, `sortBy` or `order` only leaves that out.
 
 Set `theme.typesFolder` to keep page types in another folder. The nested `infobox:` block above still suits a one-off page. A page with both uses its type and prints a warning.
 

@@ -86,6 +86,23 @@ describe('the pages of a list', () => {
 		expect(lists(shown(['badge', 'frame']), pages)).toEqual([['Frames', [[undefined, ['Gilded', 'Star']]]]]);
 	});
 
+	it('are filtered by what their own type allows, when types that extend the listed one define the field apart', () => {
+		const sized = (options: string[], over = {}) => ({ extends: 'cosmetic', fields: { size: { kind: 'choice', options }, ...over } });
+		const over = { lantern: sized(['small', '1']), whistle: sized(['big']), rope: { extends: 'cosmetic', fields: { size: { kind: 'number' } } } };
+		const pages = [
+			entry('Lamp', { type: 'lantern', size: 'small' }),
+			entry('Horn', { type: 'whistle', size: 'big' }),
+			// Not a size a whistle can have, although a lantern can.
+			entry('Pipe', { type: 'whistle', size: 'small' }),
+			entry('Cord', { type: 'rope', size: 1 })
+		];
+		const shown = (size: unknown) => lists(entry('Sizes', { navboxes: [{ title: 'Sizes', from: 'cosmetic', where: { size } }] }), pages, over);
+		expect(shown('big')).toEqual([['Sizes', [[undefined, ['Horn']]]]]);
+		expect(shown(['big', 'small'])).toEqual([['Sizes', [[undefined, ['Horn', 'Lamp']]]]]);
+		expect(shown('1.0')).toEqual([['Sizes', [[undefined, ['Cord']]]]]);
+		expect(shown('huge')).toEqual([]);
+	});
+
 	it('appear once, however many of its links and fields lead to the page', () => {
 		const navboxes = [{ title: 'Events', from: 'community-event', via: ['participants', 'belligerents'] }];
 		const war = entry('North war', { type: 'conflict', participants: ['[[Osu]]', '[[Osu|them]]'], belligerents: [{ communities: '[[Osu]]' }] });
@@ -167,6 +184,7 @@ describe('a mistake', () => {
 		['an unknown type', list({ from: 'art' }), /^has a mistake in "Artworks": `from` names the page type "art", which no page/],
 		['a missing type', list({ from: null }), /`from` must name a page type/],
 		['a field the type lacks', list({ via: 'comunity' }), /`via` names "comunity", which isn't a field of "artwork"/],
+		['a misspelled key', [{ title: 'Artworks', from: 'artwork', wher: { status: 'griefed' } }], /^has a mistake in "Artworks": has the unknown key "wher"; the keys are title, from, via/],
 		['a blank field', list({ via: null }), /`via` is blank; leave it out to list every page/],
 		['a field without links', list({ via: 'pixels' }), /`via` names "pixels", which holds no links/],
 		['a value no page can have', list({ where: { status: 'gone' } }), /`where` asks for a "status" that .* expected one of/],

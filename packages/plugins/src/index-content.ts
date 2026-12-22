@@ -149,11 +149,19 @@ export const indexContent = definePlugin(() => ({
       const tagCounts = new Map<string, number>();
       // How public notes' categories read, by tag. One only protected notes have stays out of the public index.
       const categoryTitles = new Map<string, string>();
+      // Every title that makes each tag, whatever its case: two of them share one page.
+      const spellings = new Map<string, Map<string, string>>();
+      const readTitle = (title: string, isPublic: boolean): string => {
+        const tag = tagFromTitle(title);
+        if (!tag) return tag;
+        const titles = spellings.get(tag) ?? new Map<string, string>();
+        const key = title.toLowerCase().replace(/\s+/g, " ");
+        if (!titles.has(key)) spellings.set(tag, titles.set(key, title));
+        if (isPublic && !categoryTitles.has(tag)) categoryTitles.set(tag, title);
+        return tag;
+      };
       for (const file of ctx.files) {
-        for (const title of file.protection ? [] : file.categories ?? []) {
-          const tag = tagFromTitle(title);
-          if (tag && !categoryTitles.has(tag)) categoryTitles.set(tag, title);
-        }
+        for (const title of file.categories ?? []) readTitle(title, !file.protection);
       }
       // Whether authors write categories by their titles too, as a plugin decides from the vault's configuration. It
       // can't depend on which categories notes are in now, or editing one note would move another's tag page.
@@ -162,9 +170,7 @@ export const indexContent = definePlugin(() => ({
         const tag = authored.trim().replace(/^#/, "");
         // A tag has no spaces, so this is a title. Others keep their spelling: `c++` and `c#` are two tags.
         if (!readsTitles || !/\s/.test(tag)) return tag.toLowerCase();
-        const slug = tagFromTitle(tag);
-        if (isPublic && !categoryTitles.has(slug)) categoryTitles.set(slug, tag);
-        return slug;
+        return readTitle(tag, isPublic);
       };
       const folderMembers = new Map<string, string[]>();
       const folderNotes = new Map<string, { slug: string; rank: number; title?: string }>();
@@ -334,6 +340,12 @@ export const indexContent = definePlugin(() => ({
       }
 
       ctx.meta.set("svartz:protectedEntries", protectedEntries);
+      for (const [tag, titles] of spellings) {
+        if (titles.size < 2) continue;
+        const names = [...titles.values()].map((title) => `"${title}"`);
+        const href = routeHref(`${routeConfig.tags}/${tag}`, mountPath);
+        console.warn(`[svartz:index] The categories ${names.slice(0, -1).join(", ")} and ${names.at(-1)} share the address ${href}, so one page lists ${titles.size === 2 ? "both" : "them all"}`);
+      }
 
       entries.sort((a, b) => a.slug.localeCompare(b.slug));
       if (ctx.config.index?.markdown) entries.splice(0, entries.length, ...withMarkdown(ctx, entries));

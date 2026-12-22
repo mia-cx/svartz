@@ -296,3 +296,11 @@ it("doesn't head a group with a locked page's title", async () => {
 	const vault = createVaultView(index, 'wiki');
 	expect(articleLists(vault.note('all')!.entry, vault).flatMap(({ groups }) => groups.map(({ heading }) => heading))).toEqual(['Osu']);
 });
+
+it('warns when two categories share an address, and names both', async () => {
+	const type = note('types/Guide.md', 'defines: guide\nfields:\n  language: { kind: choice, options: [C++, C#, Go], category: "{value} guides" }');
+	const guide = (name: string, language: string) => note(`${name}.md`, `type: guide\nlanguage: ${language}`);
+	// The same title in another case is the same category.
+	const { warnings } = await build([type, guide('A', 'C++'), guide('B', '"C#"'), guide('D', 'C++'), guide('E', 'Go'), note('F.md', 'tags: [go guides]')]);
+	expect(warnings).toEqual(['[svartz:index] The categories "C++ guides" and "C# guides" share the address /tags/c-guides/, so one page lists both']);
+});

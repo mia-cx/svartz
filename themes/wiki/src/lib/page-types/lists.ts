@@ -49,8 +49,8 @@ export interface PageList {
 	readonly from: string;
 	/** The fields a listed page may link here through. None lists every page of the type. */
 	readonly via: readonly string[];
-	/** The values a listed page must have, by field: one of each. */
-	readonly where: ReadonlyMap<string, ReadonlySet<string>>;
+	/** The values a listed page must have, by field: one of each. Types may define a field apart, so each definition has its own. */
+	readonly where: ReadonlyMap<string, ReadonlyMap<FieldDefinition, ReadonlySet<string>>>;
 	readonly groupBy?: ListField;
 	readonly sortBy?: ListField;
 	/** Whether the highest or latest `sortBy` leads. Groups keep their own order, and blank values stay last. */
@@ -71,10 +71,15 @@ const holdsLinks = (kind: FieldKind, settings: unknown): boolean =>
 
 const holdsSeveral = ({ kind }: FieldDefinition) => kind.fields !== undefined || kind.name === 'links';
 
+const KEYS = ['title', 'from', 'via', 'where', 'groupBy', 'sortBy', 'order'];
+
 /** Reads one entry of `navboxes`. A mistake that would change which pages it lists drops it; any other only itself. */
 function readList(raw: unknown, types: PageTypes, report: (problem: string) => void): PageList | undefined {
 	const drop = (problem: string) => void report(problem);
 	if (!isRecord(raw)) return drop('must be a map, such as { title: Artworks, from: artwork, via: alliance }');
+	const unknown = Object.keys(raw).find((key) => !KEYS.includes(key));
+	// A misspelled `via` or `where` would fill the list with every page.
+	if (unknown !== undefined) return drop(`has the unknown key "${unknown}"; the keys are ${KEYS.join(', ')}`);
 	const title = string(raw.title);
 	if (!title) return drop('needs a `title`');
 	const from = string(raw.from);
@@ -96,20 +101,26 @@ function readList(raw: unknown, types: PageTypes, report: (problem: string) => v
 		if (!definitions.some(({ kind, settings }) => holdsLinks(kind, settings))) return drop(`\`via\` names "${field}", which holds no links`);
 	}
 
-	const where = new Map<string, ReadonlySet<string>>();
+	const where = new Map<string, ReadonlyMap<FieldDefinition, ReadonlySet<string>>>();
 	if (!isRecord(raw.where) && !isEmpty(raw.where)) return drop('`where` must map a field to the value it asks for, such as { kind: frame }');
 	for (const [field, wanted] of Object.entries(isRecord(raw.where) ? raw.where : {})) {
-		const [definition] = definitionsOf(field);
-		if (!definition) return drop(`\`where\` ${missing(field)}`);
-		if (holdsLinks(definition.kind, definition.settings) || holdsSeveral(definition)) return drop(`\`where\` names "${field}", which holds links or records; a list finds pages by their links through \`via\``);
+		const definitions = definitionsOf(field);
+		if (definitions.length === 0) return drop(`\`where\` ${missing(field)}`);
+		if (definitions.some((definition) => holdsLinks(definition.kind, definition.settings) || holdsSeveral(definition))) return drop(`\`where\` names "${field}", which holds links or records; a list finds pages by their links through \`via\``);
 		if (isEmpty(wanted)) return drop(`\`where\` needs a value for "${field}"`);
-		const names = new Set<string>();
+		const accepted = new Map(definitions.map((definition) => [definition, new Set<string>()]));
 		for (const value of [wanted].flat()) {
-			const result = definition.kind.parse(value, definition.settings);
-			if (!result.ok) return drop(`\`where\` asks for a "${field}" that no page can have: ${result.problem}`);
-			for (const name of valueNames(definition, result.value)) names.add(name);
+			const problems: string[] = [];
+			for (const [definition, names] of accepted) {
+				const result = definition.kind.parse(value, definition.settings);
+				if (result.ok) names.add(plainText(result.value));
+				else problems.push(result.problem);
+			}
+			if (problems.length === accepted.size) {
+				return drop(`\`where\` asks for a "${field}" that no page can have: ${[...new Set(problems)].join('; or ')}`);
+			}
 		}
-		where.set(field, names);
+		where.set(field, accepted);
 	}
 
 	const readField = (key: 'groupBy' | 'sortBy'): ListField | undefined => {
@@ -210,7 +221,7 @@ export function fillList<Page extends ListedPage>(list: PageList, candidates: re
 		if (via.length > 0 && !linking.some(leadsHere(page))) return [];
 		for (const [field, wanted] of where) {
 			const { definition, result } = values.get(field) ?? {};
-			if (!definition || !result?.ok || !valueNames(definition, result.value).some((name) => wanted.has(name))) return [];
+			if (!definition || !result?.ok || !wanted.get(definition)?.has(plainText(result.value))) return [];
 		}
 		/** The value of `field` to compare, and what makes two of them one group: for a link, the page it leads to. */
 		const valueOf = (field: ListField | undefined) => {
