@@ -39,6 +39,7 @@ import { draftSlot, hashSource, readDraft, readSavedEdit, storeDraft, storeSaved
 import { livePreview, mediaRoot } from "./live-preview";
 import type { Mistake } from "./page-form";
 import type { Preview, PreviewSource } from "./preview";
+import { keepSeparators } from "./separators";
 import { ASK, siteForms } from "./site-forms";
 import { pendingUpload, pictureFieldAt, refuseStrayFiles, takeUploads, uploadBar, type Uploads } from "./uploads";
 import { wikilinkCompletion } from "./wikilinks";
@@ -646,18 +647,35 @@ export function openEditor({ target, endpoint, base, mountContent, forms, upload
     error.hidden = false;
   }
 
+  /** Leave the field the reader is in, which writes what it holds to the note. Answers that field. */
+  function leaveField(): HTMLElement | undefined {
+    const field = document.activeElement;
+    if (!(field instanceof HTMLElement) || !dialog.contains(field)) return undefined;
+    field.blur();
+    return field;
+  }
+
+  /** Save, with what is still in the field the reader is in. */
+  function keepAll() {
+    leaveField();
+    save();
+  }
+
   /**
    * Close the panel. Navigation keeps what the reader wrote; a dismissal has already decided its fate, so the page's
    * cleanup closing it again does nothing.
    */
   function close(keep = true) {
     if (!dialog.isConnected) return;
+    // Left in its field, the reader's text would reach the note as the panel goes, and the autosave after that would bring
+    // back a discarded draft.
+    leaveField();
     if (keep) save();
     clearTimeout(autosave);
     clearTimeout(destinationTimer);
     clearTimeout(followTimer);
     followed = undefined;
-    window.removeEventListener("pagehide", save);
+    window.removeEventListener("pagehide", keepAll);
     phone.removeEventListener("change", arrange);
     void preview?.then((shown) => shown?.destroy());
     view?.destroy();
@@ -670,7 +688,11 @@ export function openEditor({ target, endpoint, base, mountContent, forms, upload
   /** Close on request, asking first when unsubmitted work would be lost. Ignored while sending. */
   function dismiss(): boolean {
     if (phase === "sending") return false;
-    if (phase !== "sent" && (typed() || (view && pendingUpload(view))) && !window.confirm(target.kind === "edit" ? "Discard your edit?" : "Discard this page?")) return false;
+    const field = leaveField();
+    if (phase !== "sent" && (typed() || (view && pendingUpload(view))) && !window.confirm(target.kind === "edit" ? "Discard your edit?" : "Discard this page?")) {
+      field?.focus();
+      return false;
+    }
     // The reader discarded what they wrote; a draft still on offer, or one the panel couldn't load the source for, stays.
     if (!unrestored) forget();
     close(false);
@@ -758,7 +780,7 @@ export function openEditor({ target, endpoint, base, mountContent, forms, upload
   });
   note.addEventListener("input", saveSoon);
   // A closed tab or a crash loses at most the last pause's worth of typing.
-  window.addEventListener("pagehide", save);
+  window.addEventListener("pagehide", keepAll);
 
   /**
    * The submission's route, its key in {@link unconfirmed}, and its fields, without its id or Turnstile token. An edit
@@ -920,6 +942,7 @@ export function openEditor({ target, endpoint, base, mountContent, forms, upload
           // Split and join on the file's own line ending, so untouched lines keep their bytes.
           EditorState.lineSeparator.of(markdown.includes("\r\n") ? "\r\n" : "\n"),
           history(),
+          keepSeparators,
           keymap.of([...defaultKeymap, ...historyKeymap]),
           EditorView.lineWrapping,
           EditorView.contentAttributes.of({ "aria-label": "Page source" }),
