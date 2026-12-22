@@ -35,6 +35,9 @@ const identityOf = (extensions: readonly ThemeIdentity[], identity?: ThemeIdenti
 	);
 };
 
+/** Minimal's routes, then those each theme adds. */
+const routesOf = (base: SvartzTheme, extensions: readonly Pick<ThemeExtension, 'routes'>[]) => [...base.routes, ...extensions.flatMap(({ routes }) => routes ?? [])];
+
 /** Plugins in order, one per id: a later plugin with the same id replaces an earlier one, as in the pipeline. */
 const mergePlugins = (plugins: readonly SvartzPlugin[]) =>
 	[...new Map(plugins.map((plugin, index) => ['id' in plugin && typeof plugin.id === 'string' ? plugin.id : index, plugin])).values()];
@@ -59,7 +62,7 @@ export function composeRuntimeTheme(
 		{ ...modules, notFoundPage: notFound ? { default: notFound } : modules.notFoundPage, components: { ...modules.components, ...components } },
 		config
 	);
-	return { ...base, ...identityOf(ordered, identity), hooks: { [COMPOSITION]: composition } };
+	return { ...base, ...identityOf(ordered, identity), routes: routesOf(base, ordered), hooks: { [COMPOSITION]: composition } };
 }
 
 /** The build manifest for the same themes: minimal's routes with every theme's build plugins. */
@@ -73,5 +76,5 @@ export function composeBuildTheme(
 	const plugins = mergePlugins([...(modules.plugins ?? []), ...ordered.flatMap((extension) => extension.plugins ?? [])]);
 	const base = createMinimalTheme({ ...modules, plugins }, config);
 	const capabilities = Object.assign({}, base.capabilities, ...ordered.map((extension) => extension.capabilities ?? {}));
-	return { ...base, ...identityOf(ordered, identity), capabilities };
+	return { ...base, ...identityOf(ordered, identity), routes: routesOf(base, ordered), capabilities };
 }
