@@ -54,15 +54,16 @@ export async function pageForms({ vault, themeConfig }: PageFormsSite): Promise<
 	}
 
 	function formField(field: FieldDefinition): FormField {
-		const { name, label, section, required, kind, settings } = field;
+		const { name, label, section, required, hint, kind, settings } = field;
 		const input = inputOf(field);
+		// Neither a text input nor a plugin's own shows what the kind reads, so the kind says it.
+		const kindHint = ['text', 'image', 'custom'].includes(input.type) && kind.name !== 'text' && kind !== textKind ? kind.describe(settings) : undefined;
 		return {
 			name,
 			label,
 			section,
 			required,
-			// Neither a text input nor a plugin's own shows what the kind reads, so the kind says it.
-			hint: ['text', 'image', 'custom'].includes(input.type) && kind.name !== 'text' && kind !== textKind ? kind.describe(settings) : undefined,
+			hint: hint ?? kindHint,
 			input,
 			problem(raw) {
 				const result = kind.parse(raw, settings);

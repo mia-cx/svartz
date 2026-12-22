@@ -14,7 +14,8 @@
  *   restorations: { kind: records, section: History, fields: { date: { kind: date }, by: { kind: link } } }
  * ```
  *
- * `extends: artwork` in another definition starts from these fields: it can add some, and redefine what it names.
+ * `extends: artwork` in another definition starts from these fields: it can add some, redefine what it names, and leave
+ * one out with `started: false`.
  */
 import { SECTION_NOTICES } from '../notices/notices.js';
 import {
@@ -50,6 +51,8 @@ export interface FieldDefinition {
 	readonly required: boolean;
 	/** The category a page joins by setting the field, with `{value}` for what it sets: `{value} artworks`. */
 	readonly category?: string;
+	/** What to enter, for whoever fills in the page's form. Readers never see it. */
+	readonly hint?: string;
 	readonly kind: FieldKind;
 	/** What the kind read from the definition, for the kind's own functions. */
 	readonly settings: unknown;
@@ -141,11 +144,13 @@ function readField(name: string, written: unknown, parent: FieldDefinition | und
 
 	if (!isEmpty(raw.required) && typeof raw.required !== 'boolean') report('has a `required` that is neither true nor false, so it is ignored');
 	if (!isEmpty(raw.category) && !string(raw.category)) report('needs a `category` in quotes, such as "{value} pages", so it is ignored');
+	if (!isEmpty(raw.hint) && !string(raw.hint)) report('needs a `hint` in quotes, such as "Without the frame", so it is ignored');
 	const base = {
 		label: string(raw.label) ?? labelFrom(name),
 		section: string(raw.section),
 		required: raw.required === true,
-		category: string(raw.category)
+		category: string(raw.category),
+		hint: string(raw.hint)
 	};
 	/** The field as plain text, so a slip in the definition never hides what pages say. */
 	const asText = (problem: string): FieldDefinition => {
@@ -175,10 +180,16 @@ function readField(name: string, written: unknown, parent: FieldDefinition | und
 	return { name, ...base, kind, settings: settings?.value, raw };
 }
 
-/** Reads a map of field definitions, over those of the parent type: one of the same name keeps its place. */
+/**
+ * Reads a map of field definitions, over those of the parent type: one of the same name keeps its place, and `false`
+ * leaves it out.
+ */
 function readDefinitions(raw: Properties, parent: readonly FieldDefinition[], kinds: FieldKinds, report: Report): FieldDefinition[] {
 	const fields = new Map(parent.map((field) => [field.name, field]));
-	for (const [name, written] of Object.entries(raw)) fields.set(name, readField(name, written, fields.get(name), kinds, report));
+	for (const [name, written] of Object.entries(raw)) {
+		if (written !== false) fields.set(name, readField(name, written, fields.get(name), kinds, report));
+		else if (!fields.delete(name)) report(name, "is left out with `false`, but it isn't inherited");
+	}
 	return [...fields.values()];
 }
 

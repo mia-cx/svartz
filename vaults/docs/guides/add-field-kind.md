@@ -147,7 +147,7 @@ The component renders in the build and again in the browser. Svartz supplies `sv
 
 ## The input
 
-Without an `input`, people fill the field in as text, with the kind's `describe` below it. An input of your own can make that easier. This one takes any link copied from the map and keeps only the place:
+Without an `input`, people fill the field in as text, with the field's own `hint` or else the kind's `describe` below it. An input of your own can make that easier. This one takes any link copied from the map and keeps only the place:
 
 ```svelte
 <!-- plugins/atlas/PlaceInput.svelte -->

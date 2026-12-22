@@ -237,9 +237,49 @@ describe('a type that extends another', () => {
 		expect(withRecords([belligerents!]).map(({ name, result }) => [name, result.ok])).toEqual([['belligerents', true], ['side', true], ['leaders', true]]);
 	});
 
+	it('leaves out a field it sets to `false`, in records too, for its own children as well', () => {
+		const { types, problems } = readPageTypes([
+			...wikiplace({ fields: { outcome: false, kind: false, scale: { kind: 'text' }, sides: { kind: 'records', fields: { side: { kind: 'text', required: true }, note: { kind: 'text' } } } } }),
+			define({ defines: 'war', extends: 'conflict', fields: { sides: { fields: { side: false } } } }, 'types/War.md')
+		]);
+		expect(problems).toEqual([]);
+		const names = (type: string) => types.get(type)!.fields.map(({ name }) => name);
+		expect([names('community-event'), names('conflict'), names('siege')]).toEqual([['starts', 'kind', 'outcome'], ['starts', 'scale', 'sides'], ['starts', 'scale', 'sides']]);
+
+		// A page that still fills it in shows it as any field its type lacks: under the rest, and in no category.
+		const conflict = types.get('conflict')!;
+		const page = { path: 'Raid.md', properties: { starts: '2026-10-01', kind: 'raid' } };
+		expect(readFields(conflict, page.properties).map((value) => [value.name, sectionOf(value), value.text])).toEqual([['starts', undefined, '2026-10-01'], ['kind', 'Other', 'raid']]);
+		expect(pageCategories(conflict, page.properties)).toEqual([]);
+		expect(pageProblems(page, conflict)).toEqual([{ path: 'Raid.md', field: 'kind', message: 'isn\'t a field of the page type "conflict"' }]);
+		// Required of a conflict's sides, but a war's have none.
+		expect(pageProblems({ path: 'War.md', properties: { sides: [{ note: 'North' }] } }, types.get('war')!)).toEqual([]);
+	});
+
+	it('defines nothing for a field it leaves out that nobody has, and names it', () => {
+		const { types, problems } = readPageTypes([...wikiplace({ fields: { outcme: false, sides: { kind: 'records', fields: { side: { kind: 'text' }, sied: false } } } }), define({ fields: { motto: false } })]);
+		expect(problems).toEqual([
+			{ path: 'types/Artwork.md', field: 'motto', message: "is left out with `false`, but it isn't inherited" },
+			{ path: 'types/Conflict.md', field: 'outcme', message: "is left out with `false`, but it isn't inherited" },
+			{ path: 'types/Conflict.md', field: 'sides', message: "has a mistake in its field \"sied\", which is left out with `false`, but it isn't inherited" }
+		]);
+		expect(types.get('artwork')!.fields).toEqual([]);
+		expect(types.get('conflict')!.fields.map(({ name }) => name)).toEqual(['starts', 'kind', 'outcome', 'sides']);
+	});
+
+	it("keeps the parent's hint, or gives its own", () => {
+		const { types, problems } = readPageTypes([
+			define({ fields: { where: { kind: 'url', hint: 'Press Share' }, size: { kind: 'text', hint: 'In pixels' }, note: { kind: 'text', hint: '' } } }),
+			define({ defines: 'mural', extends: 'artwork', fields: { where: { label: 'Spot' }, size: { hint: 'In metres' } } }, 'types/Mural.md')
+		]);
+		expect(problems).toEqual([]);
+		expect(types.get('mural')!.fields.map(({ name, label, hint }) => [name, label, hint])).toEqual([['where', 'Spot', 'Press Share'], ['size', 'Size', 'In metres'], ['note', 'Note', undefined]]);
+	});
+
 	it.each([
 		['widens a choice', { fields: { kind: { options: ['raid', 'siege'] } } }, 'kind', /adds the options siege/, ['raid']],
 		['has none of its options', { fields: { kind: { options: ['siege'] } } }, 'kind', /adds the options siege/, ['trend', 'raid', 'other']],
+		['has a hint that is no text', { fields: { kind: { hint: ['raid'] } } }, 'kind', /needs a `hint` in quotes/, ['trend', 'raid', 'other']],
 		['changes a kind', { fields: { kind: { kind: 'text', label: 'Sort' } } }, 'kind', /is of the kind choice in the parent type/, ['trend', 'raid', 'other']],
 		['miscolours an option', { fields: { kind: { options: { raid: 'pink' } } } }, 'kind', /colour "pink".*parent type's settings are used/, ['trend', 'raid', 'other']],
 		['extends a type nobody defined', { extends: 'event' }, undefined, /extends the page type "event", which no page/, undefined],
