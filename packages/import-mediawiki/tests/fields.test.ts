@@ -202,6 +202,51 @@ describe("values", () => {
     expect(body).not.toContain("| Size |");
   });
 
+  it.each([["and", " and "], ["&", " &amp; "], ["et", " et "], ["y", ", y "], ["und", " und "]])("take %s between two links for no name", async (_word, between) => {
+    expect(await convert({ friends: `${link("Paris")}${between}${link("La Commune")}` })).toMatchObject({ properties: { allies: ["[[Paris]]", "[[La Commune]]"] }, body: "" });
+  });
+
+  it("make no name of words beside a link", async () => {
+    const { properties, body } = await convert({ friends: `Greater ${link("Paris")} Area, Ymir` });
+    expect(properties).toEqual({ type: "team", allies: ["[[Paris]]", "[[Ymir]]"] });
+    expect(body).toContain("| Friends | Greater [[Paris]] Area, Ymir |");
+  });
+
+  it("keep a value of nothing but marks", async () => {
+    expect(await convert({ motto: "???" })).toMatchObject({ properties: { motto: "???" }, body: "" });
+    expect((await convert({ size: "???", friends: "!" })).body).toMatch(/\| Size \| \?\?\? \|\n\| Friends \| ! \|/);
+  });
+
+  it("keep a flag that stands alone", async () => {
+    const { properties, body, report } = await convert({ friends: "🇫🇷" });
+    expect(properties).toEqual({ type: "team" });
+    expect(body).toContain("| Friends | 🇫🇷 |");
+    expect(report).toContain("- allies: 🇫🇷, in [[Rance]]");
+  });
+
+  it("take a name whole though part of it is bold", async () => {
+    expect(await convert({ friends: "<b>New</b> York, Red <i>Place</i>" })).toMatchObject({ properties: { allies: ["[[New York]]", "[[Red Place]]"] }, body: "" });
+  });
+
+  it("say nothing by a link's label when the link leads somewhere", async () => {
+    const mapping = `${MAPPING}blank: [Unknown]\n`;
+    expect((await convert({ friends: link("Missing records", "Unknown") }, mapping)).properties).toEqual({ type: "team", allies: ["[[Missing records|Unknown]]"] });
+    expect((await convert({ friends: `${link("Paris")}, ${link("Missing records", "Unknown")}, ${link("Unknown")}` }, mapping)).properties).toEqual({ type: "team", allies: ["[[Paris]]", "[[Missing records|Unknown]]"] });
+  });
+
+  it("don't make an article of a link to a section of this one", async () => {
+    const { note } = await imported({ articles: { Rance: `${box({ friends: '<a href="./Rance#Past">Then</a>' })}<h2 id="Past">Past</h2><p>P</p>` } });
+    const { properties, body } = await note("Rance");
+    expect(properties).toEqual({ type: "team" });
+    expect(body).toContain("| Friends | [Then](#past) |");
+  });
+
+  it("follow a link before the brackets, not its label", async () => {
+    const mapping = MAPPING.replace("field: member count, kind: number", "field: league, kind: link");
+    expect(await convert({ size: `${link("Lutetia", "Rhone City")} (16 November 2026)` }, mapping)).toMatchObject({ properties: { league: "[[Paris|Rhone City]]", "counted on": "2026-11-16" }, body: "" });
+    expect((await convert({ size: `${link("Paris")} and ${link("La Commune")} (16 November 2026)` }, mapping)).body).toContain("| Size | [[Paris]] and [[La Commune]] (16 November 2026) |");
+  });
+
   it("keep the row when a name's address would be lost", async () => {
     const { properties, body } = await convert({ friends: '<a rel="mw:ExtLink" href="https://chat.example/1">Ymir</a>' });
     expect(properties).toEqual({ type: "team", allies: ["[[Ymir]]"] });
@@ -241,6 +286,11 @@ describe("values", () => {
     const { note } = await imported({ articles: { Rance: box({ crew: "5" }), Paris: box({ state: "active" }) }, pages }, mapping);
     expect(await note("Rance")).toEqual({ properties: { type: "team", "member count": 5 }, body: "" });
     expect((await note("Paris")).properties).toEqual({ type: "team", "member count": 0, status: "active" });
+    // What the template says besides isn't lost for it.
+    const more = await imported({
+      articles: { Rance: box({ since: "2 May 2025" }) }, pages: { "Template:Team": TEMPLATE.replace("<label>Begun</label>", "<label>Begun</label><default>1 May 2020 (estimate)</default>") },
+    }, `${MAPPING}      since: { field: founded, kind: date }\n`);
+    expect(await more.note("Rance")).toMatchObject({ properties: { founded: "2025-05-02" }, body: expect.stringContaining("| Begun | 1 May 2020 (estimate) |") });
   });
 
   it.each([
@@ -305,7 +355,7 @@ describe("the history", () => {
   });
 
   it.each([
-    "Secret case", "secret_CASE", "Secret-Case", "SecretCase", "Sécret Case", "Secret%20case", "The Secret Case", "Old case", "Proof.png", '<a rel="mw:WikiLink" href="./Secret_case">Ymir</a>',
+    "Secret case", "secret_CASE", "Secret-Case", "SecretCase", "Sécret Case", "Secret%20case", "Secret%2DCase", "Secret%252DCase", '<a rel="mw:WikiLink" href="./Bragi_2">Secret Case</a>', "The Secret Case", "Old case", "Proof.png", '<a rel="mw:WikiLink" href="./Secret_case">Ymir</a>',
     '<a rel="mw:WikiLink" class="new" href="./Secret-case?action=edit&amp;redlink=1">Secret-case</a>', '<a rel="mw:ExtLink" href="https://small.example/index.php?curid=1">Ymir</a>',
   ])("never makes a link of the held name %s", async (written) => {
     const { note, report } = await imported({

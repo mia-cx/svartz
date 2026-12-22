@@ -74,7 +74,7 @@ export function recogniseHeld(names: readonly HeldName[]): Held {
   return {
     isEmpty: names.length === 0,
     page: (title) => byTitle.get(title),
-    pageInAnySpelling: (title) => byLooseTitle.get(inAnySpelling(title)),
+    pageInAnySpelling: (title) => byLooseTitle.get(inAnySpelling(decodeFully(title))),
     file: (name) => byFile.get(inAnyCase(spaced(name))),
     isNamedIn: (text) => words.some((word) => word.test(text)),
     isLike: (name) => {
@@ -92,7 +92,7 @@ export function recogniseHeld(names: readonly HeldName[]): Held {
 export type Refusal = { readonly held: string } | "unknown";
 
 /** Reads every level of encoding, for links in links, and what can be read of a broken one. */
-function decodeFully(text: string): string {
+export function decodeFully(text: string): string {
   const read = text.replace(/(?:%[0-9a-f]{2})+/gi, decode)
     .replace(/%([0-7][0-9a-f])/gi, (_character, code: string) => String.fromCharCode(Number.parseInt(code, 16)));
   return read === text ? text : decodeFully(read);

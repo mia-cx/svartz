@@ -11,7 +11,7 @@ import {
   attribute, element, findElement, findElements, hasClass, isBlank, isBlankInfobox, isElement, isInfobox, parseBody, parseData, plainText, relations, roles, text,
   type TemplateData,
 } from "./html";
-import { readInfobox, UNSHOWN, type Fields, type InfoboxRule, type Piece } from "./fields";
+import { readInfobox, UNSHOWN, type Fields, type InfoboxRule, type Piece, type Target } from "./fields";
 import type { Refusal } from "./held";
 import { infoboxSource, type FilledInfoboxes } from "./infobox";
 import { LEFT_OUT, replaceLinks } from "./links";
@@ -117,6 +117,7 @@ const KNOWN_EXTENSIONS = new Set([
 const FILLED = "infobox:";
 const withAlt = (image: Element, alt: string): Element => ({ ...image, properties: { ...image.properties, alt } });
 
+const USER_NAMESPACE = 2;
 /** Below this width an image is an icon: it keeps the size the wiki showed it at. */
 const ICON_WIDTH = 200;
 
@@ -800,6 +801,14 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     }
   }
 
+  const userNamespace = wiki.namespaces.find(({ id }) => id === USER_NAMESPACE)?.name;
+  /** Whose user page a link leads to. */
+  function userName(link: Element): string | undefined {
+    const title = articleTitle(linkUrl(attribute(link, "href") ?? "") ?? "");
+    const target = title ? plan.find(title) : undefined;
+    return target?.kind === "other" && target.title.startsWith(`${userNamespace}:`) ? wikilinkPart(target.title.slice(userNamespace!.length + 1)) : undefined;
+  }
+
   /** A value of an infobox, piece by piece. */
   function piecesOf(node: Element): Piece[] {
     return node.children.flatMap((child): Piece[] => {
@@ -810,18 +819,21 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
       if (isReference(child) || child.tagName === "table") return [{ kind: "other", text: isReference(child) ? "" : plainText(child) }];
       if (isMedia(child)) {
         const src = mediaSource(child);
-        return src ? [{ kind: child.tagName === "img" ? "image" : "other", text: "", url: originalFile(src) }] : [];
+        return src ? [child.tagName === "img" ? { kind: "image", text: "", url: originalFile(src) } : { kind: "other", text: "" }] : [];
       }
       if (isFile(child) && !findElement(child, isMedia)) return [{ kind: "text", text: plainText(child).replace(/^[^:]+:/, "") }];
       if (child.tagName === "a" && !findElement(child, isMedia)) {
         const target = destination(child);
         // MediaWiki numbers a link without a label.
         const label = showsRefused(child) ? LEFT_OUT : plainText(child) || (target.kind === "url" ? target.url : "");
-        if (target.kind === "note") return [{ kind: "note", text: label, note: target.note }];
+        const link = (to: Target): Piece[] => [{ kind: "link", text: label, to }];
+        if (target.kind === "note") return link(target);
+        if (target.kind === "unwritten") return link({ kind: "title", title: wikilinkPart(target.title) });
+        const user = target.kind === "none" && target.isRefused ? undefined : userName(child);
+        // Somebody's user page doesn't come over, but it's them that the link names.
+        if (user !== undefined && plan.find(user).kind === "unwritten") return link({ kind: "title", title: user });
         // Only a web address is one that a field may hold.
-        if (target.kind === "url") return [/^https?:/i.test(target.url) ? { kind: "address", text: label, url: target.url } : { kind: "other", text: plainText(child) }];
-        if (target.kind === "none" && target.isRefused) return [{ kind: "other", text: label }];
-        return [{ kind: "text", text: label, isLink: true, title: target.kind === "unwritten" ? wikilinkPart(target.title) : undefined }];
+        return link(target.kind === "url" && /^https?:/i.test(target.url) ? { kind: "url", url: target.url } : { kind: "nowhere" });
       }
       const inside = piecesOf(child);
       return ["p", "div", "li", "dd", "dt", "h1", "h2", "h3", "h4", "h5", "h6"].includes(child.tagName) ? [gap, ...inside, gap] : inside;

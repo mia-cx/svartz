@@ -4,9 +4,9 @@ import { isPageFailure, readRevision, type Wiki } from "./client";
 import { convertArticle, type ConvertedArticle } from "./convert";
 import { ConversionFailed, type WikiRequestFailed } from "./errors";
 import { attribute, findElement, parseBody, relations, titleOf } from "./html";
-import { linkChecker, type Held } from "./held";
+import { decodeFully, linkChecker, type Held } from "./held";
 import { infoboxFiller } from "./infobox";
-import { ruleFor } from "./fields";
+import { MAIL, ruleFor } from "./fields";
 import type { ResolvedMapping } from "./mapping";
 import type { Note, Plan } from "./plan";
 
@@ -34,7 +34,10 @@ export function revisionReader({ wiki, plan, hiddenCategories, mapping, held, cl
     return target.kind === "left-out" && target.held ? target.title : undefined;
   };
   const blank = new Set(mapping.blank.map((word) => word.toLowerCase()));
-  const mayName = (name: string) => !held.isLike(name) && clean(name) === name;
+  const mayName = (written: string) => {
+    const name = decodeFully(written);
+    return !held.isLike(name) && clean(name) === name && !MAIL.test(name);
+  };
   const checkLink = linkChecker({ wiki, held, find: plan.find });
   const fillInfoboxes = infoboxFiller(wiki, heldTitle);
 
