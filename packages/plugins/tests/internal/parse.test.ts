@@ -291,6 +291,9 @@ it("keeps a TOML day the calendar doesn't have as the text it is, and a time wit
   expect(read("at = 2026-02-30")).toEqual({ at: "2026-02-30" });
   expect(read("'at' = 2026-04-31T10:00:00+02:00 # soon")).toEqual({ at: "2026-04-31T10:00:00+02:00" });
   expect(read("created = 2026-03-02\nat = 2026-02-30")).toEqual({ created: new Date("2026-03-02"), at: "2026-02-30" });
+  // A line of a text may look like the property too.
+  expect(read("text = \"\"\"\nat = soon\n\"\"\"\nat = 2026-04-01")!.at).toBeInstanceOf(Date);
+  expect(read("text = \"\"\"\nat = soon\n\"\"\"\nat = 2026-02-30")!.at).not.toBeInstanceOf(Date);
   expect(read("at = 07:32:00")).toEqual({ at: "07:32:00" });
   for (const date of ["2026-04-01", "2026-04-01T23:30:00-05:00", "2026-04-01 10:00:00Z", "2026-04-01T10:00:00.5"]) expect(read(`at = ${date}`)!.at).toBeInstanceOf(Date);
 });

@@ -81,10 +81,12 @@ function readToml(source: string): Record<string, unknown> {
   const lines = source.split(/\r?\n/);
   return Object.fromEntries(Object.entries(parseToml(source)).map(([key, value]) => {
     if (!(value instanceof TomlDate)) return [key, value];
-    const line = lines.find((candidate) => candidate.split("=", 1)[0]!.trim().replace(/^["']|["']$/g, "") === key);
-    const written = line?.slice(line.indexOf("=") + 1).split("#", 1)[0]!.trim();
-    const isWritten = !value.isTime() && written?.startsWith(value.toISOString().slice(0, "2026-01-01".length));
-    return [key, isWritten || written === undefined ? value : written];
+    // More than one when a text over several lines holds one that looks the same.
+    const written = lines
+      .filter((line) => line.split("=", 1)[0]!.trim().replace(/^["']|["']$/g, "") === key)
+      .map((line) => line.slice(line.indexOf("=") + 1).split("#", 1)[0]!.trim());
+    const day = value.isTime() ? undefined : value.toISOString().slice(0, "2026-01-01".length);
+    return [key, day !== undefined && written.some((text) => text.startsWith(day)) ? value : written.at(-1) ?? value];
   }));
 }
 

@@ -1,3 +1,4 @@
+import { transformInlineTags } from "../src/internal/ofm";
 import { describe, expect, it } from "vitest";
 import type { PluginContext, ProcessedFile } from "@svartz/core";
 import { transformOfm } from "../src/transform-ofm";
@@ -44,6 +45,10 @@ function makeCtx(content: string): PluginContext {
 }
 
 describe("transformOfm", () => {
+  it("links a tag ending in `index` to an address of its own, and keeps how it is written", () => {
+    expect(transformInlineTags("#Foo/index", "note", "tags")).toEqual({ content: '<a class="tag-link" href="../tags/foo/index-category/">#Foo/index</a>', tags: ["foo/index"] });
+  });
+
   it("links inline tags while leaving numeric tags and code alone", () => {
     const ctx = makeCtx("A #Topic/sub and #123. `#code`\n\n```md\n#fenced\n```");
     transformOfm().transformOfm!.run(ctx);

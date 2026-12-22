@@ -8,7 +8,7 @@ import { hasImpossibleDay } from "./calendar";
 
 /** A day written out, and how a time may follow it. */
 const DAYS = ["D MMMM YYYY", "DD MMMM YYYY", "D MMM YYYY", "DD MMM YYYY", "MMMM D, YYYY", "MMMM DD, YYYY", "MMM D, YYYY", "MMM DD, YYYY"];
-const TIMES = ["", " H:mm", " HH:mm", " H:mm:ss", " HH:mm:ss", " h:mm A", " h:mm:ss A"];
+const TIMES = ["", " H:mm", " HH:mm", " H:mm:ss", " HH:mm:ss", " h:mm A", " hh:mm A", " h:mm:ss A", " hh:mm:ss A"];
 const WRITTEN_OUT = DAYS.flatMap((day) => TIMES.map((time) => day + time));
 
 /**

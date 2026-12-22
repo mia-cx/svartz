@@ -210,7 +210,7 @@ export const indexContent = definePlugin(() => ({
             .filter((tag): tag is string => typeof tag === "string")
             .map((tag) => readTag(tag, !file.protection))
             .filter(Boolean),
-          ...(file.inlineTags ?? []),
+          ...(file.inlineTags ?? []).map((tag) => readTag(tag, !file.protection)),
           ...(file.categories ?? []).map(tagFromTitle).filter(Boolean),
         ])];
 

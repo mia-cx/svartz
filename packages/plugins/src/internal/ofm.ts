@@ -173,7 +173,7 @@ export function transformInlineTags(markdown: string, sourceSlug: string, tagsRo
       const href = relative === "" ? "./" : relative.endsWith("/") ? relative : `${relative}/`;
       const offset = start + match.index! + match[1]!.length;
       if (htmlLinks.some((link) => link.start <= offset && offset < link.end)) continue;
-      tags.add(tag);
+      tags.add(rawTag.toLowerCase());
       if (hidden.has(target.slice(1, -1))) continue;
       replacements.push({ start: offset, end: offset + rawTag.length + 1,
         html: `<a class="tag-link" href="${href}">#${rawTag}</a>` });
