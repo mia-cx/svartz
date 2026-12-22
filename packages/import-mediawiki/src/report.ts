@@ -2,6 +2,7 @@
 import { articleAddress, type Wiki } from "./client";
 import type { Finding, FindingKind } from "./convert";
 import { frontmatter, ORIGIN_FIELD } from "./frontmatter";
+import type { Caught } from "./gate";
 import { LICENCE_NOTE, REPORT_NOTE, type Note, type Plan } from "./plan";
 
 /** Past this many, a list of articles says how many more there are. */
@@ -44,6 +45,8 @@ export interface ReportInput {
   readonly history?: HistoryCounts;
   readonly failed: readonly { readonly note: Note; readonly reason: string }[];
   readonly findings: readonly { readonly note: Note; readonly finding: Finding }[];
+  /** What the last check took out. */
+  readonly caught: readonly Caught[];
 }
 
 const link = (note: Note) => `[[${note.path}]]`;
@@ -53,7 +56,7 @@ const escape = (value: string) => value.replace(/[\\`*_[\]<>#$=%|~]/g, "\\$&");
 const articles = (notes: readonly Note[]) =>
   notes.slice(0, LISTED).map(link).join(", ") + (notes.length > LISTED ? ` and ${notes.length - LISTED} more` : "");
 
-const FINDINGS: Record<Exclude<FindingKind, "held">, readonly [heading: string, explanation: string]> = {
+const FINDINGS: Record<Exclude<FindingKind, "held" | "wiki-address">, readonly [heading: string, explanation: string]> = {
   template: ["Templates", "The mapping doesn't cover these. Articles keep what each one showed, as ordinary text."],
   extension: ["Extensions", "The importer has no rule for these. Articles keep what each one showed."],
   "missing-file": ["Missing files", "Articles use these files and the wiki doesn't have them."],
@@ -65,8 +68,11 @@ const FINDINGS: Record<Exclude<FindingKind, "held">, readonly [heading: string, 
   "unwritten-article": ["Links to articles nobody wrote", "They were red links on the wiki."],
 };
 
+const CAUGHT: Record<Caught["kind"], string> = { address: "The address of someone without an account", link: "A link to the source wiki" };
+const PLACES: Record<Caught["place"], string> = { text: "in", name: "in a file's name", message: "in an edit summary", author: "in an author's name" };
+
 /** The import report. Private, so it never reaches the published site. */
-export function writeReport({ wiki, plan, date, written, existing, nameTaken, changedHere = [], heldHere = [], history, failed, findings }: ReportInput): string {
+export function writeReport({ wiki, plan, date, written, existing, nameTaken, changedHere = [], heldHere = [], history, failed, findings, caught }: ReportInput): string {
   const sections: string[] = [];
   const section = (heading: string, explanation: string, items: readonly string[]) => {
     if (items.length > 0) sections.push(`## ${heading}\n\n${explanation}\n\n${items.map((item) => `- ${item}`).join("\n")}`);
@@ -88,6 +94,15 @@ export function writeReport({ wiki, plan, date, written, existing, nameTaken, ch
     const from = [...new Set(findings.filter(({ finding }) => finding.kind === "held" && finding.name === name).map(({ note }) => note))];
     return escape(name) + (from.length > 0 ? `, linked from ${articles(from)}` : "");
   }));
+  const addresses = new Map<Note, Set<string>>();
+  for (const { note, finding } of findings) {
+    if (finding.kind === "wiki-address") addresses.set(note, (addresses.get(note) ?? new Set()).add(finding.name));
+  }
+  section("Links to the source wiki left out", "While the mapping file holds something, only links that plainly lead elsewhere stay. These kept their labels, and may be worth a look.",
+    [...addresses].map(([note, urls]) => `${link(note)}, ${count(urls.size, "link")}`));
+  const catches = caught.map(({ kind, place, file }) => `${CAUGHT[kind]}, ${PLACES[place]}${file === undefined ? "" : ` [[${file.replace(/\.[^./]+$/, "")}]]`}`);
+  section("Caught at the last check", "The rules for articles missed these, so a last check took them out. They never reached a file or commit.",
+    [...new Set(catches)].map((item) => `${item}: ${count(catches.filter((other) => other === item).length, "time")}`));
   section("Skipped", "The mapping file leaves these out.", plan.skipped.map(escape));
   section("Already in the vault", "These were here before, and were left as they are.", existing.map(link));
   section("Renamed", "A file can't have the article's name, or another note had it. The old name still finds the note.",
@@ -117,8 +132,11 @@ export function writeReport({ wiki, plan, date, written, existing, nameTaken, ch
   return `${frontmatter({ title: REPORT_NOTE, private: true, [ORIGIN_FIELD]: wikiOrigin(wiki) })}\n${[summary, ...sections].join("\n\n")}\n`;
 }
 
-/** What the importer's own notes give as their origin: the wiki, and no page of it. */
-export const wikiOrigin = (wiki: Wiki) => articleAddress(wiki, "");
+/**
+ * The wiki's own name in what an import writes, for what comes from no page of it. It's the address that revisions have
+ * too, since the one of articles changes when a wiki gives them shorter ones.
+ */
+export const wikiOrigin = (wiki: Wiki) => wiki.indexUrl;
 
 /** The note that credits the source wiki, published with the articles because their licence asks for it. */
 export function writeLicence(wiki: Wiki, date: string, withHistory: boolean): string {

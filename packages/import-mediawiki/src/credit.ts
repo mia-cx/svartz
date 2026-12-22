@@ -11,7 +11,7 @@ const TEMPORARY = /^~\d{4}-\d+(?:-\d+)*$/;
 /** Links encode the `~`, and Markdown escapes it. */
 const TEMPORARY_IN_TEXT = /(?:\\?~|%7e)\d{4}-\d+(?:-\d+)*/gi;
 /** The digits of an encoded character, as in `by%20203.0.113.7`, are no part of what follows. */
-const FOUR_NUMBERS = /(?:(?<=%[0-9a-f]{2})|(?<![\d.]))\d{1,3}(?:\.\d{1,3}){3}(?!\.?\d)/gi;
+const FOUR_NUMBERS = /(?:(?<=%[0-9a-f]{2})|(?<!\d\.?))\d{1,3}(?:\.\d{1,3}){3}(?!\.?\d)/gi;
 /** What an IPv6 address is written with. Links may encode its colons. */
 const HEX_AND_COLONS = /(?<!%)(?<!%[0-9a-f])(?:[0-9a-f.:]|%3a)+/gi;
 const colons = (run: string) => run.replace(/%3a/gi, ":");
@@ -49,15 +49,14 @@ function withoutIPv6(run: string): string {
 }
 
 /**
- * An article's text without the addresses of anonymous editors: those `known` to have edited the wiki, and anything else
- * that reads as one. Four small numbers, as in version 1.4.4.9, stay unless they name a user.
+ * A text without whatever reads as the address of someone who edited without an account. Four small numbers, as in version 1.4.4.9, stay unless they name a user.
  */
-export function withoutAddresses(text: string, known: ReadonlySet<string>): string {
+export function withoutAddresses(text: string): string {
   return text
     .replace(TEMPORARY_IN_TEXT, ANONYMOUS)
-    .replace(HEX_AND_COLONS, (run) => (known.has(colons(run).toLowerCase()) ? ANONYMOUS : withoutIPv6(run)))
+    .replace(HEX_AND_COLONS, withoutIPv6)
     .replace(FOUR_NUMBERS, (address: string, offset: number, whole: string) =>
-      (known.has(address) || address.split(".").some((part) => Number(part) > LARGEST_VERSION_PART) ||
+      (address.split(".").some((part) => Number(part) > LARGEST_VERSION_PART) ||
         NAMES_A_USER.test(whole.slice(Math.max(0, offset - 40), offset)) ? ANONYMOUS : address));
 }
 

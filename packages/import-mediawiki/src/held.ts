@@ -1,5 +1,6 @@
 /** Recognises what the mapping holds, by any of its names, in titles, addresses and text. */
-import type { Wiki } from "./client";
+import { articleAddress, fileName, type Wiki } from "./client";
+import type { Plan, TitleTarget } from "./plan";
 
 /** One name of a held article or file: its own, or that of a redirect to it. */
 export interface HeldName {
@@ -49,6 +50,7 @@ const decode = (text: string): string => {
   }
 };
 
+const SPECIAL_NAMESPACE = -1;
 const inAnyCase = (name: string) => name.toLowerCase();
 const spaced = (name: string) => name.replaceAll("_", " ").replace(/\s+/g, " ").trim();
 
@@ -75,75 +77,57 @@ export function recogniseHeld(names: readonly HeldName[]): Held {
   };
 }
 
-/** What the report calls a page that a link gives only a number for. */
-const BY_NUMBER = "A page linked only by its number";
-/** The parts of a query that hold the number of a page, and of a revision. */
-const PAGE_NUMBERS = new Set(["curid", "pageid", "pageids", "fromid", "toid"]);
-const REVISION_NUMBERS = new Set(["oldid", "diff", "revid", "revids", "fromrev", "torev"]);
+/** Why a link can't stay: it leads to something held, by the name the report uses, or nobody knows where it leads. */
+export type Refusal = { readonly held: string } | "unknown";
 
-export interface AddressContext {
-  readonly wiki: Wiki;
-  readonly held: Held;
-  /** What a title of the wiki leads to, when that's held. */
-  readonly heldTitle: (title: string) => string | undefined;
-  /** What each page and revision with a known number leads to when that's held, and undefined when it isn't. */
-  readonly pages: ReadonlyMap<number, string | undefined>;
-  readonly revisions: ReadonlyMap<number, string | undefined>;
+/** Reads every level of encoding, for links in links, and what can be read of a broken one. */
+function decodeFully(text: string): string {
+  const read = text.replace(/(?:%[0-9a-f]{2})+/gi, decode)
+    .replace(/%([0-7][0-9a-f])/gi, (_character, code: string) => String.fromCharCode(Number.parseInt(code, 16)));
+  return read === text ? text : decodeFully(read);
 }
 
+/** An address of a file as it is, with nothing after it but the number of its version. */
+const FILE_PATH = /\/([0-9a-f])\/\1[0-9a-f]\/[^/]+|\.(?:png|jpe?g|gif|svg|webp|avif|tiff?|bmp|ico|pdf|djvu|og[agv]|opus|mp3|mp4|wav|flac|webm|mov)$/i;
+const FILE_VERSION = /^(?:\?(?:(?:cb|v|version)=)?[\w-]*)?$/;
+
 /**
- * Tells what held article or file an address leads to. It reads an address of the wiki as the title it asks for, or the
- * number, also when it's inside another one, as in an archive. Of any address it checks the file names in the path.
+ * Decides which links may stay once the mapping holds something. A wiki has more addresses for a page than anyone can
+ * list, so an address that has the wiki's host anywhere in it only stays when it's plain where it leads: to a page by
+ * its title, and nothing else, or to a file. Others stay unless they name a held file.
  */
-export function heldAddresses({ wiki, held, heldTitle, pages, revisions }: AddressContext): (url: string) => string | undefined {
-  const withoutScheme = (url: string) => url.replace(/^https?:/, "");
-  const [articles, index] = [withoutScheme(wiki.articleUrl.replace("$1", "")), withoutScheme(wiki.indexUrl)];
-  const titleEnd = articles.includes("?") ? /[&#]/ : /[?#]/;
-  const host = /^\/\/[^/]+\//.exec(index)?.[0] ?? index;
-  /** What else gives out pages: MediaWiki's scripts, and the REST API that Wikipedia and some others have beside them. */
-  const service = new RegExp(`(?:${escaped(index.replace(/[^/]*$/, ""))}(?:index|api|rest)\\.php|${escaped(host)}api/rest_v1)(?=[/?#]|$)`);
-  const specialPages = ["Special", ...wiki.namespaces.filter(({ id }) => id === -1).map(({ name }) => name)].map((name) => inAnyCase(`${name}:`));
+export function linkChecker({ wiki, held, find }: { wiki: Wiki; held: Held; find: Plan["find"] }): (url: string) => Refusal | undefined {
+  const withoutScheme = (url: string) => url.replace(/^(?:https?:)?\/\/[^/?#]*/i, (origin) => origin.toLowerCase().replace(/^https?:/, ""));
+  const articles = withoutScheme(wiki.articleUrl.replace("$1", ""));
+  const hosts = [wiki.articleUrl, wiki.indexUrl, wiki.api].map((address) => new URL(address).hostname);
+  const namesWiki = (text: string) => hosts.some((host) => decodeFully(text).toLowerCase().includes(host));
+  const mainPage = withoutScheme(articleAddress(wiki, wiki.mainPage));
+  const special = wiki.namespaces.find(({ id }) => id === SPECIAL_NAMESPACE)?.name ?? "Special";
 
-  /** A number nobody knows may be a held page's, so it only passes beside a title that isn't held. */
-  const byNumber = (value: string, known: ReadonlyMap<number, string | undefined>, hasTitle: boolean) => {
-    if (!/^\d+$/.test(value)) return undefined;
-    return known.has(Number(value)) ? known.get(Number(value)) : hasTitle ? undefined : BY_NUMBER;
+  /** The title in an article's address, or undefined when it asks for anything besides. */
+  const titleIn = (address: string): string | undefined => {
+    if (!address.startsWith(articles)) return undefined;
+    const title = address.slice(articles.length).replace(/#.*$/s, "");
+    return title === "" || (articles.includes("?") ? /[&?]/ : /\?/).test(title) ? undefined : decode(title);
   };
-
-  const inWikiAddress = (url: string): string | undefined => {
-    const script = service.exec(url);
-    const at = url.indexOf(articles);
-    if (at < 0 && !script) return undefined;
-    // Where articles live at the root, or in a script's own query or path, both match: the longer one says what it is.
-    const isArticle = at >= 0 && !(script && script.index + script[0].length > at + articles.length);
-    const start = isArticle ? at + articles.length : script!.index + script![0].length;
-    const path = decode(url.slice(start).split(isArticle ? titleEnd : /[?#]/, 1)[0]!).replace(/^\//, "");
-    const isTitle = isArticle && !specialPages.some((name) => inAnyCase(path).startsWith(name));
-
-    // `Special:WhatLinksHere/Paris` and `rest.php/v1/page/Paris/html` have the title somewhere in them, slashes and all.
-    const parts = isTitle ? [path] : path.split("/");
-    const titles = parts.flatMap((_, from) => parts.slice(from).map((_part, count) => parts.slice(from, from + count + 1).join("/")));
-    const hasPage = !isArticle && parts.includes("page");
-    const query = new URLSearchParams(/\?([^#]*)/.exec(url.slice(isArticle ? at : start))?.[1]);
-    // The API takes several titles or numbers at once.
-    const asked = [...query].flatMap(([key, value]) => value.split("|").map((part) => ({ key, part })));
-    const hasTitle = (isTitle && path !== "") || ["title", "titles", "page"].some((key) => query.has(key));
-    const names = [
-      ...[...titles, ...asked.map(({ part }) => part)].map(heldTitle),
-      ...(isTitle ? [] : parts.map((part, index) => (isArticle && parts[index - 1] === "page" ? byNumber(part, pages, false) : byNumber(part, revisions, hasPage)))),
-      ...asked.map(({ key, part }) => (PAGE_NUMBERS.has(key) ? byNumber(part, pages, false) : REVISION_NUMBERS.has(key) ? byNumber(part, revisions, hasTitle) : undefined)),
-    ];
-    return names.find((name) => name !== undefined);
-  };
+  const isKnown = (target: TitleTarget): boolean => target.kind === "note" || target.kind === "left-out" || target.kind === "category" ||
+    (target.kind === "other" && !target.title.startsWith(`${special}:`) && (fileName(wiki, target.title) !== undefined || !held.isNamedIn(target.title)));
 
   return (url) => {
     if (held.isEmpty) return undefined;
-    // One address inside another may be encoded once more.
-    for (const form of new Set([url, decode(url)])) {
-      const file = form.replace(/[?#].*$/, "").split("/").map((part) => held.file(decode(part))).find((name) => name !== undefined);
-      const name = file ?? inWikiAddress(form);
-      if (name !== undefined) return name;
-    }
-    return undefined;
+    const file = url.replace(/[?#].*$/s, "").split("/").flatMap((part) => decodeFully(part).split("/")).map(held.file).find((name) => name !== undefined);
+    if (file !== undefined) return { held: file };
+    // A browser reads more spellings of a host than one.
+    const parsed = URL.canParse(url.replace(/^\/\//, "https://")) ? new URL(url.replace(/^\/\//, "https://")) : undefined;
+    if (!namesWiki(`${url} ${parsed?.hostname ?? ""}`)) return undefined;
+
+    const address = withoutScheme(url);
+    const title = titleIn(address);
+    const target = title === undefined ? undefined : find(title);
+    if (target?.kind === "left-out" && target.held) return { held: target.title };
+    if (!parsed || namesWiki(parsed.hash)) return "unknown";
+    if ((target && isKnown(target)) || address === mainPage) return undefined;
+    const isFile = FILE_PATH.test(parsed.pathname) && FILE_VERSION.test(parsed.search) && !namesWiki(parsed.pathname) && !held.isNamedIn(parsed.search);
+    return isFile ? undefined : "unknown";
   };
 }

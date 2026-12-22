@@ -72,9 +72,10 @@ export function findImported(wiki: Wiki, notes: Iterable<readonly [file: string,
 
 /**
  * The tags among a vault's notes that surely have a page once the site builds. Only published notes give a tag its
- * page, and what a site leaves out is up to its settings, so somebody's own notes don't count.
+ * page, and what a site leaves out is up to its settings, so somebody's own notes don't count. Nor do another wiki's:
+ * an import of that one can take the tag away again without this one's links following.
  */
-export const tagsOf = (notes: Iterable<readonly [file: string, content: string]>): Set<string> =>
+export const tagsOf = (wiki: Wiki, notes: Iterable<readonly [file: string, content: string]>): Set<string> =>
   new Set([...notes].map(([, content]) => readFrontmatter(content))
-    .filter((note) => typeof note[ORIGIN_FIELD] === "string" && note.private !== true && note.draft !== true && note.password_group === undefined)
+    .filter((note) => readRevisionAddress(wiki, String(note[ORIGIN_FIELD])) !== undefined && note.private !== true && note.draft !== true && note.password_group === undefined)
     .flatMap(({ tags }) => strings(tags)).map((tag) => tag.trim().replace(/^#/, "").toLowerCase()));

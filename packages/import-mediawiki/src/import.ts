@@ -2,12 +2,14 @@
 import { Effect, Option } from "effect";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { knownAddresses } from "./addresses";
 import { isRevisionFailure, revisionReader } from "./articles";
 import { openWiki, readContents, readHistory, revisionAddress, type Licence } from "./client";
 import { linkCategories, type ConvertedArticle } from "./convert";
 import { withoutAddresses } from "./credit";
 import { VaultWriteFailed, WikiRequestFailed, type ImportError } from "./errors";
-import { recogniseHeld } from "./held";
+import { LastGate } from "./gate";
+import { linkChecker, recogniseHeld } from "./held";
 import { importHistory } from "./history";
 import { EMPTY_MAPPING, readMapping, resolveMapping } from "./mapping";
 import { findImported, isNoteFile, noteTitle, tagsOf, writeNote } from "./notes";
@@ -137,7 +139,8 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
     const date = new Date().toISOString().slice(0, 10);
     const history = yield* readHistory(wiki, contents, only.length > 0);
     const held = recogniseHeld(mapping.heldNames);
-    const clean = (text: string) => withoutAddresses(text, history.addresses);
+    const withoutKnown = knownAddresses(history.addresses);
+    const clean = (text: string) => withoutAddresses(withoutKnown(text));
     const accept = (plan: Plan, edits?: number) => Effect.promise(() => options.accept({
       wiki: wiki.name, licence: wiki.licence, articles: plan.notes.length, held: plan.held.length, skipped: plan.skipped.length, edits,
     }));
@@ -160,7 +163,7 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
 
     if (target) {
       const outcome = yield* importHistory({
-        wiki, contents, mapping, history, held, clean, repository: target, only, date, accept, onEdit: options.onArticle,
+        wiki, contents, mapping, history, held, clean, withoutKnown, repository: target, only, date, accept, onEdit: options.onArticle,
       });
       return outcome && (yield* finish({ ...outcome, history: outcome.counts }));
     }
@@ -170,7 +173,9 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
     const plan = planVault({ wiki, contents, mapping, imported, held, isPartial: only.length > 0, clean });
     if (!(yield* accept(plan))) return undefined;
 
-    const read = revisionReader({ wiki, plan, history, held, clean, hiddenCategories: new Set(contents.hiddenCategories) });
+    const read = revisionReader({ wiki, plan, held, clean, hiddenCategories: new Set(contents.hiddenCategories) });
+    const checkLink = linkChecker({ wiki, held, find: plan.find });
+    const gate = new LastGate({ withoutKnown, refuses: (url) => checkLink(url) !== undefined, files: present.map(([file]) => file) });
     const converted: { note: Note; article: ConvertedArticle }[] = [];
     const existing: Note[] = [];
     const nameTaken: Note[] = [];
@@ -194,19 +199,19 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
         failed.push({ note, reason: error.message });
         return Effect.succeed(undefined);
       }));
-      if (article === "redirect") failed.push({ note, reason: "it became a redirect just now" });
+      if (article && "redirectTo" in article) failed.push({ note, reason: "it became a redirect just now" });
       else if (article) converted.push({ note, article });
     }
 
     /** A note's text, given the tags that have a page. */
-    const textOf = ({ note, article }: (typeof converted)[number], tags: ReadonlySet<string>) => writeNote({
+    const textOf = ({ note, article }: (typeof converted)[number], tags: ReadonlySet<string>) => gate.content(writeNote({
       title: noteTitle(note), aliases: note.aliases, tags: article.tags, from: revisionAddress(wiki, note.page.id, note.page.revision),
       body: linkCategories(article.markdown, note, wiki, tags),
-    });
-    const tagsWith = (articles: typeof converted) => new Set([...tagsOf(present), ...articles.flatMap(({ article }) => article.tags)]);
+    }), note.file);
+    const tagsWith = (articles: typeof converted) => new Set([...tagsOf(wiki, present), ...articles.flatMap(({ article }) => article.tags)]);
     const arrived: typeof converted = [];
     for (const each of converted) {
-      yield* writeNew(path.join(options.vault, each.note.file), textOf(each, tagsWith(converted))).pipe(
+      yield* writeNew(path.join(options.vault, gate.file(each.note.file)), textOf(each, tagsWith(converted))).pipe(
         Effect.map(() => arrived.push(each)),
         Effect.catchAll((error) => {
           if (!PATH_PROBLEMS.has(error.code ?? "")) return Effect.fail(error);
@@ -216,13 +221,13 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
     }
     // A note that couldn't be written may have been the only one with its tag, whose page a static build then misses.
     for (const each of arrived.length < converted.length ? arrived : []) {
-      const file = path.join(options.vault, each.note.file);
+      const file = path.join(options.vault, gate.file(each.note.file));
       yield* Effect.tryPromise({ try: () => writeFile(file, textOf(each, tagsWith(arrived))), catch: failedWrite(file) });
     }
 
-    if (!imported.own.has(LICENCE_NOTE)) yield* writeOwnNote(options.vault, LICENCE_NOTE, undefined, writeLicence(wiki, date, false));
+    if (!imported.own.has(LICENCE_NOTE)) yield* writeOwnNote(options.vault, LICENCE_NOTE, undefined, gate.content(writeLicence(wiki, date, false), `${LICENCE_NOTE}.md`));
     return yield* finish({
-      plan, existing, nameTaken, failed, written: arrived.map(({ note }) => note),
+      plan, existing, nameTaken, failed, written: arrived.map(({ note }) => note), caught: gate.caught,
       findings: converted.flatMap(({ note, article }) => article.findings.map((finding) => ({ note, finding }))),
     });
   });

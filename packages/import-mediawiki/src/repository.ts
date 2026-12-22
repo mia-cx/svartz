@@ -11,6 +11,7 @@ import { appendFile, mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import type { Person } from "./credit";
 import { RepositoryUnfit } from "./errors";
+import type { LastGate } from "./gate";
 
 const PROGRESS_REFS = "refs/svartz/import/";
 /** How many commits an interruption can cost at most. */
@@ -196,7 +197,10 @@ export class CommitWriter {
   private problem = "";
   private count = 0;
 
-  constructor(private readonly repository: Repository, private readonly name: JobName, private readonly from: string | undefined) {}
+  constructor(
+    private readonly repository: Repository, private readonly name: JobName, private readonly from: string | undefined,
+    private readonly gate: Pick<LastGate, "commit">,
+  ) {}
 
   private start(): ChildProcess {
     // Detached, so an interruption from the keyboard ends the import and lets git finish what it was given.
@@ -212,7 +216,8 @@ export class CommitWriter {
     if (!this.child.stdin!.write(text)) await Promise.race([once(this.child.stdin!, "drain"), once(this.child, "close")]);
   }
 
-  add(commit: NewCommit) {
+  add(unchecked: NewCommit) {
+    const commit = this.gate.commit(unchecked);
     const data = (text: string) => `data ${Buffer.byteLength(text)}\n${text}\n`;
     const text = [
       `commit ${progressRef(this.name)}\n`,

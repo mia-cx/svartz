@@ -42,7 +42,7 @@ Each article's `imported-from` property links the edit it was imported from. A l
 
 ## The history
 
-Edits come over in the order they were made, across all articles. The import needs a git repository without uncommitted changes. It only adds commits to the current branch, and only once it has everything, so an interrupted import leaves your branch as it was. Run the same command again to go on from where it stopped.
+Edits come over in the order they were made, across all articles. The import needs a git repository without uncommitted changes. It only adds commits to the current branch, and only once it has everything, so an interrupted import leaves your branch as it was. Run the same command again to go on from where it stopped. It starts over when the mapping file changed, or when the wiki hid something in the meantime.
 
 - **Who made it.** A commit's author is the wiki name, with an address that can't receive mail, such as `7+Ada@mediawiki.noreply.wikiplace.live`. Someone who edited without an account becomes `Anonymous`. Their IP address isn't kept anywhere, titles and file names included, and an edit summary that may quote one is left out. The report counts the summaries left out.
 - **When.** Both of a commit's dates are the edit's, because Svartz and GitHub show the committer's date as the day a page last changed.
@@ -84,9 +84,13 @@ npx svartz import wikiplace.live --mapping mapping.yaml
 
 Write a title in any way the wiki itself accepts. If the wiki has since renamed the article, the old title still counts. The import stops before it writes anything when the file names an article the wiki doesn't have, so a typo can't let a held article through.
 
-What's held stays out of the history as well. No edit of a held article comes over, links to held articles and files, or to redirects that lead to them, become plain text in every edit of the others, and an edit summary that names one is left out. The report says which articles linked to them. It can't tell when an older edit of another article has the same text in it, so check those articles' histories before you publish. The report itself stays out of git, because it names what's held. If an older report is in git already, the new one gets another name.
+What's held stays out of the history as well. No edit of a held article comes over, links to held articles and files, or to redirects that lead to them, become plain text in every edit of the others, and an edit summary that names one is left out. The report says which articles linked to them.
 
-An address counts as a link to something held by the title it asks for, in a query, a talk page or an archived copy too. When the importer can't tell, it holds back and the report says so: a title that differs only in case from a held one when you import single articles, or a link that has only a page's number.
+A wiki has many addresses for one page, so while anything is held, a link to the wiki itself only stays when it plainly leads to another page or a file. Links to a page's history, an old version or a special page keep their label and lose their address. The report counts them for each article. Without holds they all stay.
+
+The report can't tell when an older edit of another article has the same text in it, so check those articles' histories before you publish. The report itself stays out of git, because it names what's held. If an older report is in git already, the new one gets another name.
+
+When the importer can't tell whether a title is held, it holds back and the report says so. That happens when you import single articles and one links to a title that differs from a held one only in its capitals.
 
 A mapping only counts for edits that aren't imported yet. To hold something you already imported, start again in a new repository.
 

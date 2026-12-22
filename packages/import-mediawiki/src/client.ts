@@ -114,6 +114,8 @@ export interface History {
   readonly revisions: readonly Revision[];
   /** The addresses of people who edited without an account, in lower case: only for taking them out of text. */
   readonly addresses: ReadonlySet<string>;
+  /** What the wiki hides, of which edits. */
+  readonly hidden: readonly string[];
 }
 
 interface ApiRevision {
@@ -355,7 +357,7 @@ const PAGE_PROPERTIES = { action: "query", prop: "info|pageprops", ppprop: "disp
 
 /**
  * The wiki's current articles, the redirects that lead to them, and its hidden categories. `only` narrows the articles
- * to those titles, and the redirects to the ones straight to them.
+ * to those titles, and the redirects to the ones that lead to them.
  */
 export const readContents = (wiki: Wiki, only: readonly string[] = []) =>
   Effect.gen(function* () {
@@ -363,14 +365,14 @@ export const readContents = (wiki: Wiki, only: readonly string[] = []) =>
     let redirectTitles: string[];
     if (only.length > 0) {
       const answers = yield* Effect.forEach(chunks(only, TITLES_PER_REQUEST), (titles) => callApiFully(wiki.api, {
-        ...PAGE_PROPERTIES, prop: "info|pageprops|redirects", rdlimit: "max", rdnamespace: articleNamespaces(wiki), redirects: "1", titles: titles.join("|"),
+        ...PAGE_PROPERTIES, redirects: "1", titles: titles.join("|"),
       }));
       pages = mergePages(answers.flat());
       const missing = pages.filter((page) => page.missing || page.invalid).map((page) => page.title);
       if (missing.length > 0) {
         return yield* new WikiNotFound({ address: wiki.api, message: `${wiki.name} has no article named ${missing.join(", ")}.` });
       }
-      redirectTitles = pages.flatMap((page) => page.redirects ?? []).map((redirect) => redirect.title);
+      redirectTitles = (yield* readRedirectsTo(wiki, pages.map((page) => page.title), articleNamespaces(wiki))).map(({ from }) => from);
     } else {
       const listing = (redirects: "redirects" | "nonredirects") =>
         Effect.forEach(wiki.namespaces.filter((namespace) => namespace.content), ({ id }) => callApiFully(wiki.api, {
@@ -425,17 +427,22 @@ export const readHistory = (wiki: Wiki, contents: WikiContents, partial: boolean
     }
 
     const addresses = new Set<string>();
+    const hidden: string[] = [];
     const revisions = pages.flatMap((page) => page.revisions.map((revision): Revision => {
       const anonymous = revision.anon || revision.temp || (revision.user !== undefined && isAddressName(revision.user));
       if (anonymous && revision.user !== undefined) addresses.add(revision.user.replace(/^.*>/, "").toLowerCase());
+      const isTextHidden = Boolean(revision.sha1hidden || revision.texthidden || revision.suppressed);
+      if (isTextHidden || revision.userhidden || revision.commenthidden) {
+        hidden.push([revision.revid, isTextHidden && "text", revision.userhidden && "user", revision.commenthidden && "comment"].filter(Boolean).join(" "));
+      }
       return {
         id: revision.revid, page: page.id, title: page.title, at: new Date(revision.timestamp),
         user: { name: anonymous || revision.userhidden ? undefined : revision.user, id: revision.userid ?? 0 },
         summary: revision.commenthidden ? "" : revision.comment ?? "",
-        hidden: Boolean(revision.sha1hidden || revision.texthidden || revision.suppressed),
+        hidden: isTextHidden,
       };
     }));
-    const history: History = { revisions: revisions.sort((a, b) => a.at.getTime() - b.at.getTime() || a.id - b.id), addresses };
+    const history: History = { revisions: revisions.sort((a, b) => a.at.getTime() - b.at.getTime() || a.id - b.id), addresses, hidden: hidden.sort() };
     return history;
   });
 
@@ -476,13 +483,13 @@ export const resolveTitles = (wiki: Wiki, titles: readonly string[]) =>
     }));
   });
 
-/** Every redirect that leads to one of `titles`, straight or through others, from anywhere on the wiki. */
-export const readRedirectsTo = (wiki: Wiki, titles: readonly string[]) =>
+/** Every redirect that leads to one of `titles`, straight or through others, from anywhere on the wiki or only from `namespaces`. */
+export const readRedirectsTo = (wiki: Wiki, titles: readonly string[], namespaces?: string) =>
   Effect.gen(function* () {
     const ends = new Map(titles.map((title) => [title, title]));
     for (let next = [...titles]; next.length > 0;) {
       const pages = mergePages((yield* Effect.forEach(chunks(next, TITLES_PER_REQUEST), (some) => callApiFully(wiki.api, {
-        action: "query", prop: "redirects", rdlimit: "max", titles: some.join("|"),
+        action: "query", prop: "redirects", rdlimit: "max", ...(namespaces !== undefined && { rdnamespace: namespaces }), titles: some.join("|"),
       }))).flat());
       next = [];
       for (const page of pages) {

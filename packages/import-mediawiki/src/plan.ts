@@ -110,7 +110,7 @@ function titlePath(wiki: Wiki, title: string): string {
 const withoutEnding = (file: string) => file.replace(/\.[^./]+$/, "");
 
 /** Follows a redirect through any others to where it ends; undefined when they go round in circles. */
-function followRedirect(redirects: ReadonlyMap<string, Redirect>, title: string): { title: string; section?: string } | undefined {
+export function followRedirect(redirects: ReadonlyMap<string, Redirect>, title: string): { title: string; section?: string } | undefined {
   const seen = new Set<string>();
   let section: string | undefined;
   let current = title;
@@ -144,7 +144,13 @@ export function planVault({ wiki, contents, mapping, imported, held: heldOnWiki,
   // The importer's own notes keep their first name free of articles, and any numbered one they have.
   const routes = new Set([`${REPORT_NOTE}.md`, `${LICENCE_NOTE}.md`, "index.md", ...imported.files].map((file) => pathRoute(file)));
   /** Takes the first free path for `wanted`. */
-  const claim = (wanted: string, isTaken: (file: string) => boolean = () => false): string => {
+  const claim = (title: string, isTaken: (file: string) => boolean = () => false): string => {
+    // A file may stand where a folder has to go, and then no name in that folder is free.
+    const wanted = title.split("/").reduce((folder, name) => {
+      let free = folder;
+      for (let copy = 2; isTaken(`${free}/${name}/.free`); copy++) free = `${folder} (${copy})`;
+      return `${free}/${name}`;
+    });
     let path = wanted;
     for (let copy = 2; routes.has(pathRoute(`${path}.md`)) || isTaken(`${path}.md`); copy++) path = `${wanted} (${copy})`;
     routes.add(pathRoute(`${path}.md`));
