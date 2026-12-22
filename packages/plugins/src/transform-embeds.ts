@@ -75,7 +75,7 @@ export const transformEmbeds = definePlugin(() => ({
         const from = noteBySlug.get(targetSlug)!;
         const source = noteBySlug.get(sourceSlug)!;
         const target = noteBySlug.get(targetSlug);
-        const address = relativeNoteHref(sourceSlug, targetSlug, find.anchor(targetSlug, { type: "wikilink", section }, source));
+        const address = escapeHtml(relativeNoteHref(sourceSlug, targetSlug, find.anchor(targetSlug, { type: "wikilink", section }, source)));
         if (target?.protection && target.protection.group !== sourceGroup) {
           const title = target.protection.hidden
             ? "Locked note"
@@ -144,7 +144,7 @@ export const transformEmbeds = definePlugin(() => ({
         for (const tag of tagged.tags) hostTags.add(tag);
 
         return [
-          `<div class="svartz-embed" data-embed="${targetSlug}">`,
+          `<div class="svartz-embed" data-embed="${escapeHtml(targetSlug)}">`,
           `<p class="svartz-embed-source"><a href="${address}">${alias ?? noteBySlug.get(targetSlug)?.frontmatter?.[ctx.config.frontmatter.titleField] ?? targetSlug}</a></p>`,
           "",
           scoped(tagged.content),

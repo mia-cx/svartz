@@ -243,7 +243,9 @@ it("leads a link in a nested embed to the file beside its own note", async () =>
   expect(files).toEqual(["guides/deep/map.pdf", "deep/map.pdf"]);
 });
 
-it("keeps a quoted search in the address of a file that an embedded note links", async () => {
-  const { elements } = await build([note("Home.md", "![[Inner]]"), note("Inner.md", '[[manual.pdf#search="budget"|Find budget]]'), asset("manual.pdf")]);
-  expect((await elements("Home.md")).find((element) => element.tagName === "a" && toText(element) === "Find budget")!.properties.href).toBe('../manual.pdf#search="budget"');
+// Proves the address goes into the page whole: a quote doesn't end it, and `&copy` isn't read as a sign.
+it("keeps quotes and ampersands in the address of a file that an embedded note links", async () => {
+  const { elements } = await build([note("Home.md", "![[Inner]]"), note("Inner.md", '[[manual.pdf#search="budget"&copy|Find budget]]'), asset("manual.pdf")]);
+  const link = (await elements("Home.md")).find((element) => element.tagName === "a" && toText(element) === "Find budget")!;
+  expect(link.properties).toEqual({ href: '../manual.pdf#search="budget"&copy' });
 });
