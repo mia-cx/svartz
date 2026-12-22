@@ -12,7 +12,7 @@ export {
 	type RecordSettings,
 	type SettingsContext
 } from './kinds.js';
-export { fieldKindsWith, type FieldKindProps } from './plugin-kinds.js';
+export { fieldKindsWith, type FieldInputProps, type FieldKindProps } from './plugin-kinds.js';
 export { fillList, listProblems, pageLists, type ListContext, type ListedPage, type ListGroup, type PageList } from './lists.js';
 export {
 	bySection,

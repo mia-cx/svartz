@@ -1,4 +1,4 @@
-import type { IndexEntry, JsonLdNode, RegisteredFieldKind, SvartzPlugin, ThemeRenderCapabilities, ThemeRouteDefinition, TocEntry, VaultView } from '@svartz/core';
+import type { IndexEntry, JsonLdNode, RegisteredFieldKind, SvartzPlugin, SvartzTheme, ThemeRenderCapabilities, ThemeRouteDefinition, TocEntry, VaultView } from '@svartz/core';
 import type { ExplorerItem, ExplorerNode, ThemePageProps } from '@svartz/ui';
 import type { Component, Snippet } from 'svelte';
 
@@ -167,6 +167,8 @@ export interface ThemeExtension {
 	/** Pages at addresses of this theme's own, in any composed site. The build extension lists the same ones; a note at the address wins. */
 	readonly routes?: readonly ThemeRouteDefinition[];
 	readonly chrome?: ThemeChrome;
+	/** Forms for the frontmatter of this theme's pages, for an editor. The first theme that has them answers for the site. */
+	readonly pageForms?: SvartzTheme['pageForms'];
 	/** Content components (`callout`, `codeBlock`, …) this theme overrides. */
 	readonly components?: Readonly<Record<string, Component>>;
 	/**

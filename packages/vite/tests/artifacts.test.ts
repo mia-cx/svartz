@@ -138,9 +138,9 @@ describe("@svartz/vite artifact helpers", () => {
     expect(source).toContain('import "/plugins/katex.min.css";');
     expect(source).toContain('load: () => import("/plugins/diagram.js")');
     expect(source).toContain('options: {"enabled":true}');
-    expect(source).toContain("export async function mountBrowserResources(pathname, note, mountContent)");
+    expect(source).toContain("export async function mountBrowserResources(pathname, note, mountContent, pageForms)");
     // Scripts learn the deployment base so they can reach their plugin's server, and the host note body they serve.
-    expect(source).toContain('return mountBrowserScripts(browserScripts, pathname, { base: "", note, mountContent });');
+    expect(source).toContain('return mountBrowserScripts(browserScripts, pathname, { base: "", note, mountContent, pageForms });');
     expect(source).toContain('import browserAsset2 from "/plugins/icon.svg";');
     expect(source).toContain('"icon": browserAsset2');
 

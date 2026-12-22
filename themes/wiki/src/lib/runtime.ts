@@ -43,6 +43,8 @@ export const extensions: readonly ThemeExtension[] = [
 			folder: FolderPage
 		},
 		routes: noticeRoutes({ default: NoticePage }),
+		// Only an editor asks, so readers never load it.
+		pageForms: async (site) => (await import('./page-forms.svelte.js')).pageForms(site),
 		components: { callout: Callout as Component, image: Image as Component },
 		// The rail's contents and the article foot's "What links here" stand in for these.
 		chrome: { breadcrumbs: false, graph: false, backlinks: false, dates: false, readerMode: false, pageNav: false }

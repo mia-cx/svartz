@@ -22,6 +22,23 @@ export interface FieldKindProps<Value = unknown, Settings = unknown> {
 	readonly fields: ReadonlyMap<string, unknown>;
 }
 
+/** What a plugin's `input` component receives in an editor. */
+export interface FieldInputProps<Settings = unknown> {
+	/** The id its control must have: the field's label names it. */
+	readonly id: string;
+	/** The value as the page's frontmatter has it, readable or not; `undefined` when blank. */
+	readonly value: unknown;
+	/** What the kind's `settings` read from the field's definition. */
+	readonly settings: Settings;
+	readonly label: string;
+	/** The id of the field's hint and mistake, for `aria-describedby`. */
+	readonly describedBy: string;
+	readonly invalid: boolean;
+	readonly disabled: boolean;
+	/** Writes what the kind's `parse` reads: text, a number, a list or a map. `undefined` clears the field. */
+	readonly onchange: (value: unknown) => void;
+}
+
 const isFieldKind = (kind: unknown): kind is FieldKind =>
 	isRecord(kind) && typeof kind.name === 'string' && kind.name.trim() !== '' && typeof kind.parse === 'function' && typeof kind.describe === 'function';
 
