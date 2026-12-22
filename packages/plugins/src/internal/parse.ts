@@ -12,7 +12,7 @@ import remarkParse from "remark-parse";
 import { parse as parseToml, TomlDate } from "smol-toml";
 import { unified } from "unified";
 import { SKIP, visit } from "unist-util-visit";
-import { hiddenCommentSpans, maskHiddenComments } from "./asset-references";
+import { emptyHiddenComments, maskHiddenComments } from "./asset-references";
 import { hasImpossibleDay } from "./calendar";
 import remarkGfm from "./gfm";
 import { findEmbeds, findWikilinkSpans, linkLabelHtml, mediaEmbeds, replaceEmbeds, wikilinkLabel } from "./link-spans";
@@ -282,7 +282,7 @@ export function noteHeadings(markdown: string, embed: (inner: string) => string,
     if (words) sources.set(node.position!.start.line, named.slug(words));
   });
   // Comments and links become what the page has for them, on as many lines, so that a comment leaves its place.
-  const visible = replaceSpans(markdown, hiddenCommentSpans(markdown, executable), (comment) => `<!--${comment.replace(/[^\n]/g, "")}-->`);
+  const visible = emptyHiddenComments(markdown, executable);
   const linked = replaceSpans(visible, findWikilinkSpans(visible), (_raw, link) => `<a>${linkLabelHtml(link)}</a>`);
   // An embed may take more lines than its source: which line each one is on, and how many it adds.
   const added: { readonly line: number; readonly lines: number }[] = [];

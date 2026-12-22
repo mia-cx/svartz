@@ -2,7 +2,7 @@
 import type { RootContent } from "hast";
 import rehypeKatex from "rehype-katex";
 import remarkMath from "remark-math";
-import { maskHiddenComments } from "./asset-references";
+import { emptyHiddenComments } from "./asset-references";
 import remarkGfm from "./gfm";
 import { markdownProcessor } from "./markdown-processor";
 import { frontmatterBlock } from "./parse";
@@ -22,7 +22,7 @@ export function nestsTooDeeply(body: string): boolean {
   // Each level takes a character, but a formula makes several of one.
   if (body.length < DEEPEST && !body.includes("$")) return false;
   try {
-    let level: RootContent[] = processor.runSync(processor.parse(maskHiddenComments(body))).children;
+    let level: RootContent[] = processor.runSync(processor.parse(emptyHiddenComments(body))).children;
     for (let depth = 0; level.length > 0; depth++) {
       if (depth > DEEPEST) return true;
       level = level.flatMap((node) => ("children" in node ? node.children : []));

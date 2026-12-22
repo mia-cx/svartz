@@ -55,6 +55,11 @@ export function maskHiddenComments(source: string, executable = false): string {
   return replaceSpans(source, hiddenCommentSpans(source, executable), (comment) => comment.replace(/[^\r\n]/g, " "));
 }
 
+/** The source with each hidden comment as an empty HTML one, on as many lines, so what follows it reads as on the page. */
+export function emptyHiddenComments(source: string, executable = false): string {
+  return replaceSpans(source, hiddenCommentSpans(source, executable), (comment) => `<!--${comment.replace(/[^\n]/g, "")}-->`);
+}
+
 /** Source spans for local Roam media outside code and HTML. */
 export function roamMediaReferences(source: string): { start: number; end: number; target: string }[] {
   const references: { start: number; end: number; target: string }[] = [];

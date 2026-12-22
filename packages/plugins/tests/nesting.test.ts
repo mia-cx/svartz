@@ -42,6 +42,7 @@ async function publish(notes: Record<string, string>, extra: ReturnType<typeof c
 const DEEP = {
   "unclosed tags": "<div>".repeat(3000),
   "more tags than Svelte takes": "<div>".repeat(800),
+  "tags after a comment on their line": `%% a comment %%${"<div>".repeat(800)}`,
   "quote marks": "> ".repeat(12_000),
   "nested lists": Array.from({ length: 300 }, (_, level) => `${"  ".repeat(level)}- a`).join("\n"),
   "nested formulas": `$${"\\sqrt{".repeat(300)}x${"}".repeat(300)}$`,
