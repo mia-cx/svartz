@@ -15,11 +15,13 @@ export interface Held {
   readonly isEmpty: boolean;
   /** What a page's title leads to, when that's held. */
   readonly page: (title: string) => string | undefined;
-  /** The same in any case. A title the wiki lists as another page has to be ruled out first. */
-  readonly pageInAnyCase: (title: string) => string | undefined;
+  /** The same in any spelling: `Secret-Case`, `SecretCase`. A title the wiki lists as another page has to be ruled out first. */
+  readonly pageInAnySpelling: (title: string) => string | undefined;
   readonly file: (name: string) => string | undefined;
   /** Whether a text may name any of it. Errs on the side of yes. */
   readonly isNamedIn: (text: string) => boolean;
+  /** Whether a name may be, or have in it, that of anything held, in any spelling. Errs further on the side of yes. */
+  readonly isLike: (name: string) => boolean;
   /** A text without the names of held files. Tells `found` which it had. */
   readonly withoutFiles: (text: string, found?: (name: string) => void) => string;
 }
@@ -52,13 +54,18 @@ const decode = (text: string): string => {
 
 const SPECIAL_NAMESPACE = -1;
 const inAnyCase = (name: string) => name.toLowerCase();
+/** A name's letters and numbers, without case or accents. One without any stays as it is. */
+const inAnySpelling = (name: string) => inAnyCase(name.normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, "")) || name;
+/** Shorter names than this are parts of too many others. */
+const SHORTEST_PART = 5;
 const spaced = (name: string) => name.replaceAll("_", " ").replace(/\s+/g, " ").trim();
 
 export function recogniseHeld(names: readonly HeldName[]): Held {
   const pages = names.filter(({ isFile }) => !isFile), files = names.filter(({ isFile }) => isFile);
   const byTitle = new Map(pages.map(({ name, of }) => [name, of]));
-  const byLooseTitle = new Map(pages.map(({ name, of }) => [inAnyCase(name), of]));
+  const byLooseTitle = new Map(pages.map(({ name, of }) => [inAnySpelling(name), of]));
   const byFile = new Map(files.map(({ name, of }) => [inAnyCase(name), of]));
+  const letters = names.map(({ name }) => inAnySpelling(name));
   const words = names.map(({ name }) => wordPattern(name));
   // `New_Map.png` and `Map.png.webp` are other files than `Map.png`.
   const fileNames = files.length > 0
@@ -67,9 +74,13 @@ export function recogniseHeld(names: readonly HeldName[]): Held {
   return {
     isEmpty: names.length === 0,
     page: (title) => byTitle.get(title),
-    pageInAnyCase: (title) => byLooseTitle.get(inAnyCase(title)),
+    pageInAnySpelling: (title) => byLooseTitle.get(inAnySpelling(title)),
     file: (name) => byFile.get(inAnyCase(spaced(name))),
     isNamedIn: (text) => words.some((word) => word.test(text)),
+    isLike: (name) => {
+      const own = inAnySpelling(name);
+      return words.some((word) => word.test(name)) || letters.some((held) => (held.length < SHORTEST_PART ? own === held : own.includes(held)));
+    },
     withoutFiles: (text, found) => (fileNames ? text.replace(fileNames, (name) => {
       found?.(byFile.get(inAnyCase(spaced(decode(name)))) ?? name);
       return "held file";
@@ -87,17 +98,13 @@ function decodeFully(text: string): string {
   return read === text ? text : decodeFully(read);
 }
 
-/** Where MediaWiki puts uploads, and other addresses of files, with nothing after them but the number of a version. */
-const UPLOAD_PATH = /\/([0-9a-f])\/\1[0-9a-f]\/[^/]+/;
-const FILE_ENDING = /\.(?:png|jpe?g|gif|svg|webp|avif|tiff?|bmp|ico|pdf|djvu|og[agv]|opus|mp3|mp4|wav|flac|webm|mov)$/i;
-/** MediaWiki's scripts and REST API, which answer with pages whatever an address ends in. */
-const SCRIPT_PATH = /\.php\d?(?:\/|$)|\/rest_v1(?:\/|$)/i;
+/** What may follow an address of a file: the number of a version. */
 const FILE_VERSION = /^(?:\?(?:(?:cb|v|version)=)?[\w-]*)?$/;
 
 /**
  * Decides which links may stay once the mapping holds something. A wiki has more addresses for a page than anyone can
  * list, so an address that has the wiki's host anywhere in it only stays when it's plain where it leads: to a page by
- * its title, and nothing else, or to a file. What reads as a title is one, whatever its ending. Others stay unless they name a held file.
+ * its title, and nothing else, or to the wiki's own upload folder. Others stay unless they name a held file.
  */
 export function linkChecker({ wiki, held, find }: { wiki: Wiki; held: Held; find: Plan["find"] }): (url: string) => Refusal | undefined {
   const withoutScheme = (url: string) => url.replace(/^(?:https?:)?\/\/[^/?#]*/i, (origin) => origin.toLowerCase().replace(/^https?:/, ""));
@@ -118,13 +125,16 @@ export function linkChecker({ wiki, held, find }: { wiki: Wiki; held: Held; find
     (target.kind === "other" && !target.title.startsWith(`${special}:`) && (fileName(wiki, target.title) !== undefined || !held.isNamedIn(target.title)));
   const isHeld = (target: TitleTarget | undefined) => target?.kind === "left-out" && target.held;
 
-  const isFile = (address: string, { pathname, search }: URL): boolean => {
+  /** The wiki's own upload folders. One that pages live below as well says nothing. */
+  const uploads = wiki.uploads.map((folder) => normal(folder).replace(/\/*$/, "/"))
+    .filter((folder) => ![articles, normal(wiki.indexUrl), normal(wiki.api)].some((page) => page.startsWith(folder)));
+  const isUpload = (address: string, { pathname, search }: URL): boolean => {
     const path = decodeFully(pathname);
-    if (SCRIPT_PATH.test(path) || namesWiki(path) || !FILE_VERSION.test(search) || held.isNamedIn(search)) return false;
-    // Only its own name counts for what's clearly an upload, and that was compared with the held files.
-    if (UPLOAD_PATH.test(path) && FILE_ENDING.test(path)) return true;
-    if (address.startsWith(articles)) return UPLOAD_PATH.test(path) && !held.isNamedIn(path);
-    return (UPLOAD_PATH.test(path) || FILE_ENDING.test(path)) && !isHeld(find(path.split("/").at(-1)!));
+    if (!uploads.some((folder) => address.startsWith(folder)) || path.split(/[\\/]/).includes("..") || namesWiki(path)) return false;
+    if (!FILE_VERSION.test(search) || held.isNamedIn(search)) return false;
+    // Where articles live at the root, a missing file's address asks for an article.
+    const title = titleIn(address.replace(/\?.*$/s, ""));
+    return title === undefined || !isHeld(find(title));
   };
 
   return (url) => {
@@ -142,6 +152,6 @@ export function linkChecker({ wiki, held, find }: { wiki: Wiki; held: Held; find
     if (target?.kind === "left-out" && target.held) return { held: target.title };
     if (namesWiki(parsed.hash)) return "unknown";
     if ((target && isKnown(target)) || address === mainPage) return undefined;
-    return isFile(address, parsed) ? undefined : "unknown";
+    return isUpload(address, parsed) ? undefined : "unknown";
   };
 }

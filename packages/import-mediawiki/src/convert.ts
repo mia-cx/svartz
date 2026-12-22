@@ -75,6 +75,10 @@ export interface ConvertContext {
   readonly hiddenCategories: ReadonlySet<string>;
   /** What the infoboxes of a template become in this article. */
   readonly rule: (template: string) => InfoboxRule | undefined;
+  /** Words that say nothing in an infobox, in lower case. */
+  readonly blank: ReadonlySet<string>;
+  /** Whether a name may be written down as one: it's no editor's address and nothing held. */
+  readonly mayName: (name: string) => boolean;
   /** Why an address can't stay, if it can't. */
   readonly checkLink: (url: string) => Refusal | undefined;
   /** Takes the addresses of people who edited without an account out of a name. */
@@ -170,7 +174,7 @@ export function unlinkTags(markdown: string, wiki: Wiki, tags: ReadonlySet<strin
 }
 
 /** Writes one article. A closure rather than a class: every step shares what the ones before it found out. */
-export function convertArticle(source: ArticleSource, { wiki, plan, note, hiddenCategories, rule: ruleOf, checkLink, clean }: ConvertContext): ConvertedArticle {
+export function convertArticle(source: ArticleSource, { wiki, plan, note, hiddenCategories, rule: ruleOf, blank, mayName, checkLink, clean }: ConvertContext): ConvertedArticle {
   const base = wiki.articleUrl.replace("$1", "");
   /** A link's whole address. Parsoid writes one to a page of the wiki as `./Title`, wherever its articles live. */
   const linkUrl = (href: string) => absoluteUrl(href.replace(/^\.\/([^?#]*)/, (_link, title: string) =>
@@ -277,7 +281,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     | { kind: "unwritten"; title: string }
     | { kind: "url"; url: string }
     /** Nothing worth a link, such as a user page nobody made. */
-    | { kind: "none" };
+    | { kind: "none"; isRefused?: true };
 
   /** Whether an address has to go, since it leads to something held or may do. */
   function isRefused(url: string): boolean {
@@ -307,7 +311,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     const unwritten = hasClass(node, "new");
     // The wiki's own link to an article that doesn't come over keeps its title and no address.
     const isMissing = unwritten || (target?.kind === "unwritten" && !address!.hasQuery && relations(node).includes("mw:WikiLink"));
-    if (!isMissing && isRefused(url)) return { kind: "none" };
+    if (!isMissing && isRefused(url)) return { kind: "none", isRefused: true };
     // A query asks for something other than the article, such as its history. A red link's only asks to write it.
     if (!target || (address!.hasQuery && !unwritten)) return { kind: "url", url };
     switch (target.kind) {
@@ -316,7 +320,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
         return { kind: "note", note: target.note, section: (id ?? target.section)?.replaceAll("_", " ") };
       case "left-out":
         found(target.held ? "held" : "left-out-article", target.title);
-        return target.held ? { kind: "none" } : { kind: "unwritten", title: target.title };
+        return target.held ? { kind: "none", isRefused: true } : { kind: "unwritten", title: target.title };
       case "unwritten":
         // A plain address may name anything the server has, so only the wiki's own links count.
         if (!isMissing) return { kind: "url", url };
@@ -777,6 +781,25 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     return content;
   }
 
+  // An infobox's headings become table rows, so they neither take a slug nor count for the shift.
+  const headings: Element[] = [];
+  const collectHeadings = (node: Element) => {
+    if (isInfobox(node) || isHidden(node)) return;
+    if (HEADING.test(node.tagName)) headings.push(node);
+    node.children.filter(isElement).forEach(collectHeadings);
+  };
+  collectHeadings(body);
+  /** The page's title is its only first-level heading, so an article that uses them moves down a level. */
+  const headingShift = headings.some(({ tagName }) => tagName === "h1") ? 1 : 0;
+  const headingSlugs = new Map<string, string>();
+  const slugger = new GithubSlugger();
+  for (const heading of headings) {
+    const slug = slugger.slug(plainText(heading));
+    for (const id of [heading, ...findElements(heading, () => true)].map((node) => attribute(node, "id"))) {
+      if (id && !headingSlugs.has(id)) headingSlugs.set(id, slug);
+    }
+  }
+
   /** A value of an infobox, piece by piece. */
   function piecesOf(node: Element): Piece[] {
     return node.children.flatMap((child): Piece[] => {
@@ -791,10 +814,14 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
       }
       if (isFile(child) && !findElement(child, isMedia)) return [{ kind: "text", text: plainText(child).replace(/^[^:]+:/, "") }];
       if (child.tagName === "a" && !findElement(child, isMedia)) {
-        const label = showsRefused(child) ? LEFT_OUT : plainText(child);
         const target = destination(child);
+        // MediaWiki numbers a link without a label.
+        const label = showsRefused(child) ? LEFT_OUT : plainText(child) || (target.kind === "url" ? target.url : "");
         if (target.kind === "note") return [{ kind: "note", text: label, note: target.note }];
-        return [target.kind === "url" ? { kind: "address", text: label, url: target.url } : { kind: "text", text: label, isLink: true }];
+        // Only a web address is one that a field may hold.
+        if (target.kind === "url") return [/^https?:/i.test(target.url) ? { kind: "address", text: label, url: target.url } : { kind: "other", text: plainText(child) }];
+        if (target.kind === "none" && target.isRefused) return [{ kind: "other", text: label }];
+        return [{ kind: "text", text: label, isLink: true, title: target.kind === "unwritten" ? wikilinkPart(target.title) : undefined }];
       }
       const inside = piecesOf(child);
       return ["p", "div", "li", "dd", "dt", "h1", "h2", "h3", "h4", "h5", "h6"].includes(child.tagName) ? [gap, ...inside, gap] : inside;
@@ -818,33 +845,22 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     }
     const read = readInfobox(box, {
       rule, template: name, parameters, titles: [note.title, note.wikiTitle, ...(note.shownTitle ? [note.shownTitle] : [])], pieces: piecesOf, found,
-      findNote: (title) => {
-        const target = plan.find(title);
-        return target.kind === "note" && target.note !== note ? target.note : undefined;
+      names: {
+        findNote: (name) => {
+          const target = plan.find(name);
+          return target.kind === "note" && target.note !== note ? target.note : undefined;
+        },
+        mayLink: (name) => {
+          const target = plan.find(name);
+          return (target.kind === "unwritten" || (target.kind === "left-out" && !target.held)) && mayName(name);
+        },
+        mayName,
+        isBlank: (word) => blank.has(word.toLowerCase()),
       },
     });
     fields = read.fields;
     mapped.add(box);
     if (read.isEmpty) emptied.add(infobox);
-  }
-
-  // An infobox's headings become table rows, so they neither take a slug nor count for the shift.
-  const headings: Element[] = [];
-  const collectHeadings = (node: Element) => {
-    if (isInfobox(node) || isHidden(node)) return;
-    if (HEADING.test(node.tagName)) headings.push(node);
-    node.children.filter(isElement).forEach(collectHeadings);
-  };
-  collectHeadings(body);
-  /** The page's title is its only first-level heading, so an article that uses them moves down a level. */
-  const headingShift = headings.some(({ tagName }) => tagName === "h1") ? 1 : 0;
-  const headingSlugs = new Map<string, string>();
-  const slugger = new GithubSlugger();
-  for (const heading of headings) {
-    const slug = slugger.slug(plainText(heading));
-    for (const id of [heading, ...findElements(heading, () => true)].map((node) => attribute(node, "id"))) {
-      if (id && !headingSlugs.has(id)) headingSlugs.set(id, slug);
-    }
   }
 
   const converted = convertAll(body.children);

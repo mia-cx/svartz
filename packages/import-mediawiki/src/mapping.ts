@@ -13,6 +13,8 @@ export interface Mapping {
   readonly skip: readonly string[];
   /** Articles, and files as `File:Name`, that wait for a decision: they don't come over either, and the report lists them. */
   readonly hold: readonly string[];
+  /** What an infobox says where there's nothing to say, such as `Unknown`. */
+  readonly blank: readonly string[];
   /** What infoboxes become. A template can come back for some pages only. */
   readonly infoboxes: readonly (Omit<InfoboxRule, "templates"> & { readonly template: string })[];
 }
@@ -26,7 +28,7 @@ export interface ResolvedMapping extends Omit<Mapping, "infoboxes"> {
   readonly heldNames: readonly HeldName[];
 }
 
-export const EMPTY_MAPPING: Mapping = { skip: [], hold: [], infoboxes: [] };
+export const EMPTY_MAPPING: Mapping = { skip: [], hold: [], blank: [], infoboxes: [] };
 const KEYS = Object.keys(EMPTY_MAPPING);
 
 /** What the importer writes in a note itself. */
@@ -39,15 +41,16 @@ const isOneOf = <T extends string>(values: readonly T[], value: unknown): value 
 /** Reads where one parameter goes. Throws what's wrong with it, in words. */
 function readFieldRule(written: unknown): FieldRule {
   if (!isObject(written)) throw new Error("must say its field and kind, such as { field: founded, kind: date }");
-  const { field, kind, options, written: order, ...others } = written;
+  const { field: name, kind, options, written: order, ...others } = written;
   const [unknown] = Object.keys(others);
   if (unknown !== undefined) throw new Error(`has "${unknown}", which isn't a setting of a field`);
-  if (typeof field !== "string" || !field.trim()) throw new Error("must name its field, such as { field: founded, kind: date }");
+  const field = typeof name === "string" ? name.trim() : "";
+  if (!field) throw new Error("must name its field, such as { field: founded, kind: date }");
   if (TAKEN.has(field)) throw new Error(`can't go to "${field}", which the import fills in itself`);
   if (!isOneOf(KINDS, kind)) throw new Error(`has ${kind === undefined ? "no kind" : `the kind "${String(kind)}"`}. The kinds are ${KINDS.join(", ")}; use text for any other`);
   if (kind === "choice" && (!Array.isArray(options) || options.length === 0)) throw new Error("is a choice, which needs its options, such as [active, disbanded]");
   if (order !== undefined && !isOneOf(DATE_ORDERS, order)) throw new Error(`has dates written "${String(order)}". That can be ${DATE_ORDERS.join(" or ")}`);
-  return { field: field.trim(), kind, ...(Array.isArray(options) && { options: options.map(String) }), ...(order !== undefined && { written: order }) };
+  return { field, kind, ...(Array.isArray(options) && { options: options.map(String) }), ...(order !== undefined && { written: order }) };
 }
 
 /** Reads what the infoboxes of one template become. Throws what's wrong with it, in words. */
@@ -64,6 +67,7 @@ function readInfoboxRule(written: unknown): Mapping["infoboxes"][number] {
     template: String(template), type: type.trim(), ...(Array.isArray(pages) && { pages: pages.map(String) }),
     fields: Object.fromEntries(Object.entries(fields).map(([parameter, rule]) => {
       try {
+        if (Array.isArray(rule) && rule.length === 0) throw new Error("needs a field, such as { field: founded, kind: date }");
         return [parameter, [rule].flat().map(readFieldRule)];
       } catch (problem) {
         throw fail(`has the parameter "${parameter}", which ${(problem as Error).message}`);
@@ -87,19 +91,19 @@ export const parseMapping = (source: string, file: string): Effect.Effect<Mappin
     const unknown = [...lists.keys()].filter((key) => !KEYS.includes(key));
     if (unknown.length > 0) return yield* fail(`doesn't know "${unknown.join('", "')}". It takes ${KEYS.join(" and ")}.`);
 
-    const titles = (key: "skip" | "hold") =>
+    const titles = (key: "skip" | "hold" | "blank") =>
       Effect.gen(function* () {
         const list: unknown = lists.get(key) ?? [];
         // A title that reads as a number or date in YAML, such as 2048, is still a title.
         if (!Array.isArray(list) || list.some((title) => typeof title !== "string" && typeof title !== "number")) {
-          return yield* fail(`"${key}" must be a list of article titles.`);
+          return yield* fail(`"${key}" must be a list of ${key === "blank" ? "words" : "article titles"}.`);
         }
         return list.map(String);
       });
     const infoboxes: unknown = lists.get("infoboxes") ?? [];
     if (!Array.isArray(infoboxes)) return yield* fail('"infoboxes" must be a list, each with a template, a type and fields.');
     return {
-      skip: yield* titles("skip"), hold: yield* titles("hold"),
+      skip: yield* titles("skip"), hold: yield* titles("hold"), blank: yield* titles("blank"),
       infoboxes: yield* Effect.try({ try: () => infoboxes.map(readInfoboxRule), catch: (problem) => fail(`${(problem as Error).message}.`) }),
     };
   });
@@ -142,6 +146,6 @@ export const resolveMapping = (wiki: Wiki, mapping: Mapping) =>
       return { name: file ?? from, of: label(held.get(to)!), isFile: file !== undefined };
     });
     return {
-      skip: named(mapping.skip, false), hold: named(mapping.hold, false), heldFiles: named(mapping.hold, true), heldNames, infoboxes,
+      skip: named(mapping.skip, false), hold: named(mapping.hold, false), heldFiles: named(mapping.hold, true), heldNames, infoboxes, blank: mapping.blank,
     } satisfies ResolvedMapping;
   });

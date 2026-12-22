@@ -14,7 +14,7 @@ export interface ReaderContext {
   readonly wiki: Wiki;
   readonly plan: Plan;
   readonly hiddenCategories: ReadonlySet<string>;
-  readonly mapping: Pick<ResolvedMapping, "infoboxes">;
+  readonly mapping: Pick<ResolvedMapping, "infoboxes" | "blank">;
   readonly held: Held;
   /** Takes the addresses of people who edited without an account out of a text. */
   readonly clean: (text: string) => string;
@@ -33,6 +33,8 @@ export function revisionReader({ wiki, plan, hiddenCategories, mapping, held, cl
     const target = plan.find(title);
     return target.kind === "left-out" && target.held ? target.title : undefined;
   };
+  const blank = new Set(mapping.blank.map((word) => word.toLowerCase()));
+  const mayName = (name: string) => !held.isLike(name) && clean(name) === name;
   const checkLink = linkChecker({ wiki, held, find: plan.find });
   const fillInfoboxes = infoboxFiller(wiki, heldTitle);
 
@@ -44,7 +46,7 @@ export function revisionReader({ wiki, plan, hiddenCategories, mapping, held, cl
       const rule = ruleFor(mapping.infoboxes, note.wikiTitle);
       const infoboxes = yield* fillInfoboxes(html, note.wikiTitle, rule);
       const article = yield* Effect.try({
-        try: () => convertArticle({ html, infoboxes }, { wiki, plan, note, hiddenCategories, rule, checkLink, clean }),
+        try: () => convertArticle({ html, infoboxes }, { wiki, plan, note, hiddenCategories, rule, blank, mayName, checkLink, clean }),
         catch: (cause) => new ConversionFailed({ message: `couldn't be converted (${String(cause)})` }),
       });
       const heldNames = new Set(infoboxes?.held);

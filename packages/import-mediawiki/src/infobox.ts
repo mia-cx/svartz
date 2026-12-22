@@ -45,7 +45,7 @@ export function infoboxSource(body: Element, box: Element) {
     .flatMap((part) => (typeof part === "object" && part.template?.params ? [part.template] : []))[0];
   return {
     template: template?.target?.href === undefined ? undefined : titleOf(template.target.href),
-    parameters: Object.fromEntries(Object.entries(template?.params ?? {}).map(([name, { wt }]) => [name, wt])),
+    parameters: new Map(Object.entries(template?.params ?? {}).map(([name, { wt }]) => [name, wt])),
     definition: siblings.map(definitionOn).find((found) => found !== undefined),
   };
 }
@@ -55,7 +55,7 @@ export function infoboxSource(body: Element, box: Element) {
  * parameters, and those the infobox doesn't show but the rule has a field for come last, marked as such.
  */
 function infoboxWikitext(
-  definition: string, parameters: Readonly<Record<string, string>>, encode: (wikitext: string) => string, rule: InfoboxRule | undefined,
+  definition: string, parameters: ReadonlyMap<string, string>, encode: (wikitext: string) => string, rule: InfoboxRule | undefined,
 ): string {
   const rendered: string[] = [];
   const sources = new Set<string>();
@@ -71,7 +71,7 @@ function infoboxWikitext(
   /** What a field shows: its parameter, in its format, or else its default. */
   const valueOf = (node: Element) => {
     const source = attribute(node, "source") ?? "";
-    const value = parameters[source]?.trim();
+    const value = parameters.get(source)?.trim();
     if (!value) return inner(node, "default") ?? "";
     return inner(node, "format")?.replaceAll(`{{{${source}}}}`, () => value) ?? value;
   };
@@ -95,7 +95,7 @@ function infoboxWikitext(
     .replace(/<(\/?)(title|image)\b/gi, "<$1infobox-$2");
   read(parseBody(html));
   for (const name of Object.keys(rule?.fields ?? {})) {
-    const value = parameters[name]?.trim();
+    const value = parameters.get(name)?.trim();
     if (value && !sources.has(name)) rendered.push(box("pi-data", box("pi-data-value", encode(value)), name, false));
   }
   return box("portable-infobox", rendered.join("\n"));
@@ -146,12 +146,12 @@ export function infoboxFiller(wiki: Wiki, heldTitle: (title: string) => string |
       const boxes = findElements(body, isBlankInfobox);
       if (boxes.length === 0) return undefined;
 
-      const infoboxes: { definition: string; parameters: Record<string, string>; rule: InfoboxRule | undefined }[] = [];
+      const infoboxes: { definition: string; parameters: ReadonlyMap<string, string>; rule: InfoboxRule | undefined }[] = [];
       for (const box of boxes) {
         const { template, parameters, definition: own } = infoboxSource(body, box);
         const definition = own ?? (template === undefined ? undefined : yield* templateDefinition(template)) ??
           // Without a definition the parameters' own names have to do.
-          Object.keys(parameters).map((name) => `<data source="${name}"><label>${name}</label></data>`).join("");
+          [...parameters.keys()].map((name) => `<data source="${name}"><label>${name}</label></data>`).join("");
         infoboxes.push({ definition, parameters, rule: template === undefined ? undefined : ruleOf(template) });
       }
 

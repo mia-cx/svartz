@@ -93,7 +93,7 @@ describe("an infobox with a page type", () => {
     expect(report).toContain("- founded: August 2025, in [[Rance]]");
     expect(report).toContain("- member count: 24 member teams, in [[Rance]]");
     expect(report).toContain("- Team: name, in [[Rance]]");
-    expect(report).toContain("- Team: colour, which the wiki didn't show, in [[Rance]]");
+    expect(report).toContain("- Team: colour, which the wiki didn't show: red, in [[Rance]]");
   });
 
   it("is what its page says, when a template stands for two types", async () => {
@@ -152,12 +152,68 @@ describe("values", () => {
   });
 
   it("become links where they name an article, by any of its names", async () => {
-    expect(await convert({ friends: `${link("Lutetia", "the city")}, la commune` })).toMatchObject({ properties: { allies: ["[[Paris]]", "[[La Commune]]"] }, body: "" });
-    const { properties, body, report } = await convert({ friends: `<ul><li>${link("Paris")}</li><li>${link("Nobody")}</li></ul>${link("La Commune")} etc., Rance` });
+    expect(await convert({ friends: `${link("Lutetia", "the city")}, la commune` })).toMatchObject({ properties: { allies: ["[[Paris|the city]]", "[[La Commune]]"] }, body: "" });
+    const { properties, body, report } = await convert({ friends: `<ul><li>${link("Paris")}</li></ul>${link("La Commune")}, Rance` });
     expect(properties).toEqual({ type: "team", allies: ["[[Paris]]", "[[La Commune]]"] });
     expect(body).toContain("| Friends | [[Paris]]");
     // An article isn't its own friend.
-    expect(report).toContain("- allies: Nobody, etc., Rance, in [[Rance]]");
+    expect(report).toContain("- allies: Rance, in [[Rance]]");
+  });
+
+  it("become links to articles nobody wrote yet, as the wiki names them", async () => {
+    const written = `${link("Red Place", "the reds")} ${link("last line of art")}, Ymir, Dr. Kranz, mikey_rat, Chicago Fire FC, 東京都, ymir, Savoie., Paris etc.`;
+    expect(await convert({ friends: written })).toMatchObject({
+      properties: { allies: ["[[Red Place|the reds]]", "[[Last line of art]]", "[[Ymir]]", "[[Dr. Kranz]]", "[[mikey_rat]]", "[[Chicago Fire FC]]", "[[東京都]]", "[[Savoie]]", "[[Paris]]"] }, body: "",
+    });
+  });
+
+  it.each([
+    "other French cities", "the city of Troyes", "Giant Logo And Many More Defended Places", "Kings (diplomatic only)", "USA and Australia", "Córdoba#17", "Who?", "By 203.0.113.7", "File:Map.png",
+  ])("leave %s in the article, which is no name", async (written) => {
+    const { properties, body, report } = await convert({ friends: `Ymir, ${written}` });
+    expect(properties).toEqual({ type: "team", allies: ["[[Ymir]]"] });
+    expect(body).toContain("| Friends | Ymir, ");
+    expect(report).toContain("- allies: ");
+  });
+
+  it.each([
+    [`<a rel="mw:WikiLink" href="./Lyon">Paris</a>`, ["[[Lyon|Paris]]"]], ['<a class="new" href="./User:Paris?action=edit&amp;redlink=1">Paris</a>', undefined], ['<a rel="mw:ExtLink" href="https://chat.example/">Paris</a>', undefined],
+  ])("don't link an article that only the label of %s names", async (written, allies) => {
+    expect((await convert({ friends: written })).properties).toEqual({ type: "team", ...(allies && { allies }) });
+  });
+
+  it("may link to a section of the article itself", async () => {
+    const { note } = await imported({ articles: { Rance: `${box({ motto: '<a href="./Rance#Past">Then</a>', size: "4" })}<h2 id="Past">Past</h2><p>P</p>` } });
+    expect(await note("Rance")).toMatchObject({ properties: { motto: "Then", "member count": 4 } });
+  });
+
+  it("keep the address of a link without a label", async () => {
+    const numbered = '<a rel="mw:ExtLink" class="external autonumber" href="https://team.example/"></a>';
+    expect(await convert({ site: numbered })).toMatchObject({ properties: { url: "https://team.example/" }, body: "" });
+    expect((await convert({ motto: numbered })).body).toContain("https://team.example/");
+  });
+
+  it("stay where the infobox shows a parameter a second time, in other words", async () => {
+    const twice = DEFINITION.replace('<data source="size">', '<data source="size"><label>Rank</label><format>{{{size}}} (est.)</format></data><data source="size">');
+    const { note } = await imported({ articles: { Rance: box({ size: "4" }) }, pages: { "Template:Team": TEMPLATE.replace(JSON.stringify(DEFINITION).slice(1, -1), JSON.stringify(twice).slice(1, -1)) } });
+    const { properties, body } = await note("Rance");
+    expect(properties).toEqual({ type: "team", "member count": 4 });
+    expect(body).toContain("| Rank | 4 (est.) |");
+    expect(body).not.toContain("| Size |");
+  });
+
+  it("keep the row when a name's address would be lost", async () => {
+    const { properties, body } = await convert({ friends: '<a rel="mw:ExtLink" href="https://chat.example/1">Ymir</a>' });
+    expect(properties).toEqual({ type: "team", allies: ["[[Ymir]]"] });
+    expect(body).toContain("| Friends | [Ymir](https://chat.example/1) |");
+  });
+
+  it("say nothing when the mapping lists their words as blank", async () => {
+    const mapping = `${MAPPING}blank: [Unknown, None, Entire country, 404]\n`;
+    const { properties, body, report } = await convert({ friends: `"unknown", ${link("None")}, Ymir, entire country.`, motto: "NONE", begun: "Unknown", size: "404" }, mapping);
+    expect(properties).toEqual({ type: "team", allies: ["[[Ymir]]"] });
+    expect(body).toBe("");
+    expect(report).not.toContain("by hand");
   });
 
   it("keep links in text, and an address that text can't hold stays in the article", async () => {
@@ -170,13 +226,44 @@ describe("values", () => {
   it("take the first of two parameters for the same field", async () => {
     const { properties, report } = await convert({ size: "4", crew: "5" }, `${MAPPING}      crew: { field: member count, kind: number }\n`);
     expect(properties).toEqual({ type: "team", "member count": 4 });
-    expect(report).toContain("- member count: 5, in [[Rance]]");
+    expect(report).toContain("- Team: crew, which the wiki didn't show: 5, in [[Rance]]");
   });
 
   it("aren't mistaken for JavaScript's own names", async () => {
-    const { properties, report } = await convert({ constructor: "Ada", size: "4" }, MAPPING.replace("field: member count", "field: valueOf"));
-    expect(properties).toEqual({ type: "team", valueOf: 4 });
+    const { properties, report } = await convert({ constructor: "Ada", size: "4" }, `${MAPPING.replace("field: member count", "field: __proto__")}      toString: { field: motto, kind: text }\n`);
+    expect(Object.entries(properties)).toEqual([["type", "team"], ["__proto__", 4]]);
     expect(report).toContain("- Team: constructor, which the wiki didn't show");
+  });
+
+  it("are what the edit says before what the template says by itself", async () => {
+    const pages = { "Template:Team": TEMPLATE.replace("<label>Size</label>", "<label>Size</label><default>0</default>") };
+    const mapping = `${MAPPING}      crew: { field: member count, kind: number }\n`;
+    const { note } = await imported({ articles: { Rance: box({ crew: "5" }), Paris: box({ state: "active" }) }, pages }, mapping);
+    expect(await note("Rance")).toEqual({ properties: { type: "team", "member count": 5 }, body: "" });
+    expect((await note("Paris")).properties).toEqual({ type: "team", "member count": 0, status: "active" });
+  });
+
+  it.each([
+    ["friends", { allies: ["[[Paris]]"] }, link("Paris")], ["site", { url: "https://a.example/" }, '<a rel="mw:ExtLink" href="https://a.example/">https://a.example/</a>'], ["motto", { motto: "Go" }, "Go"],
+  ])("leave an image beside a value in the article, for %s", async (parameter, fields, written) => {
+    const { properties, body, report } = await convert({ [parameter]: `<img src="https://files.example/flag.png" alt="Flag"> ${written}` });
+    expect(properties).toEqual({ type: "team", ...fields });
+    expect(body).toContain("https://files.example/flag.png");
+    expect(report).toContain("an image");
+  });
+
+  it.each(["site", "motto", "friends"])("never hold somebody's mail address, in %s", async (parameter) => {
+    for (const written of ['<a rel="mw:ExtLink" href="mailto:ada@mail.example">Ada</a>', "ada@mail.example"]) {
+      const { properties } = await convert({ [parameter]: written });
+      expect(JSON.stringify(properties)).not.toContain("ada@mail.example");
+      expect(properties).not.toHaveProperty("url");
+    }
+  });
+
+  it.each(["9007199254740993", "12,345,678,901,234,567", "0.12345678901234567"])("leave the number %s in the article, which can't be held exactly", async (written) => {
+    const { properties, body } = await convert({ size: written });
+    expect(properties).toEqual({ type: "team" });
+    expect(body).toContain(`| Size | ${written} |`);
   });
 
   it("come from a parameter the wiki doesn't show, too", async () => {
@@ -204,9 +291,30 @@ describe("the history", () => {
     expect(await run()).toMatchObject({ existing: 2, changedHere: 0, edits: { imported: 0 } });
   });
 
+  it("reports what an older edit had that neither the wiki nor its field shows", async () => {
+    const mapping = `${MAPPING}      since: { field: founded, kind: date }\n`;
+    const { report } = await imported({ edits: [edit(1, "Rance", 1, box({ since: "August 2025" })), edit(1, "Rance", 2, box({ begun: "May 2025" })), edit(1, "Rance", 3, "<p>End</p>")] }, mapping, { history: true });
+    expect(report).toContain("- Team: since, which the wiki didn't show: August 2025, in [[Rance]]");
+    // This one is in its commit.
+    expect(report).not.toContain("May 2025");
+  });
+
   it("names an article once for what several of its edits have", async () => {
     const { report } = await imported({ edits: [1, 2, 3].map((n) => edit(1, "Rance", n, `${box({ colour: "red" })}<p>${n}</p>`)) }, MAPPING, { history: true });
-    expect(report).toContain("- Team: colour, which the wiki didn't show, in [[Rance]]\n");
+    expect(report).toContain("- Team: colour, which the wiki didn't show: red, in [[Rance]]\n");
+  });
+
+  it.each([
+    "Secret case", "secret_CASE", "Secret-Case", "SecretCase", "Sécret Case", "Secret%20case", "The Secret Case", "Old case", "Proof.png", '<a rel="mw:WikiLink" href="./Secret_case">Ymir</a>',
+    '<a rel="mw:WikiLink" class="new" href="./Secret-case?action=edit&amp;redlink=1">Secret-case</a>', '<a rel="mw:ExtLink" href="https://small.example/index.php?curid=1">Ymir</a>',
+  ])("never makes a link of the held name %s", async (written) => {
+    const { note, report } = await imported({
+      files: ["Proof.png"], articles: { "Secret case": "<p>S</p>", Rance: box({ friends: `${written}, Bragi` }) }, redirects: { "Old case": "Secret case" },
+    }, `${MAPPING}hold: [Secret case, File:Proof.png]\n`);
+    const { properties, body } = await note("Rance");
+    expect(properties).toEqual({ type: "team", allies: ["[[Bragi]]"] });
+    expect(body).toMatch(/\| Friends \| .+, Bragi \|/);
+    expect(report).toMatch(/- allies: .+, in \[\[Rance\]\]/);
   });
 
   it("puts nothing private in a field", async () => {
@@ -226,11 +334,12 @@ describe("the history", () => {
 
 describe("the mapping file", () => {
   it.each([
-    ["infoboxes: { Team: team }", "infoboxes"], ["infoboxes: [{ type: team, fields: {} }]", "template"], ["infoboxes: [{ template: Team, fields: { a: { field: b, kind: text } } }]", "type"],
+    ["infoboxes: { Team: team }", "infoboxes"], ["blank: Unknown", "blank"], ["infoboxes: [{ type: team, fields: {} }]", "template"], ["infoboxes: [{ template: Team, fields: { a: { field: b, kind: text } } }]", "type"],
     ["infoboxes: [{ template: Team, type: team, feilds: {} }]", "feilds"], ["infoboxes: [{ template: Nothing, type: team, fields: {} }]", "Nothing"],
     ["infoboxes: [{ template: Team, pages: [Nowhere], type: team, fields: {} }]", "Nowhere"], ["infoboxes: [{ template: Team, type: team, fields: { a: b } }]", "a"],
     ["infoboxes: [{ template: Team, type: team, fields: { a: { field: b, kind: place } } }]", "place"], ["infoboxes: [{ template: Team, type: team, fields: { a: { field: b, kind: choice } } }]", "options"],
     ["infoboxes: [{ template: Team, type: team, fields: { a: { field: b, kind: date, written: backwards } } }]", "backwards"], ["infoboxes: [{ template: Team, type: team, fields: { a: { field: tags, kind: text } } }]", "tags"],
+    ["infoboxes: [{ template: Team, type: team, fields: { crew: { field: ' tags ', kind: text } } }]", "crew"], ["infoboxes: [{ template: Team, type: team, fields: { crew: [] } }]", "crew"],
   ])("stops the import before it writes anything at %s", async (mapping, about) => {
     const problem = await imported({ articles: { Rance: "<p>R</p>" } }, mapping).then(() => undefined, (error: unknown) => error);
     expect(problem).toBeInstanceOf(MappingInvalid);

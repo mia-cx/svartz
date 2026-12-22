@@ -43,6 +43,8 @@ export interface Wiki {
   readonly articleUrl: string;
   /** Its `index.php`, which shows any revision by number. */
   readonly indexUrl: string;
+  /** The folders it keeps uploads in, its own and those of wikis it shares files with. */
+  readonly uploads: readonly string[];
   readonly mainPage: string;
   /** Whether titles start with a capital whatever a link writes, as they do on most wikis. */
   readonly capitalLinks: boolean;
@@ -165,6 +167,7 @@ interface ApiAnswer {
     general?: { sitename: string; server: string; articlepath: string; mainpage: string; case?: string; script?: string };
     rightsinfo?: { url?: string; text?: string };
     namespaces?: Record<string, ApiNamespace>;
+    repos?: { url?: string; thumbUrl?: string }[];
     namespacealiases?: { id: number; alias: string }[];
     pages?: ApiPage[];
     redirects?: { from: string; to: string; tofragment?: string }[];
@@ -312,7 +315,7 @@ export const openWiki = (address: string): Effect.Effect<Wiki, WikiNotFound | Wi
     }
 
     const { query } = yield* callApi(api, {
-      action: "query", meta: "siteinfo", siprop: "general|rightsinfo|namespaces|namespacealiases",
+      action: "query", meta: "siteinfo|filerepoinfo", siprop: "general|rightsinfo|namespaces|namespacealiases", friprop: "url|thumbUrl",
     });
     const general = query?.general;
     if (!general) return yield* new WikiNotFound({ address, message: `${api} doesn't say which wiki it is.` });
@@ -321,6 +324,7 @@ export const openWiki = (address: string): Effect.Effect<Wiki, WikiNotFound | Wi
       api,
       articleUrl: new URL(general.server, api).origin + general.articlepath,
       indexUrl: new URL(general.script ?? new URL(api).pathname.replace(/api\.php$/, "index.php"), new URL(general.server, api)).href,
+      uploads: (query.repos ?? []).flatMap(({ url, thumbUrl }) => [url, thumbUrl]).filter((folder) => folder !== undefined).map((folder) => new URL(folder, api).href),
       mainPage: general.mainpage,
       capitalLinks: general.case !== "case-sensitive",
       licence: { name: query.rightsinfo?.text ?? "", url: query.rightsinfo?.url ?? "" },

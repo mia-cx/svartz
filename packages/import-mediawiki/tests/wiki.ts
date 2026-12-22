@@ -66,7 +66,7 @@ export const recordedWiki = (): Promise<TestWiki> =>
     const rendered = /^\/w\/rest\.php\/v1\/transform\/wikitext\/to\/html\/(.+)$/.exec(pathname)?.[1];
     if (rendered) return recorded(`infobox-${rendered.replaceAll("_", "-")}.html`);
     if (pathname !== "/w/api.php") return undefined;
-    if (query.get("meta") === "siteinfo") return recorded("siteinfo.json");
+    if (query.get("meta")?.startsWith("siteinfo")) return recorded("siteinfo.json");
     if (query.get("list") === "allcategories") return recorded("categories.json");
     // Every edit here was made with an account, and this wiki is only imported as it was.
     if (query.get("list") === "allrevisions") return json({ query: { allrevisions: [] } });
@@ -162,11 +162,12 @@ export const smallWiki = ({ articles = {}, redirects: fixedRedirects = {}, edits
     }
     if (pathname !== "/api.php") return undefined;
 
-    if (query.get("meta") === "siteinfo") {
+    if (query.get("meta")?.startsWith("siteinfo")) {
       return json({ query: {
         general: {
           sitename: "Small Wiki", server: `https://${host}`, script: "/index.php", articlepath: articlePath, mainpage: "Home", case: "first-letter",
         },
+        repos: [{ url: `//${host}/images`, thumbUrl: `//${host}/images/thumb` }],
         rightsinfo: rights ?? { text: "", url: "" },
         namespaces: Object.fromEntries([
           { id: -1, name: "Special", content: false }, { id: 0, name: "", content: true }, { id: 1, name: "Talk", content: false }, { id: 2, name: "User", content: false }, { id: 6, name: "File", content: false },

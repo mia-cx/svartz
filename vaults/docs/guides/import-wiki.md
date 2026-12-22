@@ -133,11 +133,14 @@ Use the kind the field has in your page type:
 | `number` | `1,093` and `1 093` become `1093`. |
 | `date` | `August 18th 2025`, `18 August 2025` and `21/8/2025`, with English months. For dates like `12/08/2025`, say which number is the month: `written: day/month/year` or `written: month/day/year`. |
 | `choice` | One of its `options`, in any capitals. |
-| `link`, `links` | Names of imported articles, by title or redirect, linked on the wiki or not. |
+| `link`, `links` | Names, linked on the wiki or not. Each becomes a link, also when nobody has written its article yet. |
 | `media` | The address of an image, on the wiki. |
 | `url` | A web address. |
 
-- What a field can't hold stays in the article: "August 2025" is no day, and "Unknown" is no article. The infobox then keeps those rows, and the report lists them, so you can fill in the field by hand and delete the row. A parameter that isn't in the mapping stays too.
+- What a field can't hold stays in the article: "August 2025" is no day, and "all over France" is no name. The infobox then keeps those rows, and the report lists them, so you can fill in the field by hand and delete the row. A parameter that isn't in the mapping stays too.
+- A link to an article that isn't there yet shows as plain text, and starts to work once somebody writes it. In plain text, only up to five words that look like a name become one: "Dr. Kranz" does, "other French cities" doesn't.
+- Some words say there's nothing to say. List them under `blank`, beside `infoboxes`, and a value of nothing else is left out: `blank: [Unknown, None, TBA]`.
+- A held name never becomes a link, in any spelling. It stays in the article as text.
 - With two fields for one parameter, the first gets what stands before the brackets and the second what's in them.
 - To give some articles another page type, add the template a second time, above or below, with those articles under `pages`.
 - Each older edit gets the fields its infobox had then. When a parameter had another name in the past, add that name to `fields` as well. A template's old names count by themselves as long as the wiki still redirects them.

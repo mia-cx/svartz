@@ -596,14 +596,14 @@ describe("what isn't held", () => {
 
   it("keeps an address on the wiki only when it's known where that leads, and counts the others", async () => {
     const kept = [
-      "https://small.example/wiki/User:Ada", "https://small.example/images/a/ab/Map.png?20260101", "https://small.example/files/Map.png",
+      "https://small.example/wiki/User:Ada", "https://small.example/images/a/ab/Map.png?20260101",
       "https://elsewhere.example/wiki/Secret?curid=1",
     ];
     const dropped = [
       "https://small.example/index.php?title=Lyon", "https://small.example/index.php?titles=Lyon&oldid=99", "https://small.example/?curid=1", "HTTPS://Small.Example/w/x/1",
       "https://small.example/wiki/Lyon?next=https://small.example/api.php", "https://small.example/wiki/Nowhere", "https://small.example/wiki/Special:Diff/2",
       "https://small.example/rest.php/v1/page/Lyon", "https://archive.example/2026/https://small.example/wiki/Lyon",
-      "https://proxy.example/?to=https%253A%252F%252Fsmall%252Eexample%252Fwiki%252FLyon", "https://small.example/tool/Map.png?curid=1",
+      "https://proxy.example/?to=https%253A%252F%252Fsmall%252Eexample%252Fwiki%252FLyon", "https://small.example/tool/Map.png?curid=1", "https://small.example/files/a/ab/Map.png", "https://small.example/images/..%2Fwiki/Lyon",
       "https://proxy.example/?to=%FF%73mall.example/wiki/Lyon",
     ];
     const links = (addresses: string[]) => addresses.map((address) => `<a rel="mw:ExtLink" href="${address.replaceAll("&", "&amp;")}">x</a>`).join(" ");
@@ -615,7 +615,7 @@ describe("what isn't held", () => {
     const [text, table] = (await repo.note("Paris")).split("<table>");
     expect(text).toContain(`\n[[Lyon#Part|x]] x [x](https://small.example/wiki/Category:Places) [[Nobody|x]] ${kept.map((address) => `[x](${address})`).join(" ")} ${dropped.map(() => "x").join(" ")}\n`);
     expect([...table!.matchAll(/href="([^"]*)"/g)].map((match) => match[1])).toEqual(["https://small.example/wiki/Category:Places", ...kept]);
-    expect(report).toMatch(/## Links to the source wiki left out\n\n.+\n\n- \[\[Paris\]\], 13 links\n/);
+    expect(report).toMatch(/## Links to the source wiki left out\n\n.+\n\n- \[\[Paris\]\], 15 links\n/);
     // With nothing held, there's nothing to give away.
     const open = await imported(options, "[]");
     expect(await open.repo.note("Paris")).toContain(dropped[0]);
@@ -639,6 +639,12 @@ describe("what isn't held", () => {
     const upload = "https://small.example/images/a/ab/Map.png";
     const { repo } = await imported({ articlePath, files: ["Map.png"], articles: { "Map.png": "<p>S</p>", Paris: `<p>${link("./Map.png")} <a href="${upload}">y</a></p>` } }, "[Map.png]");
     expect(await repo.note("Paris")).toContain(`\nx [y](${upload})\n`);
+  });
+
+  it.each(["/wiki/$1", "/$1"])("takes no held article for an upload because of its title, with articles at %s", async (articlePath) => {
+    const at = (query: string) => `https://small.example${articlePath.replace("$1", "a/ab/Plan.png")}${query}`;
+    const { repo } = await imported({ articlePath, articles: { "A/ab/Plan.png": "<p>S</p>", Paris: `<p><a href="${at("")}">x</a> <a href="${at("?20260101")}">x</a></p>` } }, "[A/ab/Plan.png]");
+    expect(await repo.note("Paris")).toContain("\nx x\n");
   });
 
   it("keeps its summary though a word in it holds a held name, and counts the ones that go", async () => {
