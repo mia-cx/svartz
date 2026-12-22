@@ -23,40 +23,28 @@ function sanitizeFrontmatterSource(frontmatterSource: string): string {
   return frontmatterSource.replace(TEMPLATER_TAG_REGEX, "svartz-templater");
 }
 
-/** A note's frontmatter and the body below it, for the build, servers and the browser alike. */
+/**
+ * A note's frontmatter and the body below it, for the build, servers and the browser alike. A note without a block has
+ * no `frontmatter`. Throws when a block is there but can't be read, so nobody takes a private note for a public one.
+ */
 export const extractFrontmatter = (
   content: string,
 ): { frontmatter?: Record<string, unknown>; bodyMarkdown: string } => {
   const frontmatterMatch = FRONTMATTER_BLOCK_REGEX.exec(content);
   if (!frontmatterMatch) {
     if (FRONTMATTER_OPEN_REGEX.test(content)) throw new Error("Unterminated frontmatter");
-    return {
-      frontmatter: undefined,
-      bodyMarkdown: content,
-    };
+    return { frontmatter: undefined, bodyMarkdown: content };
   }
 
-  const frontmatterSource = frontmatterMatch[2]!;
-  const bodyMarkdown = content.slice(frontmatterMatch[0].length);
-
-  try {
-    const parsed: unknown = frontmatterMatch[1] === "+++"
-      ? parseToml(frontmatterSource)
-      // The whole block: a stray line such as `----` is an error, never the end, or a `private: true` below it is lost.
-      : yaml.safeLoad(sanitizeFrontmatterSource(frontmatterSource));
-    // Blank, only comments or `null`, it sets nothing.
-    if (parsed === undefined || parsed === null) return { frontmatter: {}, bodyMarkdown };
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid frontmatter object");
-    return {
-      frontmatter: parsed as Record<string, unknown>,
-      bodyMarkdown,
-    };
-  } catch {
-    return {
-      frontmatter: undefined,
-      bodyMarkdown,
-    };
-  }
+  const [block, fence, source] = frontmatterMatch as unknown as [string, string, string];
+  const parsed: unknown = fence === "+++"
+    ? parseToml(source)
+    // The whole block: a stray line such as `----` is an error, never the end, or a `private: true` below it is lost.
+    : yaml.safeLoad(sanitizeFrontmatterSource(source));
+  // Blank, only comments or `null`, it sets nothing.
+  const frontmatter = parsed ?? {};
+  if (typeof frontmatter !== "object" || Array.isArray(frontmatter)) throw new Error("Frontmatter holds no fields");
+  return { frontmatter: frontmatter as Record<string, unknown>, bodyMarkdown: content.slice(block.length) };
 };
 
 export const stripMarkdownToText = (markdown: string): string =>

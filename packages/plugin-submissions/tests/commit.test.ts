@@ -536,6 +536,7 @@ describe("a commit's claim on routes", () => {
     ["takes the redirect Ada's alias holds", "---\nalias: Lady Lovelace\n---\nGrace.\n"],
     ["redirects from a route nobody holds with its permalink", "---\npermalink: /start-here/\n---\nGrace.\n"],
     ["sets a slug the build refuses", "---\nslug: index\n---\nGrace.\n"],
+    ["has frontmatter the build can't read", "---\ntitle: Grace\n----\n---\nGrace.\n"],
   ])("sends the owner of a user page to review, committing nothing, when her edit %s", async (_, markdown) => {
     const site = await createSite();
     const grace = await signIn(site, GRACE);

@@ -6,9 +6,17 @@
  * losing its privacy flag.
  */
 
-import { definePlugin } from "@svartz/core";
+import { definePlugin, type ProcessedFile } from "@svartz/core";
 import { extname } from "node:path";
 import { extractFrontmatter, extractRawLinks } from "./internal/parse";
+
+function readFrontmatter({ path, content }: ProcessedFile) {
+  try {
+    return extractFrontmatter(content);
+  } catch (cause) {
+    throw new Error(`Invalid frontmatter in ${path}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+  }
+}
 
 export const parseFrontmatter = definePlugin(() => ({
   id: "core:parse-frontmatter",
@@ -21,10 +29,7 @@ export const parseFrontmatter = definePlugin(() => ({
         const extension = file.extension ?? extname(file.path).toLowerCase();
         if (![".md", ".mdx", ".svx"].includes(extension)) continue;
 
-        const { frontmatter, bodyMarkdown } = extractFrontmatter(file.content);
-        if (frontmatter === undefined && bodyMarkdown !== file.content) {
-          throw new Error(`Invalid frontmatter in ${file.path}`);
-        }
+        const { frontmatter, bodyMarkdown } = readFrontmatter(file);
         file.frontmatter = frontmatter;
         file.content = bodyMarkdown;
         file.rawLinks = extractRawLinks(bodyMarkdown);

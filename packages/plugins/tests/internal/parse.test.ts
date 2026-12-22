@@ -38,17 +38,6 @@ Body content here.`;
     expect(bodyMarkdown.trim()).toBe("Just text.");
   });
 
-  it("drops invalid frontmatter and keeps the body", () => {
-    const content = `---
-title: [
----
-Body content here.`;
-
-    const { frontmatter, bodyMarkdown } = extractFrontmatter(content);
-    expect(frontmatter).toBeUndefined();
-    expect(bodyMarkdown.trim()).toBe("Body content here.");
-  });
-
   // Proves a note that built before reads the same: each of these is a block an author can leave behind.
   it.each([
     ["an empty line", "", {}],
@@ -66,8 +55,8 @@ Body content here.`;
   });
 
   // Reading only the fields above such a line would publish a note marked private below it.
-  it.each(["false", "- a", "just text", "title: Hello\n----\nprivate: true", "title: Hello\n...\nprivate: true"])("drops frontmatter that is no set of fields: %j", (source) => {
-    expect(extractFrontmatter(`---\n${source}\n---\nBody.`)).toEqual({ frontmatter: undefined, bodyMarkdown: "Body." });
+  it.each(["false", "- a", "just text", "title: Hello\n----\nprivate: true", "title: Hello\n...\nprivate: true", "title: ["])("throws on frontmatter that is no set of fields: %j", (source) => {
+    expect(() => extractFrontmatter(`---\n${source}\n---\nBody.`)).toThrow();
   });
 
   it("sanitizes templater tags in frontmatter before parsing", () => {
