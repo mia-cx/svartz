@@ -12,6 +12,7 @@ import { allocateRoutesPlugin } from "../src/allocate-routes";
 import { resolveLinks } from "../src/resolve-links";
 import { transformDescription } from "../src/transform-description";
 import { indexContent } from "../src/index-content";
+import { rebaseLinks } from "../src/internal/agent-markdown";
 import { emitDiscovery } from "../src/emit-discovery";
 import { fileToSlug } from "../src/internal/slug";
 
@@ -103,6 +104,11 @@ const vault = () => [
 ];
 
 describe("Markdown copies for LLM agents", () => {
+  it("leaves what is no address as written, and carries on", () => {
+    const from = new URL("https://wiki.example/guide/");
+    expect(rebaseLinks('[a](</\\\\>) <a href="/\\">b</a> [c](../d/)', from, (url) => url.pathname)).toBe('[a](</\\\\>) <a href="/\\">b</a> [c](/d/)');
+  });
+
   it.each([
     { name: "missing", fields: "", properties: {}, title: "Note", description: "Body text." },
     { name: "authored", fields: "title: Authored\ndescription: Summary.\n", properties: { title: "Authored", description: "Summary." }, title: "Authored", description: "Summary." },

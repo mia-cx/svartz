@@ -16,7 +16,7 @@ it("indexes ancestor folders and unique tags from published files", () => {
     } as ResolvedConfig,
     files: [
       { path: "Guides/index.md", slug: "guides", extension: ".md", content: "# Landing", frontmatter: { tags: ["docs", "docs"] }, inlineTags: ["docs", "topic/sub"] },
-      { path: "Guides/Deep/one.md", slug: "guides/deep/one", extension: ".md", content: "# One", frontmatter: { tags: ["docs"] } },
+      { path: "Guides/Deep/one.md", slug: "guides/deep/one", extension: ".md", content: "# One", frontmatter: { tags: ["docs", "100%", "#C#", "../"] } },
       { path: "Guides/Deep/two.md", slug: "guides/deep/two", extension: ".md", content: "# Two" },
     ],
     meta: new Map([["reservedRoutes", new Set(["folders/guides/deep"])]]),
@@ -27,7 +27,10 @@ it("indexes ancestor folders and unique tags from published files", () => {
     { slug: "guides", title: "Guides", noteCount: 3, noteSlugs: ["guides", "guides/deep/one", "guides/deep/two"], noteSlug: "guides", href: "/blog/folders/guides/" },
     { slug: "guides/deep", title: "Deep", noteCount: 2, noteSlugs: ["guides/deep/one", "guides/deep/two"], href: "/blog/folders/guides/deep/" },
   ]);
+  // A tag an address can't hold gets one that works, and still shows as written.
   expect(ctx.index?.tags).toEqual([
+    { slug: "100-percent", title: "100%", noteCount: 1, href: "/blog/tags/100-percent/" },
+    { slug: "c-sharp", title: "C#", noteCount: 1, href: "/blog/tags/c-sharp/" },
     { slug: "docs", title: "docs", noteCount: 2, href: "/blog/tags/docs/" },
     { slug: "topic/sub", title: "topic/sub", noteCount: 1, href: "/blog/tags/topic/sub/" },
   ]);

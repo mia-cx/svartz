@@ -341,7 +341,17 @@ function attributeReplacements(raw: string, html: string, start: number, rewrite
  */
 export function rebaseLinks(markdown: string, from: URL, format: (url: URL) => string): string {
   // A `|` is written `%7C`, the same URL, since a raw one would end a GFM table cell.
-  const rebase = (url: string) => (isAbsolute(url) ? undefined : format(new URL(url, from)).replaceAll("|", "%7C"));
+  const rebase = (url: string) => {
+    if (isAbsolute(url)) return undefined;
+    let target: URL;
+    try {
+      target = new URL(url, from);
+    } catch {
+      // Not an address, such as `/\`, which stays as written.
+      return undefined;
+    }
+    return format(target).replaceAll("|", "%7C");
+  };
   const replacements: Replacement[] = [];
   visit(gfmParser.parse(markdown), (node) => {
     const start = node.position?.start.offset;

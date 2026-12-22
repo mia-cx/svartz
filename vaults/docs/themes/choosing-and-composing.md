@@ -34,6 +34,6 @@ The first theme supplies the site style and default renderer. The other settings
 3. A renderer that recognizes its metadata, such as `operation: { protocol: mcp, ... }`.
 4. The first theme, when no renderer claims it.
 
-An explicit or inherited theme limits detection to that theme. Without a match, the note uses ordinary prose. An unknown theme, ambiguous renderer match, or invalid renderer metadata fails the build. Set the folder note's `theme` to pick its folder listing style too.
+An explicit or inherited theme limits detection to that theme. Without a match, the note uses ordinary prose. The build warns about an unknown theme, and the note uses the next folder's theme or the site's own. It also warns when two renderers match or one rejects the note's metadata, and the note then uses ordinary prose. Set the folder note's `theme` to pick its folder listing style too.
 
 Each first-party theme builds on [[themes/minimal|minimal's shell]]. The [[guides/create-theme|theme authoring guide]] shows how to package a combination.

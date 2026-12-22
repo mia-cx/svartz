@@ -118,10 +118,10 @@ export async function compileNoteVersion(
   const mount = ctx.config.mountPath ?? "";
   const moved = new Map([...options.moved ?? []].map(([path, url]) => [`${mount}/${path.replaceAll("\\", "/")}`, url]));
   const mine = new Set(added.map(({ path }) => `${mount}/${path.replaceAll("\\", "/")}`));
-  /** `url`'s path, decoded, read from the note's own page; `undefined` for a malformed escape. */
+  /** `url`'s path, decoded, read from the note's own page; `undefined` for a malformed escape or no address at all. */
   const resolve = (url: string) => {
-    const { pathname, search, hash } = new URL(url, `https://svartz.invalid${note.href}`);
     try {
+      const { pathname, search, hash } = new URL(url, `https://svartz.invalid${note.href}`);
       return { decoded: decodeURIComponent(pathname), search, hash };
     } catch {
       return undefined;
