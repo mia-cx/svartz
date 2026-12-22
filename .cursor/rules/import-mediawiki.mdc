@@ -1,0 +1,17 @@
+---
+description: How the MediaWiki importer reads wikis, and what their HTML gets wrong
+globs: packages/import-mediawiki/**, packages/cli/src/import.ts
+alwaysApply: false
+---
+
+# MediaWiki importer
+
+- Read articles as Parsoid HTML by revision id, and keep `convertArticle` unaware of which revision it gets. History imports run older revisions through the same converter.
+- Parsoid renders the PortableInfobox extension with its headings and no values. `infobox.ts` takes the values from the template parameters in `data-mw` and has the REST `transform` endpoint render them.
+- Don't use `action=parse`: Miraheze answers Node with a Cloudflare challenge there. A `cf-mitigated: challenge` answer is a refusal. Never change headers or clients to get past one.
+- Cloudflare appends its own `<script>` to Parsoid responses. Drop scripts before reading any text.
+- Svartz leaves wikilinks inside raw HTML alone, so HTML that stays HTML needs addresses. Build them from `pathRoute` in `@svartz/plugins/routes`, relative to the note.
+- A blank line ends an HTML block in Markdown. Keep HTML on consecutive lines.
+- Link a tag's page only when an imported note carries the tag: a link to a missing page fails the static build.
+- Escape `#tag`, `==`, `%%` and `$` in prose, since Svartz reads them as Obsidian syntax and MediaWiki doesn't.
+- Test against `tests/wiki.ts`. Never commit fixtures with IP addresses, and credit recorded article text in `tests/fixtures/README.md`.
