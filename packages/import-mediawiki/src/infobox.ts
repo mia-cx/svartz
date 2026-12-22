@@ -6,7 +6,6 @@ import type { Element } from "hast";
 import { Effect } from "effect";
 import { isPageFailure, readPage, renderWikitext, type Wiki } from "./client";
 import type { WikiRequestFailed } from "./errors";
-import type { Held } from "./held";
 import {
   attribute, findElement, findElements, isBlankInfobox, isElement, parseBody, parseData, roles, type TemplateData,
 } from "./html";
@@ -19,6 +18,8 @@ interface FilledInfoboxes {
   readonly html: string;
   /** Whether the wiki refused to render the values, so `html` holds their wikitext. */
   readonly raw: boolean;
+  /** What that wikitext linked to and is held. */
+  readonly held: readonly string[];
 }
 
 const EXTENSION = "mw:Extension/infobox";
@@ -79,10 +80,14 @@ const textOf = (node: Element): string =>
     return `<${child.tagName}>${textOf(child)}</${child.tagName}>`;
   }).join("");
 
-/** Wikitext whose links to anything held are down to their labels. */
-const withoutHeldLinks = (wikitext: string, held: Held): string =>
-  wikitext.replace(/\[\[:?([^\]|]+)(?:\|([^\]]*))?\]\]/g, (link, target: string, label?: string) =>
-    (held.inAddress(target) === undefined ? link : label?.split("|").at(-1) || "held article"));
+/** Wikitext whose links to anything held are down to their labels. Tells `found` what each led to. */
+const withoutHeldLinks = (wikitext: string, heldTitle: (title: string) => string | undefined, found: (name: string) => void): string =>
+  wikitext.replace(/\[\[:?([^\]|]+)(?:\|([^\]]*))?\]\]/g, (link, target: string, label?: string) => {
+    const name = heldTitle(target.replace(/#.*$/, ""));
+    if (name === undefined) return link;
+    found(name);
+    return label?.split("|").at(-1) || "held article";
+  });
 
 const escapeHtml = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
@@ -90,7 +95,7 @@ const escapeHtml = (value: string) => value.replaceAll("&", "&amp;").replaceAll(
  * A filler that reads each infobox template's definition once, and has the wiki render an article's infoboxes again only
  * when an edit changed them.
  */
-export function infoboxFiller(wiki: Wiki, held: Held) {
+export function infoboxFiller(wiki: Wiki, heldTitle: (title: string) => string | undefined) {
   const rendered = new Map<string, { readonly wikitext: string; readonly boxes: FilledInfoboxes }>();
   const definitions = new Map<string, string | undefined>();
 
@@ -134,8 +139,11 @@ export function infoboxFiller(wiki: Wiki, held: Held) {
       const last = rendered.get(title);
       if (last?.wikitext === wikitext) return last.boxes;
       const filled = yield* renderWikitext(wiki, title, wikitext).pipe(
-        Effect.map((html) => ({ html, raw: false })),
-        Effect.catchIf(isPageFailure, () => Effect.succeed({ html: write((value) => escapeHtml(withoutHeldLinks(value, held))), raw: true })),
+        Effect.map((html) => ({ html, raw: false, held: [] as string[] })),
+        Effect.catchIf(isPageFailure, () => Effect.sync(() => {
+          const held: string[] = [];
+          return { html: write((value) => escapeHtml(withoutHeldLinks(value, heldTitle, (name) => held.push(name)))), raw: true, held };
+        })),
       );
       rendered.set(title, { wikitext, boxes: filled });
       return filled;

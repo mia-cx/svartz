@@ -1,32 +1,33 @@
 /**
  * Brings a wiki's articles over edit by edit: one commit for each, by its author, on its date, in the order they were
- * made. Every commit names its revision, which is all a later import needs to know where this one stopped.
+ * made. What came over is read back from those commits, so an import can stop anywhere and go on.
  */
 import { Effect } from "effect";
 import { createHash } from "node:crypto";
 import { isRevisionFailure, revisionReader, type PageContent } from "./articles";
-import {
-  readHistory, readRevisionAddress, revisionAddress, type Revision, type Wiki, type WikiContents,
-} from "./client";
-import { linkCategories, type Finding } from "./convert";
-import { author, commitSummary, importer } from "./credit";
+import { revisionAddress, type History, type Revision, type Wiki, type WikiContents } from "./client";
+import { categoryTag, linkCategories, unlinkTags, type Finding } from "./convert";
+import { author, commitSummary, importer, mayHoldAddress, quiet } from "./credit";
 import { WikiRequestFailed } from "./errors";
-import { recogniseHeld } from "./held";
+import type { Held } from "./held";
+import { commitMessage, readLedger, type Ledger, type WrittenNote } from "./ledger";
 import type { ResolvedMapping } from "./mapping";
-import { findImported, isNoteFile, noteTitle, readNote, writeNote, type NoteContent } from "./notes";
+import { findImported, isNoteFile, noteTitle, readNote, tagsOf, writeNote, type ImportedNotes, type NoteContent } from "./notes";
 import { LICENCE_NOTE, planVault, type Note, type Plan } from "./plan";
-import { writeLicence, type HistoryCounts } from "./report";
-import {
-  CommitWriter, findProgress, finish, listFiles, listImportCommits, readBlobs, REVISION_TRAILER, type FileChange, type Repository,
-} from "./repository";
+import { writeLicence, type HistoryCounts, type LocalChange } from "./report";
+import { CommitWriter, dropProgress, findProgress, finish, listFiles, readBlobs, type FileChange, type JobName, type Repository } from "./repository";
 
-/** Part of what names an import's progress. A new number keeps commits of an older importer from being gone on from. */
-const FORMAT = 1;
+/** Part of what names an import's progress. A new number keeps commits of another format from being gone on from. */
+const FORMAT = 2;
 
 export interface HistoryJob {
   readonly wiki: Wiki;
   readonly contents: WikiContents;
   readonly mapping: ResolvedMapping;
+  readonly history: History;
+  readonly held: Held;
+  /** Takes addresses out of a title or text. */
+  readonly clean: (text: string) => string;
   readonly repository: Repository;
   /** The titles a partial import asks for; empty for the whole wiki. */
   readonly only: readonly string[];
@@ -44,31 +45,32 @@ export interface HistoryResult {
   readonly updated: readonly Note[];
   readonly existing: readonly Note[];
   readonly nameTaken: readonly Note[];
-  readonly changedHere: readonly string[];
+  readonly changedHere: readonly LocalChange[];
   /** Held articles that an earlier import brought over. */
   readonly heldHere: readonly string[];
   readonly failed: readonly { readonly note: Note; readonly reason: string }[];
   readonly findings: readonly { readonly note: Note; readonly finding: Finding }[];
 }
 
-/** A page with edits to bring over. */
-interface PendingPage {
-  readonly note: Note;
-  readonly revisions: readonly Revision[];
-  /** Its first edit ever, which created it. */
-  readonly created: number;
-  /** The revision an article shows now, which decides what the vault ends up with. */
-  readonly latest?: number;
+// ---- The vault and the wiki, side by side
+
+/** The vault as a commit has it. */
+interface Vault {
+  readonly files: ReadonlyMap<string, string>;
+  /** The text of every note, by file. */
+  readonly texts: ReadonlyMap<string, string>;
+  readonly imported: ImportedNotes;
+  readonly ledger: Ledger;
 }
 
-/** The vault as a commit has it: its files, and the notes imports left there. */
 const readVault = (repository: Repository, wiki: Wiki, commit: string | undefined) =>
   Effect.gen(function* () {
     const files = yield* listFiles(repository, commit);
     const names = [...files.keys()].filter(isNoteFile);
-    const texts = yield* readBlobs(repository, names.map((file) => files.get(file)!));
-    const contents = new Map(names.map((file, index) => [file, texts[index]!]));
-    return { files, contents, imported: findImported(wiki, contents) };
+    const contents = yield* readBlobs(repository, names.map((file) => files.get(file)!));
+    const texts = new Map(names.map((file, index) => [file, contents[index]!]));
+    const vault: Vault = { files, texts, imported: findImported(wiki, texts), ledger: yield* readLedger(repository, wiki, commit) };
+    return vault;
   });
 
 /** Whether a file or folder stands in the way of a new file. Some systems don't tell `Paris.md` from `paris.md`. */
@@ -92,245 +94,301 @@ function inOrder(revisions: readonly Revision[], latest: number | undefined): re
   return [...revisions.filter(({ id, at }) => id !== last.id && !(id > last.id && at >= last.at)), last];
 }
 
-/** Imports the edits; undefined when `accept` turned them down. */
+/** A page with edits to bring over. */
+interface PendingPage {
+  readonly note: Note;
+  /** They end with the one the page shows now. */
+  readonly revisions: readonly Revision[];
+  /** Its first edit ever, which created it. */
+  readonly created: number;
+}
+
+/** What each page of the wiki needs, given what the vault has. */
+function comparePages({ history, clean }: HistoryJob, plan: Plan, { files, imported, ledger }: Vault) {
+  const isTaken = occupancy(files.keys());
+  const articles = new Map(plan.notes.map((note) => [note.page.id, note]));
+  const pages = new Map<number, Revision[]>();
+  for (const revision of history.revisions) {
+    const own = pages.get(revision.page);
+    if (own) own.push(revision);
+    else pages.set(revision.page, [revision]);
+  }
+
+  const pending = new Map<number, PendingPage>();
+  const existing: Note[] = [], nameTaken: Note[] = [];
+  const changedHere: LocalChange[] = [];
+  const heldHere: string[] = [];
+  const failed: { note: Note; reason: string }[] = [];
+  let hidden = 0;
+  for (const [id, all] of pages) {
+    const { title } = all[0]!;
+    // An article that became a redirect to a held one may have been an earlier version of it.
+    const named = plan.find(title);
+    if (named.kind === "left-out") {
+      if (named.held && ledger.notes.has(id)) heldHere.push(clean(title));
+      continue;
+    }
+    const article = articles.get(id);
+    const revisions = inOrder(all, article?.page.revision);
+    hidden += revisions.filter((revision) => revision.hidden).length;
+    const fresh = revisions.slice(revisions.findLastIndex((revision) => ledger.revisions.has(revision.id)) + 1);
+    const shown = fresh.filter((revision) => !revision.hidden);
+
+    const file = imported.fileOf({ id, title });
+    // The last import's own words are the only ones to write over. Any others are somebody's work, a deletion included.
+    const lastBlob = ledger.notes.get(id);
+    if (file === undefined ? lastBlob !== undefined : files.get(file) !== lastBlob) {
+      changedHere.push({ title: clean(title), isDeleted: file === undefined, withheld: shown.length });
+      continue;
+    }
+    if (shown.length === 0) {
+      if (article && file !== undefined) existing.push(article);
+      continue;
+    }
+    if (article && file === undefined && isTaken(article.file)) {
+      nameTaken.push(article);
+      continue;
+    }
+    const past = article ?? plan.pastNote({ id, title }, isTaken);
+    const note = file === undefined ? past : { ...past, file };
+    if (note.page.contentModel !== "wikitext") failed.push({ note, reason: `it holds ${note.page.contentModel}, not an article` });
+    else if (fresh.at(-1)!.hidden) failed.push({ note, reason: "the wiki hides its current text" });
+    else pending.set(id, { note, revisions: shown, created: revisions[0]!.id });
+  }
+  return { pending, existing, nameTaken, changedHere, heldHere, failed, hidden, isTaken };
+}
+
+// ---- The notes, as the edits go by
+
+/** What the importer's own notes in a vault hold at each edit. It answers with the changes each step makes. */
+class NoteBook {
+  /** The redirects there are by now. Their names are aliases from the edit that made them on. */
+  private readonly redirects: Set<string>;
+
+  constructor(
+    private readonly plan: Plan,
+    /** Each article's note, by page. Notes that changed here aren't in it, so nothing writes to them. */
+    readonly notes: Map<number, { readonly file: string; readonly content: NoteContent }>,
+    redirects: Iterable<string>,
+  ) {
+    this.redirects = new Set(redirects);
+  }
+
+  aliasesOf(note: Note): string[] {
+    return note.aliases.filter((alias) => alias === note.title || this.redirects.has(alias));
+  }
+
+  write(note: Note, content: NoteContent): NoteChange[] {
+    this.notes.set(note.page.id, { file: note.file, content });
+    return [{ page: note.page.id, file: note.file, content: writeNote(content) }];
+  }
+
+  remove(page: number): NoteChange[] {
+    const last = this.notes.get(page);
+    this.notes.delete(page);
+    return last ? [{ page, file: last.file }] : [];
+  }
+
+  /** Makes a title a redirect or stops it being one, and moves its name to the note it leads to now. */
+  setRedirect(title: string, isRedirect: boolean): NoteChange[] {
+    if (isRedirect) this.redirects.add(title);
+    else if (!this.redirects.delete(title)) return [];
+    const changes: NoteChange[] = [];
+    for (const note of this.plan.notes) {
+      const last = this.notes.get(note.page.id);
+      if (!last) continue;
+      const aliases = this.aliasesOf(note);
+      // A note's own title is an alias once its file has another name. That alone is no reason to write to it.
+      const redirected = (names: readonly string[]) => names.filter((name) => name !== note.title).join("\n");
+      if (redirected(aliases) !== redirected(last.content.aliases)) changes.push(...this.write({ ...note, file: last.file }, { ...last.content, aliases }));
+    }
+    return changes;
+  }
+}
+
+interface NoteChange extends WrittenNote {
+  readonly content?: string;
+}
+const asFiles = (changes: readonly NoteChange[]): FileChange[] => changes.map(({ file, content }) => ({ file, content }));
+/** Only the last change to a file counts, as when a redirect's name reaches a note the same edit wrote. */
+const merged = (changes: readonly NoteChange[]): NoteChange[] => [...new Map(changes.map((change) => [change.file, change])).values()];
+
+// ---- The import
+
+/**
+ * Imports the edits; undefined when `accept` turned them down. An interrupted import goes on from its progress, unless
+ * a page in it can't be brought up to date: then it starts over without that page, so no old text reaches the branch.
+ */
 export const importHistory = (job: HistoryJob) =>
   Effect.gen(function* () {
-    const { wiki, contents, mapping, repository } = job;
-    const history = yield* readHistory(wiki, contents, job.only.length > 0);
+    const { wiki, contents, mapping, repository, history } = job;
+    const digest = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
+    const name: JobName = { vault: digest(repository.prefix), job: digest(FORMAT, wiki.indexUrl, mapping, job.only) };
+    const before = yield* readVault(repository, wiki, repository.head);
+    const progress = yield* findProgress(repository, name);
 
-    // ---- What's here already
+    const plan = (vault: Vault) => planVault({ ...job, imported: vault.imported, isPartial: job.only.length > 0 });
+    const start = (vault: Vault) => {
+      const planned = plan(vault);
+      return { vault, plan: planned, ...comparePages(job, planned, vault) };
+    };
+    let from = progress === undefined || progress === repository.head ? undefined : progress;
+    let now = start(from === undefined ? before : yield* readVault(repository, wiki, from));
+    let total = [...now.pending.values()].reduce((sum, { revisions }) => sum + revisions.length, 0);
+    if (!(yield* job.accept(now.plan, total))) return undefined;
+    yield* dropProgress(repository, name, from);
 
-    const key = createHash("sha256").update(JSON.stringify([FORMAT, wiki.indexUrl, repository.prefix, mapping, job.only])).digest("hex").slice(0, 16);
-    const base = (yield* findProgress(repository, key)) ?? repository.head;
-    const vault = yield* readVault(repository, wiki, base);
-    const before = base === repository.head ? vault.imported : (yield* readVault(repository, wiki, repository.head)).imported;
-    const commits = yield* listImportCommits(repository, base);
-    const { imported } = vault;
-    const held = recogniseHeld(mapping.heldNames);
-    const plan = planVault(wiki, contents, mapping, imported, held, job.only.length > 0);
-
-    /** Each page's newest commit, and which revisions came over. */
-    const lastCommits = new Map<number, (typeof commits)[number]>();
-    const done = new Set<number>();
-    /** What the imports last wrote to each file. A note that differs from it changed here. */
-    const lastWrites = new Map<string, string | undefined>();
-    for (const commit of commits) {
-      const revision = readRevisionAddress(wiki, commit.from);
-      if (!revision) continue;
-      done.add(revision.revision);
-      if (!lastCommits.has(revision.page)) lastCommits.set(revision.page, commit);
-      for (const [file, blob] of commit.wrote) if (!lastWrites.has(file)) lastWrites.set(file, blob);
-    }
-    const lastBlobs = new Set(lastWrites.values());
-    const isUntouched = (file: string) => lastBlobs.has(vault.files.get(file));
-
-    /** Whether the last import left a note of this page that's gone now. */
-    const wasDeletedHere = (page: number) =>
-      Effect.gen(function* () {
-        const blobs = [...lastCommits.get(page)?.wrote.values() ?? []].filter((blob) => blob !== undefined);
-        const notes = yield* readBlobs(repository, blobs);
-        return notes.some((note) => readRevisionAddress(wiki, readNote(note).from)?.page === page);
-      });
-
-    // ---- What there is to bring over
-
-    const pages = new Map<number, Revision[]>();
-    for (const revision of history.revisions) {
-      const own = pages.get(revision.page);
-      if (own) own.push(revision);
-      else pages.set(revision.page, [revision]);
-    }
-    const notesByPage = new Map(plan.notes.map((note) => [note.page.id, note]));
-    const isTaken = occupancy(vault.files.keys());
-
-    const pending = new Map<number, PendingPage>();
-    const existing: Note[] = [];
-    const nameTaken: Note[] = [];
-    const changedHere: string[] = [];
-    const heldHere: string[] = [];
-    const failed: { note: Note; reason: string }[] = [];
-    let hidden = 0;
-    for (const [page, all] of pages) {
-      const { title } = all[0]!;
-      // An article that became a redirect to a held one may have been an earlier version of it.
-      const named = plan.find(title);
-      if (named.kind === "left-out") {
-        if (named.held && lastCommits.has(page)) heldHere.push(title);
-        continue;
-      }
-      const article = notesByPage.get(page);
-      const revisions = inOrder(all, article?.page.revision);
-      const fresh = revisions.slice(revisions.findLastIndex(({ id }) => done.has(id)) + 1);
-      const shown = fresh.filter((revision) => !revision.hidden);
-      hidden += revisions.filter((revision) => revision.hidden).length;
-      const file = imported.fileOf({ id: page, title });
-      if (shown.length === 0) {
-        if (article && file !== undefined) existing.push(article);
-        continue;
-      }
-      if (file === undefined ? yield* wasDeletedHere(page) : !isUntouched(file)) {
-        changedHere.push(title);
-        continue;
-      }
-      if (article && file === undefined && isTaken(article.file)) {
-        nameTaken.push(article);
-        continue;
-      }
-      if (article && article.page.contentModel !== "wikitext") {
-        failed.push({ note: article, reason: `it holds ${article.page.contentModel}, not an article` });
-        continue;
-      }
-      const past = { id: page, title, revision: 0, empty: false, contentModel: "wikitext" };
-      const note = article ?? (file === undefined ? plan.pastNote(past, isTaken) : { ...plan.pastNote(past, isTaken), file });
-      pending.set(page, { note, revisions: shown, created: revisions[0]!.id, latest: shown.find(({ id }) => id === article?.page.revision)?.id });
-    }
-
-    const total = [...pending.values()].reduce((sum, { revisions }) => sum + revisions.length, 0);
-    if (!(yield* job.accept(plan, total))) return undefined;
-
-    // ---- The current text, whose tags decide which categories have a page
-
-    const read = revisionReader({
-      wiki, plan, hiddenCategories: new Set(contents.hiddenCategories), held, addresses: history.addresses,
-    });
-    const findings: { note: Note; finding: Finding }[] = [];
-    const current = new Map<number, PageContent>();
     let step = 0;
     const announce = (title: string) => job.onEdit?.(title, step++, total);
-    const kept = Effect.mapError((error: WikiRequestFailed) => new WikiRequestFailed({
+    const orStop = (error: WikiRequestFailed) => Effect.fail(new WikiRequestFailed({
       url: error.url, status: error.status, message: `${error.message} What came over so far is kept, so import again to go on.`,
     }));
-    for (const [page, { note, latest }] of pending) {
-      if (latest === undefined) continue;
-      announce(note.page.title);
-      yield* read(note, latest).pipe(
-        Effect.map((content) => {
-          current.set(page, content);
-          if (content !== "redirect") findings.push(...content.findings.map((finding) => ({ note, finding })));
-        }),
-        Effect.catchAll((error) => {
-          if (error instanceof WikiRequestFailed && !isRevisionFailure(error)) return kept(Effect.fail(error));
-          // Without it the note would end on an older text and look finished, so the page waits for the next import.
-          failed.push({ note, reason: error.message });
-          pending.delete(page);
-          return Effect.void;
-        }),
-      );
+
+    /** Reads what each page shows now. A page that can't be read waits for the next import. */
+    const readCurrent = (current: typeof now) =>
+      Effect.gen(function* () {
+        const read = revisionReader({ ...job, plan: current.plan, hiddenCategories: new Set(contents.hiddenCategories) });
+        const shown = new Map<number, PageContent>();
+        for (const [page, { note, revisions }] of current.pending) {
+          announce(note.title);
+          yield* read(note, revisions.at(-1)!.id).pipe(
+            Effect.map((content) => shown.set(page, content)),
+            Effect.catchAll((error) => {
+              if (error instanceof WikiRequestFailed && !isRevisionFailure(error)) return orStop(error);
+              // Without it the note would end on an older text and look finished.
+              current.failed.push({ note, reason: error.message });
+              current.pending.delete(page);
+              return Effect.void;
+            }),
+          );
+        }
+        return { read, shown };
+      });
+    let text = yield* readCurrent(now);
+
+    if (from !== undefined) {
+      // Every page the progress has more of than the branch has to end up complete.
+      const complete = new Set([...now.pending.keys(), ...now.existing.map((note) => note.page.id)]);
+      const lastEdits = new Map(history.revisions.filter((revision) => !revision.hidden).map((revision) => [revision.page, revision.id]));
+      const isStuck = [...now.vault.ledger.revisions].some(([revision, page]) =>
+        !before.ledger.revisions.has(revision) && !complete.has(page) && !now.vault.ledger.revisions.has(lastEdits.get(page) ?? -1));
+      if (isStuck) {
+        yield* dropProgress(repository, name, undefined);
+        from = undefined;
+        now = start(before);
+        step = 0;
+        total = [...now.pending.values()].reduce((sum, { revisions }) => sum + revisions.length, 0);
+        text = yield* readCurrent(now);
+      }
     }
-    const tags = new Set([...imported.tags, ...[...current.values()].flatMap((content) => (content === "redirect" ? [] : content.tags))]);
+    const { vault, pending, isTaken } = now;
+    const { read, shown } = text;
+
+    /** Tags with a page once the site builds: of the notes this import leaves as they are, and of the texts it ends on. */
+    const replaced = new Set([...pending.values()].map(({ note }) => note.file));
+    const tags = new Set([
+      ...tagsOf([...vault.texts].filter(([file]) => !replaced.has(file))),
+      ...[...shown.values()].flatMap((content) => (content === "redirect" ? [] : content.tags)),
+    ]);
+
+    const untouched = [...vault.imported.articles].filter(([page, file]) => vault.files.get(file) === vault.ledger.notes.get(page));
+    const notes = new Map(untouched.map(([page, file]) => [page, { file, content: readNote(vault.texts.get(file)!) }]));
+    const waiting = new Set([...pending.values()].map(({ note }) => note.wikiTitle));
+    const book = new NoteBook(now.plan, notes, [
+      ...contents.redirects.map((redirect) => redirect.from).filter((title) => !waiting.has(title)),
+      ...[...notes.values()].flatMap(({ content }) => content.aliases),
+    ]);
+
+    const order = [...pending].flatMap(([page, { note, revisions, created }]) => {
+      const last = revisions.at(-1)!;
+      const newest = Math.max(...revisions.map(({ at }) => at.getTime()));
+      return revisions.map((revision) => ({
+        page, note, revision, isFirst: revision.id === created, isLast: revision === last,
+        // The text the page shows now has to come last, whatever its date.
+        time: revision === last && revision.at.getTime() < newest ? newest + 1 : revision.at.getTime(),
+      }));
+    }).sort((a, b) => a.time - b.time || a.revision.id - b.revision.id);
 
     // ---- One commit for each edit
 
     const host = new URL(wiki.articleUrl).hostname;
-    /** What each article's note holds as the edits go by, except those that changed here. */
-    const notes = new Map<number, NoteContent>();
-    for (const [page, { file }] of imported.articles) if (isUntouched(file)) notes.set(page, readNote(vault.contents.get(file)!));
-    /** The redirects there are by now, by title. Their names are aliases from the edit that made them on. */
-    const waiting = new Set([...pending.values()].map(({ note }) => note.page.title));
-    const redirects = new Set([
-      ...contents.redirects.map(({ from }) => from).filter((title) => !waiting.has(title)),
-      ...[...notes.values()].flatMap(({ aliases }) => aliases),
-    ]);
-    const aliasesNow = (note: Note) => note.aliases.filter((alias) => alias === note.page.title || redirects.has(alias));
+    const findings: { note: Note; finding: Finding }[] = [];
+    const writer = new CommitWriter(repository, name, from ?? repository.head);
+    const commit = (summary: string, revision: Revision | undefined, changes: readonly NoteChange[], others: readonly FileChange[] = []) =>
+      writer.add({
+        author: revision ? author(revision.user, host) : importer(host), committer: importer(host), at: revision?.at ?? new Date(),
+        message: commitMessage(repository, summary, revision && revisionAddress(wiki, revision.page, revision.id), changes),
+        changes: [...asFiles(changes), ...others],
+      });
+    const mayNotShow = (summary: string) => mayHoldAddress(summary) || job.held.isNamedIn(summary);
+    let unread = 0, withheldSummaries = 0;
 
-    /** The change to the note a redirect leads to, which carries the redirect's name. */
-    const renameTarget = (title: string): FileChange[] => {
-      const target = plan.find(title);
-      const content = target.kind === "note" ? notes.get(target.note.page.id) : undefined;
-      if (target.kind !== "note" || !content) return [];
-      const next = { ...content, aliases: aliasesNow(target.note) };
-      notes.set(target.note.page.id, next);
-      return writeNote(next) === writeNote(content) ? [] : [{ file: target.note.file, content: writeNote(next) }];
-    };
-
-    const order = [...pending].flatMap(([page, { note, revisions, created, latest }]) => {
-      const newest = Math.max(...revisions.map(({ at }) => at.getTime()));
-      return revisions.map((revision) => ({
-        page, note, revision, isFirst: revision.id === created,
-        // The text the page shows now has to come last, whatever its date.
-        time: revision.id === latest && revision.at.getTime() < newest ? newest + 1 : revision.at.getTime(),
-      }));
-    }).sort((a, b) => a.time - b.time || a.revision.id - b.revision.id);
-
-    const writer = new CommitWriter(repository, key, base);
-    let unread = 0;
     const addAll = Effect.gen(function* () {
-      for (const { page, note, revision, isFirst } of order) {
-        const { title } = note.page;
-        const from = revisionAddress(wiki, page, revision.id);
-        const known = revision.id === note.page.revision ? current.get(page) : undefined;
-        if (!known) announce(title);
-        const content = known ?? (yield* read(note, revision.id).pipe(Effect.catchAll((error) =>
-          (error instanceof WikiRequestFailed && !isRevisionFailure(error) ? kept(Effect.fail(error)) : Effect.succeed(undefined)))));
+      for (const { page, note, revision, isFirst, isLast } of order) {
+        const address = revisionAddress(wiki, page, revision.id);
+        if (!isLast) announce(note.title);
+        const content = isLast ? shown.get(page)! : yield* read(note, revision.id).pipe(Effect.catchAll((error) =>
+          (error instanceof WikiRequestFailed && !isRevisionFailure(error) ? orStop(error) : Effect.succeed(undefined))));
 
-        const changes: FileChange[] = [];
-        let verb = isFirst ? `Create ${title}` : `Edit ${title}`;
+        const changes: NoteChange[] = [];
+        let verb = isFirst ? `Create ${note.title}` : `Edit ${note.title}`;
         if (content === undefined) {
           // The note stays as it was and still moves on to this revision, so its author is in the article's history.
           unread++;
-          const last = notes.get(page);
-          if (last) {
-            notes.set(page, { ...last, from });
-            changes.push({ file: note.file, content: writeNote({ ...last, from }) });
-          }
+          const last = book.notes.get(page);
+          if (last) changes.push(...book.write(note, { ...last.content, from: address }));
         } else if (content === "redirect") {
-          redirects.add(title);
-          if (notes.delete(page)) changes.push({ file: note.file });
-          changes.push(...renameTarget(title));
-          const target = plan.find(title);
-          verb = target.kind === "note" ? `Redirect ${title} to ${target.note.page.title}` : `Redirect ${title}`;
+          changes.push(...book.remove(page), ...book.setRedirect(note.wikiTitle, true));
+          const target = now.plan.find(note.wikiTitle);
+          verb = target.kind === "note" ? `Redirect ${note.title} to ${target.note.title}` : `Redirect ${note.title}`;
         } else {
-          if (redirects.delete(title)) changes.push(...renameTarget(title));
-          for (const finding of content.findings) {
-            if (finding.kind === "held") findings.push({ note, finding });
-          }
-          const next: NoteContent = {
-            title: noteTitle(note), aliases: aliasesNow(note), tags: content.tags, from,
+          findings.push(...content.findings.filter(({ kind }) => isLast || kind === "held").map((finding) => ({ note, finding })));
+          changes.push(...book.setRedirect(note.wikiTitle, false), ...book.write(note, {
+            title: noteTitle(note), aliases: book.aliasesOf(note), tags: content.tags, from: address,
             body: linkCategories(content.markdown, note, wiki, tags),
-          };
-          notes.set(page, next);
-          changes.push({ file: note.file, content: writeNote(next) });
+          }));
         }
 
-        const summary = commitSummary(revision.summary, held.isNamedIn) ?? commitSummary(verb, held.isNamedIn) ?? "Edit an article";
-        yield* writer.add({
-          author: author(revision.user, host), committer: importer(host), at: revision.at, changes,
-          message: `${summary}\n\n${REVISION_TRAILER}: ${from}\n`,
-        });
-        done.add(revision.id);
+        const summary = mayNotShow(revision.summary) ? undefined : commitSummary(revision.summary);
+        if (summary === undefined && mayNotShow(revision.summary)) withheldSummaries++;
+        yield* commit(summary ?? (job.held.isNamedIn(verb) ? "Edit an article" : quiet(verb)), revision, merged(changes));
       }
-      if (notes.size > 0 && !imported.own.has(LICENCE_NOTE)) {
-        let file = `${LICENCE_NOTE}.md`;
-        for (let copy = 2; isTaken(file); copy++) file = `${LICENCE_NOTE} (${copy}).md`;
-        yield* writer.add({
-          author: importer(host), committer: importer(host), at: new Date(), message: "Credit the source wiki\n",
-          changes: [{ file, content: writeLicence(wiki, job.date, true) }],
-        });
+
+      // Notes nobody edited may link to a category that just lost its last article.
+      const categories = new Map(contents.categories.map(job.clean).map((category) => [categoryTag(category), category]));
+      const relinked = [...book.notes].flatMap(([page, { file, content }]) => {
+        const body = unlinkTags(content.body, wiki, tags, categories);
+        return body === content.body ? [] : [{ page, file, content: writeNote({ ...content, body }) }];
+      });
+      const isMissingLicence = book.notes.size > 0 && !vault.imported.own.has(LICENCE_NOTE);
+      if (relinked.length > 0) yield* commit("Link categories without articles on the source wiki", undefined, relinked);
+      if (isMissingLicence) {
+        yield* commit("Credit the source wiki", undefined, [], [{ file: now.plan.freeFile(LICENCE_NOTE, isTaken), content: writeLicence(wiki, job.date, true) }]);
       }
     });
     // Whatever ends the import, git gets to finish what it was given: the next one goes on from there.
     yield* addAll.pipe(Effect.ensuring(Effect.ignore(writer.close())));
     yield* writer.close();
-    yield* finish(repository, key);
+    yield* finish(repository, name);
 
     // ---- What came of it, counting what an interrupted import had brought over before
 
-    const earlier = new Set((base === repository.head ? commits : yield* listImportCommits(repository, repository.head))
-      .map(({ from }) => readRevisionAddress(wiki, from)?.revision));
-    const came = history.revisions.filter(({ id }) => done.has(id) && !earlier.has(id));
+    const done = new Set([...vault.ledger.revisions.keys(), ...order.map(({ revision }) => revision.id)]);
+    const came = history.revisions.filter(({ id }) => done.has(id) && !before.ledger.revisions.has(id));
     const touched = new Set(came.map(({ page }) => page));
-    const arrived = plan.notes.filter((note) => touched.has(note.page.id) && notes.has(note.page.id));
+    const arrived = now.plan.notes.filter((note) => touched.has(note.page.id) && book.notes.has(note.page.id));
+    const isNew = (note: Note) => !before.imported.articles.has(note.page.id);
     const result: HistoryResult = {
-      plan, nameTaken, changedHere, heldHere, failed, findings,
+      plan: now.plan, nameTaken: now.nameTaken, changedHere: now.changedHere, heldHere: now.heldHere, failed: now.failed, findings,
       counts: {
         imported: came.length,
         authors: new Set(came.flatMap(({ user }) => (user.name === undefined ? [] : [user.name]))).size,
         anonymous: came.filter(({ user }) => user.name === undefined).length,
-        hidden, unread,
+        hidden: now.hidden, unread, withheldSummaries,
       },
-      written: arrived.filter((note) => !before.articles.has(note.page.id)),
-      updated: arrived.filter((note) => before.articles.has(note.page.id)),
-      existing: existing.filter((note) => !touched.has(note.page.id)),
+      written: arrived.filter(isNew),
+      updated: arrived.filter((note) => !isNew(note)),
+      existing: now.existing.filter((note) => !touched.has(note.page.id)),
     };
     return result;
   });

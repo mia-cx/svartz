@@ -44,7 +44,7 @@ Each article's `imported-from` property links the edit it was imported from. A l
 
 Edits come over in the order they were made, across all articles. The import needs a git repository without uncommitted changes. It only adds commits to the current branch, and only once it has everything, so an interrupted import leaves your branch as it was. Run the same command again to go on from where it stopped.
 
-- **Who made it.** A commit's author is the wiki name, with an address that can't receive mail, such as `7+Ada@mediawiki.noreply.wikiplace.live`. Someone who edited without an account becomes `Anonymous`. Their IP address isn't kept anywhere, and an edit summary that may quote one is left out.
+- **Who made it.** A commit's author is the wiki name, with an address that can't receive mail, such as `7+Ada@mediawiki.noreply.wikiplace.live`. Someone who edited without an account becomes `Anonymous`. Their IP address isn't kept anywhere, titles and file names included, and an edit summary that may quote one is left out. The report counts the summaries left out.
 - **When.** Both of a commit's dates are the edit's, because Svartz and GitHub show the committer's date as the day a page last changed.
 - **What the wiki hides** stays there: hidden edits don't come over, a hidden name becomes `Anonymous`, and a hidden summary is left out.
 - **Renamed articles** keep all their edits, under the name the article has when you first import it. An article that became a redirect keeps its edits too: its note is there until the edit that made it a redirect.
@@ -59,7 +59,9 @@ If the import goes through a pull request, merge it with a merge commit. Squashi
 
 People can keep editing the old wiki until you move. Run the same command again to add only the edits made since.
 
-A note you changed in the vault is left alone, and the report lists it under Changed here. So is one you deleted. Moving or renaming a note without changing its text doesn't count as a change.
+A note you changed in the vault is left alone, and every import lists it under Changed here, with how many newer edits the wiki has. So is one you deleted. Moving or renaming a note without changing its text doesn't count as a change. Don't move the vault folder itself until your last import: what came over is recorded for that folder. Another vault in the same repository gets its own copy of the history.
+
+When the wiki can't show an article's current text, none of its new edits come over, so an older text never looks like the current one. The next import tries again.
 
 ## Leave articles out
 
@@ -82,7 +84,9 @@ npx svartz import wikiplace.live --mapping mapping.yaml
 
 Write a title in any way the wiki itself accepts. If the wiki has since renamed the article, the old title still counts. The import stops before it writes anything when the file names an article the wiki doesn't have, so a typo can't let a held article through.
 
-What's held stays out of the history as well. No edit of a held article comes over, links to held articles and files, or to redirects that lead to them, become plain text in every edit of the others, and an edit summary that names one is left out. The report says which articles linked to them. It can't tell when an older edit of another article has the same text in it, so check those articles' histories before you publish. The report itself stays out of git, because it names what's held.
+What's held stays out of the history as well. No edit of a held article comes over, links to held articles and files, or to redirects that lead to them, become plain text in every edit of the others, and an edit summary that names one is left out. The report says which articles linked to them. It can't tell when an older edit of another article has the same text in it, so check those articles' histories before you publish. The report itself stays out of git, because it names what's held. If an older report is in git already, the new one gets another name.
+
+An address counts as a link to something held by the title it asks for, in a query, a talk page or an archived copy too. When the importer can't tell, it holds back and the report says so: a title that differs only in case from a held one when you import single articles, or a link that has only a page's number.
 
 A mapping only counts for edits that aren't imported yet. To hold something you already imported, start again in a new repository.
 

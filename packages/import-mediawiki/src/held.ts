@@ -1,4 +1,5 @@
-/** Recognises what the mapping holds, by any name and in any spelling, in addresses and in text. */
+/** Recognises what the mapping holds, by any of its names, in titles, addresses and text. */
+import type { Wiki } from "./client";
 
 /** One name of a held article or file: its own, or that of a redirect to it. */
 export interface HeldName {
@@ -10,46 +11,123 @@ export interface HeldName {
 }
 
 export interface Held {
-  /** What an article's name leads to, when that's held. */
-  readonly article: (title: string) => string | undefined;
-  /** The held article or file that an address names anywhere: as its page, in a query, or as a thumbnail. */
-  readonly inAddress: (url: string) => string | undefined;
+  readonly isEmpty: boolean;
+  /** What a page's title leads to, when that's held. */
+  readonly page: (title: string) => string | undefined;
+  /** The same in any case. A title the wiki lists as another page has to be ruled out first. */
+  readonly pageInAnyCase: (title: string) => string | undefined;
+  readonly file: (name: string) => string | undefined;
+  /** Whether a text may name any of it. Errs on the side of yes. */
   readonly isNamedIn: (text: string) => boolean;
-  /** `text` without the names of held files. */
-  readonly withoutFiles: (text: string) => string;
+  /** A text without the names of held files. Tells `found` which it had. */
+  readonly withoutFiles: (text: string, found?: (name: string) => void) => string;
 }
 
-/** A pattern for names however a text spells them: with spaces, underscores or `%20`. */
-const spellings = (names: readonly string[]): string =>
-  names.map((name) => name.split(/[ _]+/).map((word) =>
-    `(?:${word.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}|${encodeURIComponent(word).replace(/[.*()]/g, "\\$&")})`).join("(?:[ _+]|%20)+")).join("|");
+const escaped = (text: string) => text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
+/** A pattern for a name however a text spells it: with spaces, underscores or `%20`. */
+const spelling = (name: string): string =>
+  name.split(/[ _]+/).map((word) => `(?:${escaped(word)}|${escaped(encodeURIComponent(word))})`).join("(?:[ _+]|%20)+");
 
-const decode = (url: string): string => {
+/** Scripts that put no space between words, so nothing shows where a name in them starts or ends. */
+const UNSPACED = ["Han", "Hiragana", "Katakana", "Thai", "Lao", "Khmer", "Myanmar", "Tibetan"].map((script) => `\\p{Script=${script}}`).join("");
+const WORD = `[[\\p{L}\\p{N}\\p{M}]--[${UNSPACED}]]`;
+const STARTS_IN_WORD = new RegExp(`^${WORD}`, "v"), ENDS_IN_WORD = new RegExp(`${WORD}$`, "v");
+
+/** Finds a name as whole words. */
+function wordPattern(name: string): RegExp {
+  const before = STARTS_IN_WORD.test(name) ? `(?<!${WORD})` : "";
+  const after = ENDS_IN_WORD.test(name) ? `(?!${WORD})` : "";
+  // `IT` names something that `it` doesn't.
+  return new RegExp(`${before}${spelling(name)}${after}`, /^\p{Lu}{1,4}$/u.test(name) ? "v" : "iv");
+}
+
+const decode = (text: string): string => {
   try {
-    return decodeURIComponent(url);
+    return decodeURIComponent(text);
   } catch {
-    return url;
+    return text;
   }
 };
-const normal = (name: string) => name.replace(/[\s_+]+/g, " ").trim().toLowerCase();
+
+const inAnyCase = (name: string) => name.toLowerCase();
+const spaced = (name: string) => name.replaceAll("_", " ").replace(/\s+/g, " ").trim();
 
 export function recogniseHeld(names: readonly HeldName[]): Held {
-  const byName = new Map(names.map(({ name, of }) => [normal(name), of]));
-  const articles = new Map(names.filter(({ isFile }) => !isFile).map(({ name, of }) => [normal(name), of]));
-  const files = names.filter(({ isFile }) => isFile).map(({ name }) => name);
-  const anywhere = names.length > 0 ? new RegExp(spellings(names.map(({ name }) => name)), "iu") : undefined;
-  const fileNames = files.length > 0 ? new RegExp(spellings(files), "giu") : undefined;
-  // A whole part of the address: `/wiki/Case`, `title=Case`, `Talk:Case`, but not `/wiki/Casette`.
-  const part = names.length > 0
-    ? new RegExp(`(?:^|[/?#&=:])(${names.map(({ name }) => normal(name).replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")).join("|")})(?=$|[/?#&])`, "u")
+  const pages = names.filter(({ isFile }) => !isFile), files = names.filter(({ isFile }) => isFile);
+  const byTitle = new Map(pages.map(({ name, of }) => [name, of]));
+  const byLooseTitle = new Map(pages.map(({ name, of }) => [inAnyCase(name), of]));
+  const byFile = new Map(files.map(({ name, of }) => [inAnyCase(name), of]));
+  const words = names.map(({ name }) => wordPattern(name));
+  // `New_Map.png` and `Map.png.webp` are other files than `Map.png`.
+  const fileNames = files.length > 0
+    ? new RegExp(`(?<![\\p{L}\\p{N}%_\\-])(?:${files.map(({ name }) => spelling(name)).join("|")})(?![\\p{L}\\p{N}_\\-]|\\.[\\p{L}\\p{N}])`, "giv")
     : undefined;
   return {
-    article: (title) => articles.get(normal(title)),
-    inAddress: (url) => {
-      const name = part?.exec(normal(decode(url)))?.[1];
-      return name === undefined ? undefined : byName.get(name);
-    },
-    isNamedIn: (text) => anywhere?.test(text) ?? false,
-    withoutFiles: (text) => (fileNames ? text.replace(fileNames, "held file") : text),
+    isEmpty: names.length === 0,
+    page: (title) => byTitle.get(title),
+    pageInAnyCase: (title) => byLooseTitle.get(inAnyCase(title)),
+    file: (name) => byFile.get(inAnyCase(spaced(name))),
+    isNamedIn: (text) => words.some((word) => word.test(text)),
+    withoutFiles: (text, found) => (fileNames ? text.replace(fileNames, (name) => {
+      found?.(byFile.get(inAnyCase(spaced(decode(name)))) ?? name);
+      return "held file";
+    }) : text),
+  };
+}
+
+/** What the report calls a page that a link gives only a number for. */
+const BY_NUMBER = "A page linked only by its number";
+
+export interface AddressContext {
+  readonly wiki: Wiki;
+  readonly held: Held;
+  /** What a title of the wiki leads to, when that's held. */
+  readonly heldTitle: (title: string) => string | undefined;
+  /** What each page and revision with a known number leads to when that's held, and undefined when it isn't. */
+  readonly pages: ReadonlyMap<number, string | undefined>;
+  readonly revisions: ReadonlyMap<number, string | undefined>;
+}
+
+/**
+ * Tells what held article or file an address leads to. It reads an address of the wiki as the title it asks for, or the
+ * number, also when it's inside another one, as in an archive. Of any address it checks the file names in the path.
+ */
+export function heldAddresses({ wiki, held, heldTitle, pages, revisions }: AddressContext): (url: string) => string | undefined {
+  const withoutScheme = (url: string) => url.replace(/^https?:/, "");
+  const [articles, index] = [withoutScheme(wiki.articleUrl.replace("$1", "")), withoutScheme(wiki.indexUrl)];
+  const titleEnd = articles.includes("?") ? /[&#]/ : /[?#]/;
+
+  /** A number nobody knows may be a held page's, so it only passes beside a title that isn't held. */
+  const byNumber = (value: string | null | undefined, known: ReadonlyMap<number, string | undefined>, hasTitle: boolean) => {
+    if (!value || !/^\d+$/.test(value)) return undefined;
+    return known.has(Number(value)) ? known.get(Number(value)) : hasTitle ? undefined : BY_NUMBER;
+  };
+
+  const inWikiAddress = (url: string): string | undefined => {
+    const at = url.indexOf(articles);
+    const title = at < 0 ? "" : decode(url.slice(at + articles.length).split(titleEnd, 1)[0]!);
+    if (at < 0 && !url.includes(index)) return undefined;
+    // `Special:PermanentLink/123` and its like, whose names differ from wiki to wiki.
+    const special = title.startsWith(`${specialName}:`) ? /\/(\d+)$/.exec(title)?.[1] : undefined;
+    const named = heldTitle(title) ?? byNumber(special, revisions, false);
+    const start = url.indexOf("?", at < 0 ? url.indexOf(index) : at);
+    if (named !== undefined || start < 0) return named;
+
+    const query = new URLSearchParams(url.slice(start + 1).replace(/#.*$/, ""));
+    const hasTitle = query.has("title") || (title !== "" && special === undefined);
+    return [...query.values()].map(heldTitle).find((name) => name !== undefined) ??
+      byNumber(query.get("curid"), pages, false) ?? byNumber(query.get("oldid"), revisions, hasTitle) ?? byNumber(query.get("diff"), revisions, hasTitle);
+  };
+  const specialName = wiki.namespaces.find(({ id }) => id === -1)?.name ?? "Special";
+
+  return (url) => {
+    if (held.isEmpty) return undefined;
+    // One address inside another may be encoded once more.
+    for (const form of new Set([url, decode(url)])) {
+      const file = form.replace(/[?#].*$/, "").split("/").map((part) => held.file(decode(part))).find((name) => name !== undefined);
+      const name = file ?? inWikiAddress(form);
+      if (name !== undefined) return name;
+    }
+    return undefined;
   };
 }

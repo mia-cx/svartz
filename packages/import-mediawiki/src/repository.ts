@@ -12,8 +12,6 @@ import path from "node:path";
 import type { Person } from "./credit";
 import { RepositoryUnfit } from "./errors";
 
-/** Names the revision a commit holds. Together these say what was imported, so there's no other record to lose. */
-export const REVISION_TRAILER = "Imported-from";
 const PROGRESS_REFS = "refs/svartz/import/";
 /** How many commits an interruption can cost at most. */
 const COMMITS_PER_CHECKPOINT = 25;
@@ -24,6 +22,8 @@ export interface Repository {
   readonly prefix: string;
   /** The commit the current branch is at; undefined before the first. */
   readonly head?: string;
+  /** The current branch; undefined when a commit is checked out by itself. */
+  readonly branch?: string;
 }
 
 export interface FileChange {
@@ -61,30 +61,41 @@ const unfit = (cause: unknown) => new RepositoryUnfit({ message: cause instanceo
 export const git = (repository: Pick<Repository, "root">, args: readonly string[], input?: string) =>
   Effect.tryPromise({ try: async () => String(await run(repository.root, args, input)), catch: unfit });
 
-/** The repository `vault` is in, which has to be clean. */
-export const openRepository = (vault: string): Effect.Effect<Repository, RepositoryUnfit> =>
+const optional = (repository: Pick<Repository, "root">, args: readonly string[]) =>
+  git(repository, args).pipe(Effect.map((output) => output.trimEnd() || undefined), Effect.catchAll(() => Effect.succeed(undefined)));
+
+const currentBranch = (repository: Pick<Repository, "root">) => optional(repository, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+
+/** The repository `vault` is in, or will be once it's there; undefined outside one. */
+export const findRepository = (vault: string): Effect.Effect<Repository | undefined> =>
   Effect.gen(function* () {
     let folder = path.resolve(vault);
     while (!existsSync(folder)) folder = path.dirname(folder);
-    const root = yield* git({ root: folder }, ["rev-parse", "--show-toplevel"]).pipe(
-      Effect.map((output) => output.trimEnd()),
-      Effect.mapError(() => new RepositoryUnfit({
-        message: `Edits come over as commits, and ${vault} isn't in a git repository. Run "git init" there first, or import only the current text with --no-history.`,
-      })),
-    );
+    const root = yield* optional({ root: folder }, ["rev-parse", "--show-toplevel"]);
+    if (root === undefined) return undefined;
     const inside = path.relative(realpathSync(root), path.join(realpathSync(folder), path.relative(folder, path.resolve(vault))));
-    const prefix = inside ? `${inside.replaceAll(path.sep, "/")}/` : "";
-    if (yield* git({ root }, ["status", "--porcelain", "--untracked-files=all"])) {
+    return {
+      root, prefix: inside ? `${inside.replaceAll(path.sep, "/")}/` : "",
+      // A new repository has no commit yet.
+      head: yield* optional({ root }, ["rev-parse", "--verify", "--quiet", "HEAD"]),
+      branch: yield* currentBranch({ root }),
+    };
+  });
+
+/** Fails unless `repository` can take a history: it has to be there, with nothing uncommitted. */
+export const requireClean = (repository: Repository | undefined, vault: string): Effect.Effect<Repository, RepositoryUnfit> =>
+  Effect.gen(function* () {
+    if (!repository) {
       return yield* new RepositoryUnfit({
-        message: `${root} has uncommitted changes. Commit them first, so the import can't mix with your own work.`,
+        message: `Edits come over as commits, and ${vault} isn't in a git repository. Run "git init" there first, or import only the current text with --no-history.`,
       });
     }
-    const head = yield* git({ root }, ["rev-parse", "--verify", "--quiet", "HEAD"]).pipe(
-      Effect.map((output) => output.trimEnd()),
-      // A new repository has no commit yet.
-      Effect.catchAll(() => Effect.succeed(undefined)),
-    );
-    return { root, prefix, head };
+    if (yield* git(repository, ["status", "--porcelain", "--untracked-files=all"])) {
+      return yield* new RepositoryUnfit({
+        message: `${repository.root} has uncommitted changes. Commit them first, so the import can't mix with your own work.`,
+      });
+    }
+    return repository;
   });
 
 /** The files of the vault at `commit`, with their blob ids, by path in the vault. */
@@ -113,66 +124,79 @@ export const readBlobs = (repository: Repository, blobs: readonly string[]) =>
     catch: unfit,
   });
 
-/** A commit an earlier import made. */
-export interface ImportCommit {
-  /** The revision's address, from its trailer. */
-  readonly from: string;
-  /** The files of the vault it wrote, with their blob ids; undefined for one it deleted. */
-  readonly wrote: ReadonlyMap<string, string | undefined>;
+/** A commit with the values of the trailers asked for. */
+export interface TrailedCommit {
+  /** The values of each trailer, in the order the trailers were asked for. */
+  readonly trailers: readonly (readonly string[])[];
+  /** The files it wrote, by path in the repository, with their blob ids; undefined for one it deleted. */
+  readonly blobs: ReadonlyMap<string, string | undefined>;
 }
 
-/** Every commit of an import up to `commit`, newest first. */
-export const listImportCommits = (repository: Repository, commit: string | undefined) =>
-  (commit === undefined ? Effect.succeed("") : git(repository, [
-    "log", "--raw", "--no-abbrev", "--no-renames", "-z", `--format=%x01%(trailers:key=${REVISION_TRAILER},valueonly,separator=%x20)%x01`, commit,
+const BETWEEN_COMMITS = "\x01", BETWEEN_TRAILERS = "\x02", BETWEEN_VALUES = "\x03";
+
+/** Every commit up to `commit`, newest first. */
+export const listCommits = (repository: Repository, commit: string | undefined, trailers: readonly string[]) => {
+  const format = trailers.map((key) => `%(trailers:key=${key},valueonly,separator=%x03)`).join("%x02");
+  return (commit === undefined ? Effect.succeed("") : git(repository, [
+    "log", "--raw", "--no-abbrev", "--no-renames", "-z", `--format=%x01${format}%x01`, commit,
   ])).pipe(Effect.map((output) => {
-    const commits: ImportCommit[] = [];
-    const [, ...parts] = output.split("\x01");
+    const commits: TrailedCommit[] = [];
+    const [, ...parts] = output.split(BETWEEN_COMMITS);
     for (let index = 0; index + 1 < parts.length; index += 2) {
-      const from = parts[index]!.trim();
-      if (!from) continue;
-      const fields = parts[index + 1]!.split("\0").map((field) => field.trimStart()).filter(Boolean);
-      const wrote = new Map<string, string | undefined>();
+      const fields = parts[index + 1]!.split("\0").map((field) => field.replace(/^\n/, "")).filter(Boolean);
+      const blobs = new Map<string, string | undefined>();
       for (let field = 0; field + 1 < fields.length; field += 2) {
         const [, , , blob, status] = fields[field]!.split(" ");
-        const file = fields[field + 1]!;
-        if (file.startsWith(repository.prefix)) wrote.set(file.slice(repository.prefix.length), status === "D" ? undefined : blob);
+        blobs.set(fields[field + 1]!, status === "D" ? undefined : blob);
       }
-      commits.push({ from, wrote });
+      commits.push({
+        trailers: parts[index]!.split(BETWEEN_TRAILERS).map((values) => values.split(BETWEEN_VALUES).map((value) => value.trim()).filter(Boolean)),
+        blobs,
+      });
     }
     return commits;
   }));
+};
 
 const isAncestor = (repository: Repository, older: string, newer: string) =>
   git(repository, ["merge-base", "--is-ancestor", older, newer]).pipe(Effect.map(() => true), Effect.catchAll(() => Effect.succeed(false)));
 
-/**
- * The commits an interrupted import of the same `job` left behind, to go on from. Those of any other job are let go:
- * the mapping may hold articles now that it didn't then.
- */
-export const findProgress = (repository: Repository, job: string) =>
+/** Names an import's progress: where it goes, and everything that decides what it brings. */
+export interface JobName {
+  readonly vault: string;
+  readonly job: string;
+}
+const progressRef = ({ vault, job }: JobName) => `${PROGRESS_REFS}${vault}/${job}`;
+
+/** The commits an interrupted import of the same job left behind, to go on from. */
+export const findProgress = (repository: Repository, name: JobName) =>
   Effect.gen(function* () {
-    const refs = (yield* git(repository, ["for-each-ref", "--format=%(objectname) %(refname)", PROGRESS_REFS])).split("\n").filter(Boolean);
-    let progress: string | undefined;
-    for (const [commit, ref] of refs.map((line) => line.split(" ") as [string, string])) {
-      if (ref === PROGRESS_REFS + job && (repository.head === undefined || (yield* isAncestor(repository, repository.head, commit)))) {
-        progress = commit;
-      } else yield* git(repository, ["update-ref", "-d", ref]);
-    }
-    return progress;
+    const commit = yield* optional(repository, ["rev-parse", "--verify", "--quiet", progressRef(name)]);
+    if (commit === undefined || repository.head === undefined) return commit;
+    return (yield* isAncestor(repository, repository.head, commit)) ? commit : undefined;
+  });
+
+/**
+ * Lets go of what interrupted imports into the same vault left, except `keep`: their mapping may have held less than
+ * this one's does.
+ */
+export const dropProgress = (repository: Repository, name: JobName, keep: string | undefined) =>
+  Effect.gen(function* () {
+    const refs = (yield* git(repository, ["for-each-ref", "--format=%(refname)", `${PROGRESS_REFS}${name.vault}/`])).split("\n").filter(Boolean);
+    for (const ref of refs) if (keep === undefined || ref !== progressRef(name)) yield* git(repository, ["update-ref", "-d", ref]);
   });
 
 /** A path as fast-import reads it. */
 const quoted = (file: string) => `"${file.replace(/["\\]/g, "\\$&").replaceAll("\n", "\\n")}"`;
 const person = ({ name, email }: Person, at: Date) => `${name} <${email}> ${Math.floor(at.getTime() / 1000)} +0000`;
 
-/** Adds commits after `from`, one at a time, to the ref that keeps the progress of `job`. */
+/** Adds commits after `from`, one at a time, to the ref that keeps the progress of a job. */
 export class CommitWriter {
   private child: ChildProcess | undefined;
   private problem = "";
   private count = 0;
 
-  constructor(private readonly repository: Repository, private readonly job: string, private readonly from: string | undefined) {}
+  constructor(private readonly repository: Repository, private readonly name: JobName, private readonly from: string | undefined) {}
 
   private start(): ChildProcess {
     // Detached, so an interruption from the keyboard ends the import and lets git finish what it was given.
@@ -191,7 +215,7 @@ export class CommitWriter {
   add(commit: NewCommit) {
     const data = (text: string) => `data ${Buffer.byteLength(text)}\n${text}\n`;
     const text = [
-      `commit ${PROGRESS_REFS}${this.job}\n`,
+      `commit ${progressRef(this.name)}\n`,
       `author ${person(commit.author, commit.at)}\n`,
       `committer ${person(commit.committer, commit.at)}\n`,
       data(commit.message),
@@ -220,11 +244,18 @@ export class CommitWriter {
   }
 }
 
-/** Moves the current branch, and its files, forward to the finished import. */
-export const finish = (repository: Repository, job: string) =>
+/** Moves the branch the import started on, and its files, forward to the finished import. */
+export const finish = (repository: Repository, name: JobName) =>
   Effect.gen(function* () {
-    const ref = PROGRESS_REFS + job;
+    const ref = progressRef(name);
     if (!(yield* git(repository, ["for-each-ref", ref]))) return;
+    const branch = yield* currentBranch(repository);
+    if (branch !== repository.branch) {
+      return yield* new RepositoryUnfit({
+        message: `The import started on ${repository.branch ?? "a commit by itself"}, and ${branch ?? "a commit by itself"} is checked out now. ` +
+          `Everything it brought is kept: go back to ${repository.branch ?? "that commit"} and import again to finish.`,
+      });
+    }
     yield* git(repository, ["merge", "--quiet", "--ff-only", "--no-overwrite-ignore", ref]).pipe(
       Effect.mapError(({ message }) => new RepositoryUnfit({
         message: `The import is done, but the branch can't move to it: ${message}\nRun "git merge ${ref}" once that's sorted out.`,
@@ -232,6 +263,10 @@ export const finish = (repository: Repository, job: string) =>
     );
     yield* git(repository, ["update-ref", "-d", ref]);
   });
+
+/** Whether git has a file of the vault already. */
+export const isTracked = (repository: Repository, file: string) =>
+  git(repository, ["--literal-pathspecs", "ls-files", "--", repository.prefix + file]).pipe(Effect.map(Boolean));
 
 /** Has git overlook a file of the vault in this clone, so `git add` doesn't take it along. */
 export const overlook = (repository: Repository, file: string) =>

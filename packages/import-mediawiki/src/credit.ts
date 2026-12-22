@@ -10,9 +10,10 @@ export const ANONYMOUS = "Anonymous";
 const TEMPORARY = /^~\d{4}-\d+(?:-\d+)*$/;
 /** Links encode the `~`, and Markdown escapes it. */
 const TEMPORARY_IN_TEXT = /(?:\\?~|%7e)\d{4}-\d+(?:-\d+)*/gi;
-const FOUR_NUMBERS = /(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\.?\d)/g;
+/** The digits of an encoded character, as in `by%20203.0.113.7`, are no part of what follows. */
+const FOUR_NUMBERS = /(?:(?<=%[0-9a-f]{2})|(?<![\d.]))\d{1,3}(?:\.\d{1,3}){3}(?!\.?\d)/gi;
 /** What an IPv6 address is written with. Links may encode its colons. */
-const HEX_AND_COLONS = /(?:[0-9a-f.:]|%3a)+/gi;
+const HEX_AND_COLONS = /(?<!%)(?<!%[0-9a-f])(?:[0-9a-f.:]|%3a)+/gi;
 const colons = (run: string) => run.replace(/%3a/gi, ":");
 
 /** Whether `text` holds anything that may be an address. Errs on the side of yes: `12:30:45` counts. */
@@ -90,15 +91,14 @@ export function author(user: { readonly name?: string; readonly id: number }, ho
 /** The importer, which commits what others wrote. */
 export const importer = (host: string): Person => ({ name: "Svartz import", email: mailbox("import", host) });
 
-/**
- * An edit summary as a commit's first line, or undefined when it's empty or `keepsBack` says it can't be shown. GitHub
- * acts on `#12` and `@name` in a commit message, so a word joiner takes those apart.
- */
-export function commitSummary(summary: string, keepsBack: (summary: string) => boolean): string | undefined {
-  if (mayHoldAddress(summary) || keepsBack(summary)) return undefined;
+/** GitHub acts on `#12` and `@name` in a commit message. A word joiner takes them apart. */
+export const quiet = (text: string): string => text.replace(/([@#])(?=[\w-])/g, "$1\u2060");
+
+/** An edit summary as a commit's first line, or undefined when it says nothing. */
+export function commitSummary(summary: string): string | undefined {
   const text = summary
     .replace(/\/\*\s*(.*?)\s*\*\/\s*/g, (_section, name: string) => (name ? `${name}: ` : ""))
     .replace(/\[\[:?(?:[^\]|]*\|)?([^\]]*)\]\]/g, "$1")
     .replace(/[\s\p{Cc}]+/gu, " ").trim().replace(/:$/, "");
-  return text.replace(/([@#])(?=[\w-])/g, "$1\u2060") || undefined;
+  return quiet(text) || undefined;
 }

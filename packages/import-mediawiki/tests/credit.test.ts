@@ -9,6 +9,7 @@ it.each([
   ["2001:db8::7:0: hello, dead:2001:db8::7:0", "Anonymous: hello, Anonymous"],
   ["(2001:db8:0:0:0:0:203.0.113.7).", "(Anonymous)."],
   ["\\~2026-12345 and %7E2026-12345-67", "Anonymous and Anonymous"],
+  ["Category:Edits%20by%20203.0.113.7%2C%202001:db8::7:0%20and%202001%3ADB8%3A%3A7%3A0", "Category:Edits%20by%20Anonymous%2C%20Anonymous%20and%20Anonymous"],
   ["User talk:0.0.0.1, known 0.0.0.2", "User talk:Anonymous, known Anonymous"],
 ])("takes the address out of %s", (text, clean) => {
   expect(withoutAddresses(text, new Set(["0.0.0.2"]))).toBe(clean);

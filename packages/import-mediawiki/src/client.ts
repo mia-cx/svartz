@@ -86,6 +86,8 @@ export interface Redirect {
 export interface WikiContents {
   readonly pages: readonly WikiPage[];
   readonly redirects: readonly Redirect[];
+  /** Every category by name, with those the wiki hides from readers apart. */
+  readonly categories: readonly string[];
   readonly hiddenCategories: readonly string[];
 }
 
@@ -346,6 +348,9 @@ function mergePages(answers: readonly ApiAnswer[]): ApiPage[] {
   return [...pages.values()];
 }
 
+/** The namespaces of articles, as a parameter. Nothing else comes over, a user page that redirects to one included. */
+const articleNamespaces = (wiki: Wiki): string => wiki.namespaces.filter((namespace) => namespace.content).map(({ id }) => id).join("|");
+
 const PAGE_PROPERTIES = { action: "query", prop: "info|pageprops", ppprop: "displaytitle" };
 
 /**
@@ -358,7 +363,7 @@ export const readContents = (wiki: Wiki, only: readonly string[] = []) =>
     let redirectTitles: string[];
     if (only.length > 0) {
       const answers = yield* Effect.forEach(chunks(only, TITLES_PER_REQUEST), (titles) => callApiFully(wiki.api, {
-        ...PAGE_PROPERTIES, prop: "info|pageprops|redirects", rdlimit: "max", redirects: "1", titles: titles.join("|"),
+        ...PAGE_PROPERTIES, prop: "info|pageprops|redirects", rdlimit: "max", rdnamespace: articleNamespaces(wiki), redirects: "1", titles: titles.join("|"),
       }));
       pages = mergePages(answers.flat());
       const missing = pages.filter((page) => page.missing || page.invalid).map((page) => page.title);
@@ -377,9 +382,9 @@ export const readContents = (wiki: Wiki, only: readonly string[] = []) =>
 
     const redirects = yield* Effect.forEach(chunks(redirectTitles, TITLES_PER_REQUEST), (titles) =>
       callApiFully(wiki.api, { action: "query", redirects: "1", titles: titles.join("|") }));
-    const categories = yield* callApiFully(wiki.api, {
+    const categories = (yield* callApiFully(wiki.api, {
       action: "query", list: "allcategories", acprop: "hidden", aclimit: "max",
-    });
+    })).flatMap((answer) => answer.query?.allcategories ?? []);
 
     const contents: WikiContents = {
       pages: pages.map((page) => ({
@@ -392,8 +397,8 @@ export const readContents = (wiki: Wiki, only: readonly string[] = []) =>
       })),
       redirects: redirects.flat().flatMap((answer) => answer.query?.redirects ?? [])
         .map(({ from, to, tofragment }) => ({ from, to, section: tofragment || undefined })),
-      hiddenCategories: categories.flatMap((answer) => answer.query?.allcategories ?? [])
-        .filter((category) => category.hidden).map(({ category }) => category),
+      categories: categories.map(({ category }) => category),
+      hiddenCategories: categories.filter(({ hidden }) => hidden).map(({ category }) => category),
     };
     return contents;
   });
@@ -415,7 +420,7 @@ export const readHistory = (wiki: Wiki, contents: WikiContents, partial: boolean
     } else {
       pages = (yield* callApiFully(wiki.api, {
         action: "query", list: "allrevisions", arvprop: REVISION_PROPERTIES, arvlimit: "max", arvdir: "newer",
-        arvnamespace: wiki.namespaces.filter((namespace) => namespace.content).map(({ id }) => id).join("|"),
+        arvnamespace: articleNamespaces(wiki),
       })).flatMap((answer) => answer.query?.allrevisions ?? []).map(({ pageid, title, revisions }) => ({ id: pageid, title, revisions }));
     }
 

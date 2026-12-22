@@ -1,7 +1,6 @@
 /** The notes an import writes: what's in one, and how a later import knows them again. */
 import { articleAddress, readRevisionAddress, type Wiki, type WikiPage } from "./client";
 import { frontmatter, ORIGIN_FIELD, readFrontmatter } from "./frontmatter";
-import { parseBody, plainText } from "./html";
 import type { Note } from "./plan";
 import { wikiOrigin } from "./report";
 
@@ -30,9 +29,8 @@ export const readNote = (note: string): NoteContent => {
 };
 
 /** The title a note needs when its file name doesn't already give it. */
-export function noteTitle({ page, path }: Note): string | undefined {
-  const shown = (page.displayTitle && plainText(parseBody(page.displayTitle))) || page.title;
-  return shown === path.split("/").at(-1) ? undefined : shown;
+export function noteTitle({ title, shownTitle = title, path }: Note): string | undefined {
+  return shownTitle === path.split("/").at(-1) ? undefined : shownTitle;
 }
 
 /** The endings Svartz reads as notes. */
@@ -43,39 +41,35 @@ export const isNoteFile = (file: string): boolean =>
 export interface ImportedNotes {
   /** Every file one of them is in, the importer's own notes included. */
   readonly files: readonly string[];
-  /** Each article's note, by page number, with the revision it holds. */
-  readonly articles: ReadonlyMap<number, { readonly file: string; readonly revision: number }>;
-  /** The importer's own notes, by title. */
-  readonly own: ReadonlyMap<string, string>;
+  /** The file of each article's note, by page number. */
+  readonly articles: ReadonlyMap<number, string>;
+  /** The files of the importer's own notes, by title. */
+  readonly own: ReadonlyMap<string, readonly string[]>;
   readonly fileOf: (page: Pick<WikiPage, "id" | "title">) => string | undefined;
-  readonly tags: readonly string[];
 }
 
-/** Finds the notes of earlier imports among a vault's files, given with their content. */
+/** Finds the notes of earlier imports among a vault's notes, given with their content. */
 export function findImported(wiki: Wiki, notes: Iterable<readonly [file: string, content: string]>): ImportedNotes {
   const files: string[] = [];
-  const articles = new Map<number, { file: string; revision: number }>();
-  const own = new Map<string, string>();
+  const articles = new Map<number, string>();
+  const own = new Map<string, string[]>();
   const byAddress = new Map<string, string>();
-  const tags: string[] = [];
   for (const [file, content] of [...notes].sort(([a], [b]) => (a < b ? -1 : 1))) {
-    const properties = readFrontmatter(content);
-    const from = properties[ORIGIN_FIELD];
+    const { title, [ORIGIN_FIELD]: from } = readFrontmatter(content);
     if (typeof from !== "string") continue;
     const revision = readRevisionAddress(wiki, from);
-    if (from === wikiOrigin(wiki)) {
-      const title = String(properties.title);
-      if (!own.has(title)) own.set(title, file);
-    } else if (revision) {
-      if (!articles.has(revision.page)) articles.set(revision.page, { file, revision: revision.revision });
-    } else byAddress.set(from, file);
+    if (from === wikiOrigin(wiki)) own.set(String(title), [...own.get(String(title)) ?? [], file]);
+    else if (!revision) byAddress.set(from, file);
+    else if (!articles.has(revision.page)) articles.set(revision.page, file);
     files.push(file);
-    tags.push(...strings(properties.tags));
   }
   return {
-    files, articles, own, tags,
+    files, articles, own,
     // The first imports gave an article's address without its number.
-    fileOf: ({ id, title }) => articles.get(id)?.file ?? byAddress.get(articleAddress(wiki, title)),
+    fileOf: ({ id, title }) => articles.get(id) ?? byAddress.get(articleAddress(wiki, title)),
   };
 }
 
+/** The tags of some of a vault's notes: those that have a page once the site builds. */
+export const tagsOf = (notes: Iterable<readonly [file: string, content: string]>): Set<string> =>
+  new Set([...notes].flatMap(([, content]) => strings(readFrontmatter(content).tags)).map((tag) => tag.trim().replace(/^#/, "").toLowerCase()));

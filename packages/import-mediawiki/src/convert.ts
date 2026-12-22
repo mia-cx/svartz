@@ -7,7 +7,6 @@ import { toHtml } from "hast-util-to-html";
 import GithubSlugger from "github-slugger";
 import { visit } from "unist-util-visit";
 import { articleAddress, type Wiki } from "./client";
-import type { Held } from "./held";
 import {
   attribute, element, findElement, findElements, hasClass, isBlank, isBlankInfobox, isElement, isInfobox, parseBody, parseData, plainText, relations, roles, text,
   type TemplateData,
@@ -62,8 +61,10 @@ export interface ConvertContext {
   readonly note: Note;
   /** Categories the wiki hides from readers, which become no tags. */
   readonly hiddenCategories: ReadonlySet<string>;
-  /** Articles and files that no link may name. */
-  readonly held: Held;
+  /** The held article or file an address leads to. */
+  readonly heldAt: (url: string) => string | undefined;
+  /** Takes the addresses of people who edited without an account out of a name. */
+  readonly clean: (name: string) => string;
 }
 
 /** Marks a link to a category until {@link linkCategories} knows which tags have pages. */
@@ -96,13 +97,15 @@ const KNOWN_EXTENSIONS = new Set([
 ]);
 /** Sets the footnotes of filled infoboxes apart from the article's own. */
 const FILLED = "infobox:";
+const withAlt = (image: Element, alt: string): Element => ({ ...image, properties: { ...image.properties, alt } });
+
 /** Stands for an address that names something held. */
 const HELD_ADDRESS = "held article";
 /** Below this width an image is an icon: it keeps the size the wiki showed it at. */
 const ICON_WIDTH = 200;
 
 /** `Official events` → `official-events`, as Obsidian and Svartz spell a tag. */
-const categoryTag = (category: string): string =>
+export const categoryTag = (category: string): string =>
   category.toLowerCase().replace(/[^\p{L}\p{M}\p{N}_-]+/gu, "-").replace(/^-+|-+$/g, "");
 
 /** `url` as a whole address; one that is whole already stays as it was written. */
@@ -146,8 +149,20 @@ const isHidden = (node: Element) =>
   /(?:^|;)\s*display\s*:\s*none/i.test(attribute(node, "style") ?? "") || hasClass(node, "mw-editsection") || hasClass(node, "toc");
 const isImageLink = (node: Element) => node.tagName === "a" && (hasClass(node, "mw-file-description") || hasClass(node, "image"));
 
+/** A link to a tag's page, wherever its note is, as {@link linkCategories} writes it in Markdown and in HTML. */
+const TAG_LINK = /(\]\(|href=")(?:\.\.\/)*tags\/([^/)"\s]+)\/(?=[)"])/g;
+
+/** Points links to tags without a page at their category on the wiki instead. A category that's gone there too keeps its link. */
+export function unlinkTags(markdown: string, wiki: Wiki, tags: ReadonlySet<string>, categories: ReadonlyMap<string, string>): string {
+  return markdown.replace(TAG_LINK, (link, before: string, encoded: string) => {
+    const tag = decodeURIComponent(encoded);
+    const category = tags.has(tag) ? undefined : categories.get(tag);
+    return category === undefined ? link : before + articleAddress(wiki, `Category:${category}`);
+  });
+}
+
 /** Writes one article. A closure rather than a class: every step shares what the ones before it found out. */
-export function convertArticle(source: ArticleSource, { wiki, plan, note, hiddenCategories, held }: ConvertContext): ConvertedArticle {
+export function convertArticle(source: ArticleSource, { wiki, plan, note, hiddenCategories, heldAt, clean }: ConvertContext): ConvertedArticle {
   const base = wiki.articleUrl.replace("$1", "");
   /** A link's whole address. Parsoid writes one to a page of the wiki as `./Title`, wherever its articles live. */
   const linkUrl = (href: string) => absoluteUrl(href.replace(/^\.\/([^?#]*)/, (_link, title: string) =>
@@ -167,7 +182,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
       const href = linkUrl(attribute(node, "href") ?? "");
       const target = href && plan.find(articleTitle(href) ?? "");
       if (target && target.kind === "category" && !hiddenCategories.has(target.name)) {
-        const tag = categoryTag(target.name);
+        const tag = categoryTag(clean(target.name));
         if (tag) tags.add(tag);
       }
     }
@@ -258,13 +273,13 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
 
   /** Whether an address names something held. */
   function isHeld(url: string): boolean {
-    const name = held.inAddress(url);
+    const name = heldAt(url);
     if (name !== undefined) found("held", name);
     return name !== undefined;
   }
 
   /** Whether a link's label is itself the address of something held. */
-  const isHeldAddress = (node: Element) => /^\w+:\/\//.test(plainText(node)) && held.inAddress(plainText(node)) !== undefined;
+  const isHeldAddress = (node: Element) => /^\w+:\/\//.test(plainText(node)) && heldAt(plainText(node)) !== undefined;
 
   function destination(node: Element): Destination {
     const href = attribute(node, "href");
@@ -487,6 +502,8 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
       if (isImage && captionNode && findElement(captionNode, (child) => child.tagName === "a" && !findElement(child, isMedia))) {
         found("gallery-link", label);
       }
+      // The gallery reads a number, or two with an x between them, as the image's size. A word joiner makes it text.
+      if (isImage && /^\d+(?:x\d+)?$/.test(label)) shown[0] = withAlt(shown[0] as Element, `${label}\u2060`);
       const line = isImage ? shown : [...shown, ...(shown.length > 0 && caption.length > 0 ? [element("br", {}, [])] : []), ...caption];
       return line.length > 0 ? [element("p", {}, line)] : [];
     });

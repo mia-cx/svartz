@@ -62,7 +62,9 @@ describe("importing history", () => {
     expect((await repo.log("%cn %cI")).slice(0, 3)).toEqual([1, 2, 3].map((n) => `Svartz import 2026-03-0${n}T10:00:00Z`));
     // A summary can't close an issue or call somebody on GitHub.
     expect((await repo.log("%s")).slice(0, 3)).toEqual(["Start", "Create Lyon", "Sights: fixes #\u206012, see the city @\u2060ada"]);
-    expect(await repo.git("log", "-1", "--skip=1", "--format=%(trailers)")).toBe("Imported-from: https://small.example/index.php?curid=1&oldid=3");
+    expect(await repo.git("log", "-1", "--skip=1", "--format=%(trailers)")).toBe(
+      "Imported-from: https://small.example/index.php?curid=1&oldid=3\nImported-into: vault\nImported-note: 1 Paris.md",
+    );
 
     expect(await repo.git("show", "HEAD~3:vault/Paris.md")).toContain("\nOne");
     expect(await repo.note("Paris")).toBe('---\nimported-from: "https://small.example/index.php?curid=1&oldid=3"\n---\n\nTwo\n');
@@ -273,7 +275,7 @@ describe.each([["of one article", ["Paris"]], ["of the whole wiki", []]])("an im
 });
 
 it("names nothing held in an embedded page, or in an infobox the wiki won't render", async () => {
-  const box = { template: { target: { wt: "Box", href: "./Template:Box" }, params: { where: { wt: "[[Secret case|there]], [[Old case]], [[Lyon]]" }, logo: { wt: "[[File:Proof 1.pdf|thumb|Shown]]" } } } };
+  const box = { template: { target: { wt: "Box", href: "./Template:Box" }, params: { where: { wt: "[[Secret case#Part|there]], [[Old case]], [[Lyon]]" }, logo: { wt: "[[File:Proof 1.pdf|thumb|Shown]]" } } } };
   const wiki = await smallWiki({
     files: ["Proof 1.pdf"], articles: {
       "Secret case": "<p>Suspects</p>",
@@ -285,8 +287,9 @@ it("names nothing held in an embedded page, or in an infobox the wiki won't rend
   const repo = await repository();
   const mapping = path.join((await repository()).root, "mapping.yaml");
   await writeFile(mapping, "hold: [Secret case, File:Proof 1.pdf]\n");
-  await importInto(repo, wiki.address, { mapping, history: false });
+  const result = await importInto(repo, wiki.address, { mapping, history: false });
   const note = await repo.note("Paris");
+  expect(await readFile(result!.report, "utf8")).toContain("- Secret case, linked from [[Paris]]\n- File:Proof 1.pdf, linked from [[Paris]]\n");
   expect(note).toContain("there, held article, \\[\\[Lyon]]");
   expect(note).not.toMatch(/secret|old case|proof/i);
 });
@@ -399,6 +402,280 @@ describe("importing again", () => {
     await writeFile(mapping, "hold: [Secret]\n");
     await importInto(repo, wiki.address, { mapping });
     expect(await repo.git("log", "--all", "--format=%s", "-p")).not.toContain("Names");
+  });
+});
+
+describe("nothing private in git", () => {
+  const V4 = "203.0.113.7", V6 = "2001:DB8:0:0:0:0:0:7";
+
+  it.each([["with history", true], ["of the current text", false]])("keeps addresses out of names %s", async (_kind, history) => {
+    const lines: string[] = [];
+    const wiki = await smallWiki({ edits: [
+      edit(1, `Talk by ${V4}`, 1, `<p>One</p><link rel="mw:PageProp/Category" href="./Category:Edits_by_${V4}">`, { user: V4, anon: true }),
+      edit(2, "Paris", 2, `<p><a rel="mw:WikiLink" href="./Talk_by_${V4}">it</a> <a rel="mw:WikiLink" href="./Category:Edits_by_${V4}">cat</a></p>`),
+      edit(3, `Case ${V6}`, 3, redirectTo("Paris")),
+      edit(4, `Nowhere ${V4}`, 3, redirectTo("Missing")),
+      edit(5, "1.4.4.9", 4, "<p>A version</p>"),
+      edit(6, `Broken ${V4}`, 4, "<p>B</p>"),
+    ], intercept: ({ path: pathname }) => (pathname.endsWith("/revision/6/html") ? { status: 500, body: "" } : undefined) });
+    const repo = await repository();
+    const result = await importInto(repo, wiki.address, { history, onArticle: (title) => lines.push(title) });
+    if (!history) await repo.git("add", "-A");
+    const everything = [await repo.everything(), await repo.git("ls-files"), (await readdir(repo.vault)).join(), await readFile(result!.report, "utf8"), lines.join(), JSON.stringify(result)].join("\n");
+    expect(everything).not.toMatch(/203[.-]0[.-]113|2001[:-]DB8/i);
+    expect(await repo.note("Talk by Anonymous")).toContain('tags:\n  - "edits-by-anonymous"');
+    expect(await repo.note("Paris")).toContain("[[Talk by Anonymous|it]] [cat](../tags/edits-by-anonymous/)");
+    expect(await repo.note("Paris")).not.toContain("aliases");
+    // A version is a fine name, in commits too.
+    if (history) expect(await repo.log("%s", "--", "vault/1.4.4.9.md")).toEqual(["Create 1.4.4.9"]);
+  });
+
+  it("brings no page from outside the articles, though one redirects to what was asked for", async () => {
+    const wiki = await smallWiki({ edits: [edit(1, "Paris", 1, "<p>One</p>")], redirects: { "User:Ada": "Paris" },
+      elsewhere: [edit(9, "User:Ada", 1, "<p>About me</p>"), edit(9, "User:Ada", 2, redirectTo("Paris"))] });
+    const repo = await repository();
+    expect(await importInto(repo, wiki.address, { only: ["Paris"] })).toMatchObject({ edits: { imported: 1 } });
+    expect(await repo.everything()).not.toMatch(/About me|User:Ada/);
+  });
+
+  it.each([["with history", true], ["of the current text", false]])("keeps the report out of git %s, though an older one is in it", async (_kind, history) => {
+    const wiki = await smallWiki({ articles: { Paris: "<p>One</p>", Secret: "<p>S</p>" } });
+    const repo = await repository();
+    // Outside a repository there was nothing to keep it out of.
+    await rm(path.join(repo.root, ".git"), { recursive: true });
+    await importInto(repo, wiki.address, { history: false });
+    await repo.git("init", "-q", "-b", "main");
+    await repo.git("add", "-A");
+    await repo.git("commit", "-qm", "Everything");
+    const old = await repo.note("Import report");
+
+    const mapping = path.join((await repository()).root, "mapping.yaml");
+    await writeFile(mapping, "hold: [Secret]\n");
+    for (let run = 0; run < 2; run++) {
+      const result = await importInto(repo, wiki.address, { history, mapping });
+      expect(path.basename(result!.report)).toBe("Import report (2).md");
+      expect(await readFile(result!.report, "utf8")).toContain("- Secret");
+    }
+    expect(await repo.note("Import report")).toBe(old);
+    expect(await repo.git("status", "--porcelain")).toBe("");
+  });
+});
+
+describe("what isn't held", () => {
+  const link = (href: string) => `<a rel="mw:WikiLink" href="${href}">x</a>`;
+  const imported = async (options: SmallWiki, hold: string, importing: Partial<ImportOptions> = {}) => {
+    const wiki = await smallWiki(options);
+    const repo = await repository();
+    const mapping = path.join((await repository()).root, "mapping.yaml");
+    await writeFile(mapping, `hold: ${hold}\n`);
+    const result = await importInto(repo, wiki.address, { mapping, ...importing });
+    return { repo, report: await readFile(result!.report, "utf8") };
+  };
+
+  it("comes over though its title differs from a held one only in case, when the wiki lists it", async () => {
+    const options: SmallWiki = { edits: [
+      edit(1, "Secret case", 1, "<p>S</p>"), edit(2, "Secret Case", 1, "<p>A film</p>", { user: "Grace" }), edit(3, "SECRET CASE", 1, redirectTo("Secret Case")),
+      edit(4, "Paris", 2, `<p>${["./Secret_Case", "./SECRET_CASE", "./secret_case", "./sECRET_cASE"].map(link).join(" ")}</p>`),
+    ] };
+    const { repo } = await imported(options, "[Secret case]");
+    expect(await repo.note("Secret Case")).toContain("A film");
+    expect(await repo.note("Paris")).toMatch(/\n\[\[Secret Case\|x\]\] \[\[Secret Case\|x\]\] x x\n/);
+    expect(await repo.log("%an", "--", "vault/Secret Case.md")).toEqual(["Grace", "Ada"]);
+    // An import of one article doesn't know whether that other title is a page of its own, so it keeps it back and says so.
+    const partial = await imported(options, "[Secret case]", { only: ["Paris"] });
+    expect(await partial.repo.note("Paris")).toMatch(/\nx x x x\n/);
+    expect(partial.report).toContain("- Secret case, linked from [[Paris]]");
+  });
+
+  it("keeps its links though an address has a held title in part of it", async () => {
+    const addresses = ["https://en.wikipedia.org/wiki/Guide", "https://small.example/wiki/Paris?action=history", "https://wiki.example/guide", "https://small.example/images/a/ab/Wiki.png"];
+    const { repo } = await imported({ files: ["Guide"], articles: {
+      Wiki: "<p>S</p>", Guide: "<p>S</p>", "Guide/Setup": "<p>Setup</p>", Paris: `<p>${link("./Guide/Setup")} ${addresses.map((href) => `<a href="${href}">y</a>`).join(" ")} ${link("./Guide/Setup#Wiki")} ${link("./Guide")}</p>`,
+    } }, "[Wiki, Guide]");
+    expect(await repo.note("Paris")).toContain(`\n[[Guide/Setup|x]] ${addresses.map((href) => `[y](${href})`).join(" ")} [[Guide/Setup#Wiki|x]] x\n`);
+  });
+
+  it("keeps a page's links by number only when the page is one that comes over", async () => {
+    const number = (query: string) => `<a href="https://small.example/index.php?${query}">n</a>`;
+    const { repo } = await imported({ edits: [
+      edit(1, "Secret", 1, "<p>S</p>"), edit(2, "Lyon", 1, "<p>L</p>"),
+      edit(3, "Paris", 2, `<p>${["curid=2", "oldid=2", "curid=1", "oldid=1", "diff=3&amp;oldid=1", "title=Lyon&amp;oldid=1", "oldid=99", "title=Lyon&amp;oldid=99"].map(number).join(" ")} <a href="./Special:PermanentLink/1">n</a></p>`),
+    ] }, "[Secret]");
+    expect(await repo.note("Paris")).toContain("\n[n](https://small.example/index.php?curid=2) [n](https://small.example/index.php?oldid=2) n n n n n [n](https://small.example/index.php?title=Lyon&oldid=99) n\n");
+  });
+
+  it("keeps its summary though a word in it holds a held name, and counts the ones that go", async () => {
+    const summaries = ["Rewrite the start", "Fix it", "Orbit", "Über-Paris", "About IT", "see: secret_CASE!", "修正IT記事", "東京都の件"];
+    const { repo, report } = await imported({
+      edits: [edit(1, "Secret case", 1, "<p>S</p>"), edit(2, "東京", 1, "<p>S</p>"), edit(3, "Paris", 1, "<p>P</p>"),
+        ...summaries.map((summary, index) => edit(4, "Lyon", index + 2, `<p>${index}</p>`, { summary }))],
+      redirects: { IT: "Secret case", "Ber-paris": "Secret case" },
+    }, "[Secret case, 東京]");
+    expect(await repo.log("%s", "--", "vault/Lyon.md")).toEqual([
+      "Rewrite the start", "Fix it", "Orbit", "Über-Paris", "Edit Lyon", "Edit Lyon", "Edit Lyon", "Edit Lyon",
+    ]);
+    expect(report).toContain("4 edit summaries were left out");
+  });
+});
+
+describe("a vault that's never wrong without saying so", () => {
+  it("gives the licence a name no article has", async () => {
+    const wiki = await smallWiki({ articles: { "Source licence": "<p>Theirs</p>" } });
+    const repo = await repository();
+    await mkdir(repo.vault);
+    await writeFile(path.join(repo.vault, "Source licence.md"), "Ours\n");
+    await repo.git("add", "-A");
+    await repo.git("commit", "-qm", "Ours");
+    await importInto(repo, wiki.address);
+    expect(await repo.note("Source licence")).toBe("Ours\n");
+    expect(await repo.note("Source licence (2)")).toContain("Theirs");
+    expect(await repo.note("Source licence (3)")).toContain("states no licence");
+  });
+
+  /** An import of three edits that stops after the first, with the wiki to go on with. */
+  async function interrupted(last: string) {
+    const edits = [edit(1, "Paris", 1, "<p>Draft</p>"), edit(2, "Lyon", 2, "<p>Lyon</p>"), edit(1, "Paris", 3, "<p>Two</p>"), edit(1, "Paris", 4, last)];
+    let failing: Record<string, number> = { "/revision/3/html": 503 };
+    const wiki = await smallWiki({ edits, intercept: ({ path: pathname }) => {
+      const status = Object.entries(failing).find(([end]) => pathname.endsWith(end))?.[1];
+      return status === undefined ? undefined : { status, headers: { "retry-after": "999" }, body: "" };
+    } });
+    const repo = await repository();
+    await expect(importInto(repo, wiki.address)).rejects.toThrow("busy");
+    return { edits, wiki, repo, fail: (next: Record<string, number>) => { failing = next; } };
+  }
+
+  it.each([["text", "<p>Three</p>"], ["redirect", redirectTo("Lyon")]])("keeps an article off the branch until its latest %s can be read", async (_kind, last) => {
+    const { wiki, repo, fail } = await interrupted(last);
+    fail({ "/revision/4/html": 404 });
+    const result = await importInto(repo, wiki.address);
+    expect(result).toMatchObject({ written: 1, failed: 1 });
+    expect(await repo.git("log", "--format=%s", "-p")).not.toMatch(/Draft|Two/);
+    fail({});
+    expect(await importInto(repo, wiki.address)).toMatchObject({ edits: { imported: 3 } });
+    if (last.startsWith("<p>")) expect(await repo.note("Paris")).toContain("Three");
+    else expect(await readdir(repo.vault)).not.toContain("Paris.md");
+  });
+
+  it("keeps an article off the branch when the wiki deleted it halfway", async () => {
+    const { edits, wiki, repo, fail } = await interrupted("<p>Three</p>");
+    fail({});
+    // Revision numbers follow the list, so Lyon's edit has to keep its place.
+    for (const made of edits) if (made.id === 1) Object.assign(made, { title: "User:Gone" });
+    await importInto(repo, wiki.address);
+    expect(await repo.git("log", "--format=%s", "-p")).not.toContain("Draft");
+    expect(await repo.note("Lyon")).toContain("Lyon");
+  });
+
+  it("leaves an earlier text alone that was put back after the note moved", async () => {
+    const edits = [edit(1, "Paris", 1, "<p>One</p>")];
+    const wiki = await smallWiki({ edits });
+    const repo = await repository();
+    await importInto(repo, wiki.address);
+    await mkdir(path.join(repo.vault, "cities"));
+    await repo.git("mv", "vault/Paris.md", "vault/cities/Paris.md");
+    await repo.git("commit", "-qm", "Move");
+    const one = await repo.note("cities/Paris");
+    edits.push(edit(1, "Paris", 2, "<p>Two</p>"));
+    await importInto(repo, wiki.address);
+    await writeFile(path.join(repo.vault, "cities/Paris.md"), one);
+    await repo.git("commit", "-qam", "Put it back");
+    edits.push(edit(1, "Paris", 3, "<p>Three</p>"));
+    expect(await importInto(repo, wiki.address)).toMatchObject({ changedHere: 1, edits: { imported: 0 } });
+    expect(await repo.note("cities/Paris")).toBe(one);
+  });
+
+  it("reports what changed or went here, though the wiki has nothing new for it", async () => {
+    const edits = [edit(1, "Paris", 1, "<p>One</p>"), edit(2, "Lyon", 1, "<p>L</p>"), edit(3, "Nice", 1, "<p>N</p>")];
+    const wiki = await smallWiki({ edits });
+    const repo = await repository();
+    await importInto(repo, wiki.address);
+    await writeFile(path.join(repo.vault, "Paris.md"), (await repo.note("Paris")).replace("One", "Ours"));
+    await rm(path.join(repo.vault, "Lyon.md"));
+    await repo.git("commit", "-qam", "Ours");
+    edits.push(edit(3, "Nice", 5, "<p>N2</p>"));
+    const result = await importInto(repo, wiki.address);
+    expect(result).toMatchObject({ changedHere: 2, withheld: 0, existing: 0, updated: 1 });
+    expect(await readFile(result!.report, "utf8")).toMatch(/## Changed here\n\n.+\n\n- Paris\n- Lyon, deleted here\n/);
+    edits.push(edit(1, "Paris", 6, "<p>Theirs</p>"));
+    const next = await importInto(repo, wiki.address);
+    expect(next).toMatchObject({ changedHere: 2, withheld: 1 });
+    expect(await readFile(next!.report, "utf8")).toContain("- Paris, with 1 newer edit on the wiki\n");
+  });
+
+  it("finishes only on the branch it started on", async () => {
+    const wiki = await smallWiki({ edits: [edit(1, "Paris", 1, "<p>One</p>")] });
+    const repo = await repository();
+    await repo.git("commit", "-q", "--allow-empty", "-m", "Start");
+    const start = await repo.git("rev-parse", "HEAD");
+    await repo.git("switch", "-qc", "migration");
+    await expect(importInto(repo, wiki.address, { accept: async () => { await repo.git("switch", "-q", "main"); return true; } })).rejects.toThrow(/migration/);
+    expect(await repo.git("rev-parse", "main", "migration")).toBe(`${start}\n${start}`);
+    await repo.git("switch", "-q", "migration");
+    wiki.requests.length = 0;
+    expect(await importInto(repo, wiki.address)).toMatchObject({ edits: { imported: 1 } });
+    expect(wiki.requests.map((request) => request.path)).not.toContain("/rest.php/v1/revision/1/html");
+    expect(await repo.git("rev-parse", "main")).toBe(start);
+  });
+});
+
+describe("reruns", () => {
+  it("bring everything to a second vault in the same repository", async () => {
+    const edits = [edit(1, "Paris", 1, "<p>One</p>"), edit(2, "City", 2, redirectTo("Paris"))];
+    const wiki = await smallWiki({ edits });
+    const repo = await repository();
+    const second = path.join(repo.root, "second");
+    await importInto(repo, wiki.address);
+    expect(await importInto(repo, wiki.address, { vault: second })).toMatchObject({ written: 1, edits: { imported: 2 } });
+    expect(await readFile(path.join(second, "Paris.md"), "utf8")).toBe(await repo.note("Paris"));
+    for (const vault of [repo.vault, second]) expect(await importInto(repo, wiki.address, { vault })).toMatchObject({ existing: 1, changedHere: 0, edits: { imported: 0 } });
+  });
+
+  it("move a redirect's name to the note it leads to now, through other redirects too", async () => {
+    const edits = [edit(1, "Lyon", 1, "<p>L</p>"), edit(2, "Paris", 1, "<p>P</p>"), edit(3, "Capital", 2, redirectTo("Lyon")), edit(4, "Main city", 2, redirectTo("Capital"))];
+    const wiki = await smallWiki({ edits });
+    const repo = await repository();
+    await importInto(repo, wiki.address);
+    expect(await repo.note("Lyon")).toContain('aliases:\n  - "Capital"\n  - "Main city"\n');
+    edits.push(edit(3, "Capital", 5, redirectTo("Paris"), { user: "Grace" }));
+    await importInto(repo, wiki.address);
+    expect(await repo.note("Lyon")).not.toContain("aliases");
+    expect(await repo.note("Paris")).toContain('aliases:\n  - "Capital"\n  - "Main city"\n');
+    expect(await repo.git("log", "-1", "--format=%an", "--", "vault/Lyon.md")).toBe("Grace");
+  });
+
+  it("link no category that lost its last article, from notes nobody edited either", async () => {
+    const rare = '<link rel="mw:PageProp/Category" href="./Category:Rare_things">';
+    const link = '<a rel="mw:WikiLink" href="./Category:Rare_things">rare</a>';
+    const edits = [edit(1, "Paris", 1, `<p>${link}</p>${rare}`), edit(2, "Lyon", 1, `<p>${link}</p><table><tbody><tr><td colspan="2">${link}</td></tr></tbody></table>`)];
+    const wiki = await smallWiki({ edits });
+    const repo = await repository();
+    await importInto(repo, wiki.address);
+    expect(await repo.note("Lyon")).toContain("](../tags/rare-things/)");
+    edits.push(edit(1, "Paris", 5, `<p>${link}</p>`));
+    await importInto(repo, wiki.address);
+    for (const name of ["Paris", "Lyon"]) {
+      expect(await repo.note(name)).not.toContain("tags/rare");
+      expect(await repo.note(name)).toContain("[rare](https://small.example/wiki/Category:Rare_things)");
+    }
+    expect(await repo.note("Lyon")).toContain('<a href="https://small.example/wiki/Category:Rare_things">');
+    expect(await importInto(repo, wiki.address)).toMatchObject({ existing: 2, changedHere: 0, edits: { imported: 0 } });
+  });
+
+  it("keep another import's progress when the offer is declined", async () => {
+    const edits = [1, 2, 3].map((n) => edit(1, "Paris", n, `<p>${n}</p>`)).concat(edit(2, "Secret", 1, "<p>S</p>"));
+    let down = true;
+    const wiki = await smallWiki({ edits, intercept: ({ path: pathname }) => (down && pathname.endsWith("/revision/2/html")
+      ? { status: 503, headers: { "retry-after": "999" }, body: "" } : undefined) });
+    const repo = await repository();
+    await expect(importInto(repo, wiki.address)).rejects.toThrow("busy");
+    down = false;
+    const mapping = path.join((await repository()).root, "mapping.yaml");
+    await writeFile(mapping, "hold: [Secret]\n");
+    expect(await importInto(repo, wiki.address, { mapping, accept: async () => false })).toBeUndefined();
+    wiki.requests.length = 0;
+    await importInto(repo, wiki.address);
+    expect(wiki.requests.map((request) => request.path)).not.toContain("/rest.php/v1/revision/1/html");
   });
 });
 

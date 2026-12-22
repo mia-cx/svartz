@@ -92,6 +92,10 @@ const CASES: Record<string, { html: string; markdown: string }> = {
     html: `<ul class="gallery" typeof="mw:Extension/gallery"><li class="gallerycaption">Views</li><li class="gallerybox"><div class="thumb"><span typeof="mw:File">${file("a.png", 120)}</span></div><div class="gallerytext"><b>One</b><br>first</div></li></ul>`,
     markdown: "> [!gallery] Views\n>\n> ![One first](https://files.example/a.png)\n",
   },
+  "a gallery caption that's only a number, which would read as an image's size": {
+    html: `<ul class="gallery">${["2025", "300x200"].map((caption) => `<li class="gallerybox">${file("a.png", 120)}<div class="gallerytext">${caption}</div></li>`).join("")}</ul>`,
+    markdown: "> [!gallery]\n>\n> ![2025\u2060](https://files.example/a.png)\n>\n> ![300x200\u2060](https://files.example/a.png)\n",
+  },
   "sound": {
     html: '<p><span typeof="mw:File"><span><audio controls=""><source src="//files.example/a.ogg"></audio></span></span></p>',
     markdown: '<audio src="https://files.example/a.ogg" controls></audio>\n',

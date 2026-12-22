@@ -1,18 +1,19 @@
 /** The import from start to finish: read the wiki's contents, plan the vault, ask, then convert and write. */
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { isRevisionFailure, revisionReader } from "./articles";
 import { openWiki, readContents, readHistory, revisionAddress, type Licence } from "./client";
 import { linkCategories, type ConvertedArticle } from "./convert";
+import { withoutAddresses } from "./credit";
 import { VaultWriteFailed, WikiRequestFailed, type ImportError } from "./errors";
 import { recogniseHeld } from "./held";
 import { importHistory } from "./history";
 import { EMPTY_MAPPING, readMapping, resolveMapping } from "./mapping";
-import { findImported, isNoteFile, noteTitle, writeNote } from "./notes";
+import { findImported, isNoteFile, noteTitle, tagsOf, writeNote } from "./notes";
 import { LICENCE_NOTE, planVault, REPORT_NOTE, type Note, type Plan } from "./plan";
 import { writeLicence, writeReport, type HistoryCounts, type ReportInput } from "./report";
-import { openRepository, overlook } from "./repository";
+import { findRepository, isTracked, overlook, requireClean } from "./repository";
 
 /** What an import is about to bring over, for the person who decides whether it may. */
 export interface ImportOffer {
@@ -52,8 +53,10 @@ export interface ImportResult {
   readonly updated: number;
   /** Articles that were in the vault already, and stay as they were. */
   readonly existing: number;
-  /** Articles whose notes changed here since the last import, so newer edits stayed on the wiki. */
+  /** Articles whose notes changed or went here since the last import, and were left as they are. */
   readonly changedHere: number;
+  /** Newer edits to those, which stayed on the wiki. */
+  readonly withheld: number;
   /** Held articles whose edits an earlier import brought over, before they were held. */
   readonly heldHere: number;
   /** Articles that didn't come over because a note that isn't from this wiki has their name. */
@@ -124,50 +127,56 @@ const writeOwnNote = (vault: string, name: string, last: string | undefined, con
 export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportResult | undefined, ImportError> =>
   Effect.gen(function* () {
     // A repository that isn't ready shouldn't cost the wiki a request.
-    const repository = options.history ? yield* openRepository(options.vault) : undefined;
+    const repository = yield* findRepository(options.vault);
+    const target = options.history ? yield* requireClean(repository, options.vault) : undefined;
     const only = options.only ?? [];
     const written = options.mapping === undefined ? EMPTY_MAPPING : yield* readMapping(options.mapping);
     const wiki = yield* openWiki(options.address);
     const mapping = yield* resolveMapping(wiki, written);
     const contents = yield* readContents(wiki, only);
     const date = new Date().toISOString().slice(0, 10);
+    const history = yield* readHistory(wiki, contents, only.length > 0);
+    const held = recogniseHeld(mapping.heldNames);
+    const clean = (text: string) => withoutAddresses(text, history.addresses);
     const accept = (plan: Plan, edits?: number) => Effect.promise(() => options.accept({
       wiki: wiki.name, licence: wiki.licence, articles: plan.notes.length, held: plan.held.length, skipped: plan.skipped.length, edits,
     }));
 
     const finish = (outcome: Omit<ReportInput, "wiki" | "date"> & { readonly updated?: readonly Note[] }) =>
       Effect.gen(function* () {
-        const own = findImported(wiki, yield* readNotes(options.vault)).own;
-        const report = yield* writeOwnNote(options.vault, REPORT_NOTE, own.get(REPORT_NOTE), writeReport({ wiki, date, ...outcome }));
-        // It names what's held, so it stays out of git unless somebody means it to go there.
+        const own = findImported(wiki, yield* readNotes(options.vault)).own.get(REPORT_NOTE) ?? [];
+        // It names what's held, so it goes where git doesn't have a file yet, and stays out of git from there on.
+        const last = repository ? yield* Effect.findFirst(own, (file) => isTracked(repository, file).pipe(Effect.map((tracked) => !tracked)))
+          .pipe(Effect.map(Option.getOrUndefined)) : own[0];
+        const report = yield* writeOwnNote(options.vault, REPORT_NOTE, last, clean(writeReport({ wiki, date, ...outcome })));
         if (repository) yield* overlook(repository, report);
         const result: ImportResult = {
           written: outcome.written.length, updated: outcome.updated?.length ?? 0, existing: outcome.existing.length,
-          changedHere: outcome.changedHere?.length ?? 0, heldHere: outcome.heldHere?.length ?? 0, nameTaken: outcome.nameTaken.length, held: outcome.plan.held.length,
+          changedHere: outcome.changedHere?.length ?? 0, withheld: (outcome.changedHere ?? []).reduce((sum, { withheld }) => sum + withheld, 0), heldHere: outcome.heldHere?.length ?? 0, nameTaken: outcome.nameTaken.length, held: outcome.plan.held.length,
           skipped: outcome.plan.skipped.length, failed: outcome.failed.length, edits: outcome.history, report: path.join(options.vault, report),
         };
         return result;
       });
 
-    if (repository) {
-      const outcome = yield* importHistory({ wiki, contents, mapping, repository, only, date, accept, onEdit: options.onArticle });
+    if (target) {
+      const outcome = yield* importHistory({
+        wiki, contents, mapping, history, held, clean, repository: target, only, date, accept, onEdit: options.onArticle,
+      });
       return outcome && (yield* finish({ ...outcome, history: outcome.counts }));
     }
 
-    const imported = findImported(wiki, yield* readNotes(options.vault));
-    const held = recogniseHeld(mapping.heldNames);
-    const plan = planVault(wiki, contents, mapping, imported, held, only.length > 0);
+    const present = yield* readNotes(options.vault);
+    const imported = findImported(wiki, present);
+    const plan = planVault({ wiki, contents, mapping, imported, held, isPartial: only.length > 0, clean });
     if (!(yield* accept(plan))) return undefined;
 
-    // Only the names of people without an account matter here: an article may quote one.
-    const { addresses } = yield* readHistory(wiki, contents, only.length > 0);
-    const read = revisionReader({ wiki, plan, hiddenCategories: new Set(contents.hiddenCategories), held, addresses });
+    const read = revisionReader({ wiki, plan, history, held, clean, hiddenCategories: new Set(contents.hiddenCategories) });
     const converted: { note: Note; article: ConvertedArticle }[] = [];
     const existing: Note[] = [];
     const nameTaken: Note[] = [];
     const failed: { note: Note; reason: string }[] = [];
     for (const [index, note] of plan.notes.entries()) {
-      if (imported.fileOf(note.page) !== undefined) {
+      if (imported.fileOf({ id: note.page.id, title: note.wikiTitle }) !== undefined) {
         existing.push(note);
         continue;
       }
@@ -175,7 +184,7 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
         nameTaken.push(note);
         continue;
       }
-      options.onArticle?.(note.page.title, index, plan.notes.length);
+      options.onArticle?.(note.title, index, plan.notes.length);
       if (note.page.contentModel !== "wikitext") {
         failed.push({ note, reason: `it holds ${note.page.contentModel}, not an article` });
         continue;
@@ -194,10 +203,10 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
       title: noteTitle(note), aliases: note.aliases, tags: article.tags, from: revisionAddress(wiki, note.page.id, note.page.revision),
       body: linkCategories(article.markdown, note, wiki, tags),
     });
-    const tagsOf = (articles: typeof converted) => new Set([...imported.tags, ...articles.flatMap(({ article }) => article.tags)]);
+    const tagsWith = (articles: typeof converted) => new Set([...tagsOf(present), ...articles.flatMap(({ article }) => article.tags)]);
     const arrived: typeof converted = [];
     for (const each of converted) {
-      yield* writeNew(path.join(options.vault, each.note.file), textOf(each, tagsOf(converted))).pipe(
+      yield* writeNew(path.join(options.vault, each.note.file), textOf(each, tagsWith(converted))).pipe(
         Effect.map(() => arrived.push(each)),
         Effect.catchAll((error) => {
           if (!PATH_PROBLEMS.has(error.code ?? "")) return Effect.fail(error);
@@ -208,7 +217,7 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
     // A note that couldn't be written may have been the only one with its tag, whose page a static build then misses.
     for (const each of arrived.length < converted.length ? arrived : []) {
       const file = path.join(options.vault, each.note.file);
-      yield* Effect.tryPromise({ try: () => writeFile(file, textOf(each, tagsOf(arrived))), catch: failedWrite(file) });
+      yield* Effect.tryPromise({ try: () => writeFile(file, textOf(each, tagsWith(arrived))), catch: failedWrite(file) });
     }
 
     if (!imported.own.has(LICENCE_NOTE)) yield* writeOwnNote(options.vault, LICENCE_NOTE, undefined, writeLicence(wiki, date, false));

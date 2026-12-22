@@ -18,6 +18,16 @@ export interface HistoryCounts {
   readonly hidden: number;
   /** Edits credited without what they changed, because the wiki didn't deliver it or it couldn't be converted. */
   readonly unread: number;
+  /** Edit summaries left out because they may name something held or an address. */
+  readonly withheldSummaries: number;
+}
+
+/** An article whose note changed in the vault since it was imported. */
+export interface LocalChange {
+  readonly title: string;
+  readonly isDeleted: boolean;
+  /** How many newer edits the wiki has, which stayed there. */
+  readonly withheld: number;
 }
 
 export interface ReportInput {
@@ -27,8 +37,8 @@ export interface ReportInput {
   readonly written: readonly Note[];
   readonly existing: readonly Note[];
   readonly nameTaken: readonly Note[];
-  /** Articles whose notes changed here since the last import, so newer edits stayed away. */
-  readonly changedHere?: readonly string[];
+  /** Articles whose notes changed here since the last import. */
+  readonly changedHere?: readonly LocalChange[];
   /** Held articles whose edits are in the repository from before they were held. */
   readonly heldHere?: readonly string[];
   readonly history?: HistoryCounts;
@@ -63,10 +73,12 @@ export function writeReport({ wiki, plan, date, written, existing, nameTaken, ch
   };
 
   section("Not imported", "The wiki didn't deliver these, or they couldn't be converted. Import again to retry them.",
-    failed.map(({ note, reason }) => `${escape(note.page.title)}: ${escape(reason)}`));
+    failed.map(({ note, reason }) => `${escape(note.title)}: ${escape(reason)}`));
   section("Name taken", "These didn't come over: a note that isn't from this wiki has their name. Rename the note and import again.",
-    nameTaken.map((note) => `${escape(note.page.title)}: ${link(note)}`));
-  section("Changed here", "These changed in the vault since they were imported, so newer edits on the wiki stayed there.", changedHere.map(escape));
+    nameTaken.map((note) => `${escape(note.title)}: ${link(note)}`));
+  section("Changed here", "These changed in the vault since they were imported, and were left as they are.",
+    changedHere.map(({ title, isDeleted, withheld }) =>
+      `${escape(title)}${isDeleted ? ", deleted here" : ""}${withheld > 0 ? `, with ${count(withheld, "newer edit")} on the wiki` : ""}`));
   section("Held, but here already", "An earlier import brought these over, and git keeps every version. To take them out, start again in a new repository.",
     heldHere.map(escape));
   // A partial import may link to something held that it didn't ask for.
@@ -79,7 +91,7 @@ export function writeReport({ wiki, plan, date, written, existing, nameTaken, ch
   section("Skipped", "The mapping file leaves these out.", plan.skipped.map(escape));
   section("Already in the vault", "These were here before, and were left as they are.", existing.map(link));
   section("Renamed", "A file can't have the article's name, or another note had it. The old name still finds the note.",
-    plan.renamed.map((note) => `${escape(note.page.title)} is now ${link(note)}`));
+    plan.renamed.map((note) => `${escape(note.title)} is now ${link(note)}`));
   section("Empty articles", "The wiki has nothing in these.", written.filter((note) => note.page.empty).map(link));
   section("Redirects left out", "They lead to no imported article.",
     plan.deadRedirects.map(({ from, to }) => `${escape(from)} → ${escape(to)}`));
@@ -99,7 +111,8 @@ export function writeReport({ wiki, plan, date, written, existing, nameTaken, ch
     ? ` They came with ${count(history.imported, "edit")}: ${history.imported - history.anonymous} by ${people}, and ${history.anonymous} made without an account.`
     : ` They came with ${count(history.imported, "edit")} by ${people}.`) +
     `${history.hidden > 0 ? ` The wiki hides ${count(history.hidden, "edit")}, which stayed there.` : ""}` +
-    `${history.unread > 0 ? ` ${count(history.unread, "edit")} couldn't be read, so only the author is credited.` : ""}`;
+    `${history.unread > 0 ? ` ${count(history.unread, "edit")} couldn't be read, so only the author is credited.` : ""}` +
+    `${history.withheldSummaries > 0 ? ` ${count(history.withheldSummaries, "edit summary was", "edit summaries were")} left out, because they may name something held or an address.` : ""}`;
   const summary = `${count(written.length, "article")} imported from [${escape(wiki.name)}](${articleAddress(wiki, wiki.mainPage)}) on ${date}.${edits ?? ""}`;
   return `${frontmatter({ title: REPORT_NOTE, private: true, [ORIGIN_FIELD]: wikiOrigin(wiki) })}\n${[summary, ...sections].join("\n\n")}\n`;
 }

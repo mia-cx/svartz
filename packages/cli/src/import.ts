@@ -75,7 +75,8 @@ export async function importCommand(address: string, flags: ImportFlags): Promis
   }
   if (result.existing > 0) console.log(`${count(result.existing, "note")} already there, left unchanged.`);
   if (result.changedHere > 0) {
-    console.error(`${count(result.changedHere, "article")} changed here since the last import, so newer edits stayed on the wiki.`);
+    console.error(`${count(result.changedHere, "article")} changed here since the last import, left unchanged.` +
+      (result.withheld > 0 ? ` ${count(result.withheld, "newer edit")} stayed on the wiki.` : ""));
   }
   if (result.heldHere > 0) {
     console.error(`${count(result.heldHere, "held article")} came over in an earlier import, so the repository still has it. See the report.`);

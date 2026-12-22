@@ -111,6 +111,8 @@ export interface SmallWiki {
   articlePath?: string;
   /** Other pages by title, such as templates. */
   pages?: Record<string, string>;
+  /** Pages in other namespaces with their edits, which are in no listing of articles. */
+  elsewhere?: Edit[];
   /** Answers a request before the wiki does. */
   intercept?: (request: Request) => Answer | undefined;
 }
@@ -124,14 +126,15 @@ const normalise = (title: string) => {
 };
 
 /** A wiki laid out as wiki.gg's are, with its API at the root. It lists two pages at a time, so listings continue. */
-export const smallWiki = ({ articles = {}, redirects: fixedRedirects = {}, edits, files = [], rights, hiddenCategories = [], articlePath = "/wiki/$1", namesApi, pages = {}, intercept }: SmallWiki): Promise<TestWiki> => {
+export const smallWiki = ({ articles = {}, redirects: fixedRedirects = {}, edits, files = [], rights, hiddenCategories = [], articlePath = "/wiki/$1", namesApi, pages = {}, elsewhere = [], intercept }: SmallWiki): Promise<TestWiki> => {
   const document = (body: string): Answer => ({ body: `<!DOCTYPE html><html><head></head><body>${body}</body></html>` });
   const namespaceOf = (title: string) => (title.startsWith("Guide:") ? 110 : title.startsWith("File:") ? 6 : title.startsWith("User:") ? 2 : 0);
   /** The wiki as it is now. A revision's id is its place in the list of edits. */
   const current = () => {
-    const revisions = edits ?? Object.entries(articles).map(([title, html], index): Edit =>
+    const own = edits ?? Object.entries(articles).map(([title, html], index): Edit =>
       ({ id: index + 1, title, html, at: "2026-01-01T00:00:00Z", user: "Ada" }));
-    const latest = new Map(revisions.map((edit, index) => [edit.id, { ...edit, revision: index + 1 }]));
+    const revisions = [...own, ...elsewhere];
+    const latest = new Map(own.map((edit, index) => [edit.id, { ...edit, revision: index + 1 }]));
     const redirects = { ...fixedRedirects };
     for (const { title, html } of latest.values()) {
       const target = redirectTarget(html);
@@ -162,13 +165,16 @@ export const smallWiki = ({ articles = {}, redirects: fixedRedirects = {}, edits
         },
         rightsinfo: rights ?? { text: "", url: "" },
         namespaces: Object.fromEntries([
-          { id: 0, name: "", content: true }, { id: 2, name: "User", content: false }, { id: 6, name: "File", content: false },
+          { id: -1, name: "Special", content: false }, { id: 0, name: "", content: true }, { id: 1, name: "Talk", content: false }, { id: 2, name: "User", content: false }, { id: 6, name: "File", content: false },
           { id: 10, name: "Template", content: false }, { id: 14, name: "Category", content: false }, { id: 110, name: "Guide", content: true },
         ].map((namespace) => [namespace.id, namespace])),
       } });
     }
     if (query.get("list") === "allcategories") {
-      return json({ query: { allcategories: hiddenCategories.map((category) => ({ category, hidden: true })) } });
+      return json({ query: { allcategories: [
+        ...hiddenCategories.map((category) => ({ category, hidden: true })),
+        ...new Set(revisions.flatMap(({ html }) => [...html.matchAll(/\.\/Category:([^"#]+)/g)].map((match) => match[1]!.replaceAll("_", " ")))),
+      ].map((category) => (typeof category === "string" ? { category } : category)) } });
     }
     const described = ({ at, user, summary = "", anon, temp, hides = [] }: Edit, index: number) => ({
       revid: index + 1, timestamp: at,
@@ -201,6 +207,8 @@ export const smallWiki = ({ articles = {}, redirects: fixedRedirects = {}, edits
         return { pageid: own[0]?.edit.id, title, revisions: own.map(({ edit, index }) => described(edit, index)) };
       }) } });
     }
+    const wanted = query.get("rdnamespace")?.split("|").map(Number);
+    const inAsked = (title: string) => wanted === undefined || wanted.includes(namespaceOf(title));
     const followed = new Map<string, string>();
     const ends = asked.map(normalise).map((title) => {
       let end = title;
@@ -214,7 +222,7 @@ export const smallWiki = ({ articles = {}, redirects: fixedRedirects = {}, edits
         const article = found.find((candidate) => candidate.title === title);
         const exists = article ?? (title in redirects || files.includes(title.replace(/^File:/, "")) ? {} : { missing: true });
         // Like MediaWiki, only those that lead straight here.
-        return { ns: namespaceOf(title), title, ...exists, redirects: Object.keys(redirects).filter((from) => redirects[from] === title).map((from) => ({ title: from })) };
+        return { ns: namespaceOf(title), title, ...exists, redirects: Object.keys(redirects).filter((from) => redirects[from] === title && inAsked(from)).map((from) => ({ title: from })) };
       }),
     } });
   });

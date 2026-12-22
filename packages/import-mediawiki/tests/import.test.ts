@@ -301,6 +301,13 @@ describe("requests", () => {
   });
 });
 
+it("keeps a file whose name ends in a held one's", async () => {
+  const image = (name: string) => `<p><img src="//files.example/thumb/a/ab/${name}/250px-${name}" width="20"></p>`;
+  const wiki = await smallWiki({ files: ["Map.png"], articles: { One: `${image("New_Map.png")}${image("Map.png")}<p>See Map.png, not Map.png.webp.</p>` } });
+  const { note } = await run(wiki.address, { mappingFile: "hold: [File:Map.png]\n" });
+  expect(await note("One")).toContain("\n![](https://files.example/thumb/a/ab/New_Map.png/250px-New_Map.png)\n\nSee held file, not Map.png.webp.\n");
+});
+
 it("reports a link in a gallery's caption, which alt text can't hold", async () => {
   const wiki = await smallWiki({ articles: {
     One: '<ul class="gallery"><li class="gallerybox"><img src="//files.example/a.png" width="120"><div class="gallerytext">By <a rel="mw:WikiLink" href="./One">one</a></div></li></ul>',
