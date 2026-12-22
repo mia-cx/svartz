@@ -58,7 +58,7 @@ describe("uploading", () => {
     expect((await site.upload(bytes, ada, { media: BLOG_MEDIA })).status).toBe(200);
     expect(await served(BLOG_MEDIA)).toBe(200);
 
-    await site.bucket.delete(name);
+    await site.bucket.delete((await site.keys(name)));
     expect(await served(MEDIA)).toBe(404);
     expect((await site.upload(bytes, ada)).status).toBe(200);
     expect(await served(MEDIA)).toBe(200);

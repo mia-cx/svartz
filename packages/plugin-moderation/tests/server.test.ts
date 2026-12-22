@@ -734,12 +734,13 @@ describe("a report about an upload", () => {
   it("lists the rest of the queue beside a report of a kind it doesn't know, as after a rollback", async () => {
     const { db, site, ada, alan } = await withUpload();
     await report(site, ada, { kind: "page", id: "garden" });
-    await fileReport(db, { vault: "notes", target: { kind: "hologram" as "page", id: "x" }, reason: "From a newer version.", reporter: "someone" });
+    await fileReport(db, { vault: "notes", target: { kind: "constructor" as "page", id: "x" }, reason: "From a newer version.", reporter: "someone" });
 
     const html = (await panel(site, alan))!;
 
     expect(html).toContain("Couldn't show what this report is about.");
     expect(html).toContain("From a newer version.");
+    expect(html).toContain('<span class="sv-moderation-kind">Other</span>');
     expect(html).toContain('href="/notes/garden/"');
   });
 

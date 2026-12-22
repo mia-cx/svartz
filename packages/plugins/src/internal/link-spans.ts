@@ -67,8 +67,13 @@ export function mediaNames(markdown: string): Set<string> {
     const media = parseMediaReference(reference);
     if (media) names.add(media.name);
   };
-  visit(markdownParser.parse(mediaEmbeds(markdown)), (node) => {
-    if (node.type === "image" || node.type === "link" || node.type === "definition") add(node.url);
+  const tree = markdownParser.parse(mediaEmbeds(markdown));
+  const definitions = new Map<string, string>();
+  // The first definition of a name counts, and one nobody uses shows nothing.
+  visit(tree, "definition", ({ identifier, url }) => void (definitions.has(identifier) || definitions.set(identifier, url)));
+  visit(tree, (node) => {
+    if (node.type === "image" || node.type === "link") add(node.url);
+    if (node.type === "imageReference" || node.type === "linkReference") add(definitions.get(node.identifier) ?? "");
     // A tag's attribute, quoted or not, ends its value at a quote, a space or the tag's end.
     if (node.type === "html") for (const [reference] of node.value.matchAll(/\bmedia:[^\s"'<>]+/g)) add(reference);
   });

@@ -119,10 +119,12 @@ describe("a note that names uploads", () => {
       "draft.md": `---\ndraft: true\n---\n![A mural](media:${IMAGE}.png)\n`,
       "tour.md": "![[mural]]\n",
       "raw.md": `<img src="media:${IMAGE}.png">\n`,
+      "leftover.md": `The mural went.\n\n[photo]: media:${PDF}.pdf\n`,
+      "reference.md": `![A mural][photo]\n\n[photo]: media:${IMAGE}.png\n[photo]: media:${PDF}.pdf\n`,
       "help.md": `Write \`![A mural](media:${IMAGE}.png)\`.\n`,
     });
 
-    expect(ctx.compiler!.serverData.get("media")).toEqual({ uses: { [`${IMAGE}.png`]: ["deep/er/field", "mural", "raw", "tour"], [`${PDF}.pdf`]: ["deep/er/field"] } });
+    expect(ctx.compiler!.serverData.get("media")).toEqual({ uses: { [`${IMAGE}.png`]: ["deep/er/field", "mural", "raw", "reference", "tour"], [`${PDF}.pdf`]: ["deep/er/field"] } });
   });
 
   it("doesn't tell that a protected page shows a file, even when a public page embeds it", async () => {

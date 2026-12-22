@@ -67,7 +67,10 @@ export async function startSite() {
   const upload = (bytes: Uint8Array, cookie: string, { hash = sha256(bytes), headers = {} as Record<string, string>, media = MEDIA } = {}) =>
     fetch(`${media}/${hash}/`, { method: "PUT", headers: { cookie, origin: ORIGIN, "content-length": String(bytes.byteLength), ...headers }, body: bytes });
 
-  const stored = async (among = bucket) => (await among.list()).objects.map(({ key }) => key);
+  /** The names of the files a bucket holds, one for each copy: a key is a file's name and the copy's own id. */
+  const stored = async (among = bucket) => (await among.list()).objects.map(({ key }) => key.split("/")[0]!);
+  /** The keys of `name`'s copies in the wiki's bucket. */
+  const keys = async (name: string) => (await bucket.list({ prefix: name })).objects.map(({ key }) => key);
   const blogBucket = await miniflare.getR2Bucket("BLOG_MEDIA");
 
   /** Let `login`'s account hold `permission` on the wiki, as an admin grants it on the dashboard. */
@@ -81,5 +84,5 @@ export async function startSite() {
   /** The audit log's entries about uploads, oldest first. */
   const audited = async () => (await db.prepare("SELECT actor_handle AS by, action, target FROM auth_audit WHERE action LIKE 'media:%' ORDER BY id").all()).results;
 
-  return { fetch, signIn, upload, stored, grant, post, audited, blogBucket, db, bucket: bucket as unknown as Bucket, dispose: () => miniflare.dispose() };
+  return { fetch, signIn, upload, stored, keys, grant, post, audited, blogBucket, db, bucket: bucket as unknown as Bucket, dispose: () => miniflare.dispose() };
 }

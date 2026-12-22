@@ -54,7 +54,7 @@ export interface UploadedFile {
   /** The id of the account that uploaded it. */
   readonly uploader: string;
   readonly removed: boolean;
-  /** Whether it was removed but this vault's bucket still holds its bytes. */
+  /** Whether it was removed but a bucket still holds its bytes. */
   readonly pending: boolean;
   /** The slugs of the published pages that show it. */
   readonly pages: readonly string[];
@@ -67,7 +67,7 @@ export interface MediaProvides {
 }
 
 const MINUTE_SECONDS = 60;
-/** How often one Worker looks for bytes a takedown left behind. */
+/** How often one Worker looks for bytes that are due to be deleted. */
 const SWEEP_INTERVAL_MS = 60_000;
 /** Most bytes of a form post taken: a few paths fit many times over. */
 const MAX_FORM_BYTES = 16 * 1024;
@@ -87,7 +87,7 @@ async function storageFor({ env }: ServerContext, { bucket: { env: name } }: Med
   const bucket = env[name] as Bucket | undefined;
   if (!bucket) return failure(503, "misconfigured", `Bind an R2 bucket as ${name}.`);
   await migrate(database);
-  return { database, bucket };
+  return { database, bucket, bucketName: name };
 }
 
 /** The signed-in account behind a write from this site that holds `permission` on the vault, or the refusal. `act` ends "can't …". */
@@ -130,7 +130,9 @@ async function moderate(request: Request, context: ServerContext, options: Media
   const url = new URL(request.url);
   const to = (field: string) => sameSitePath(String(form?.get(field) ?? ""), url);
   const file = parseMediaName(name);
-  const result = file ? await (verb === "remove" ? takeDown : allow)(storage, context.vault.id, file.hash, account) : "missing";
+  const result = file ? await (verb === "remove"
+    ? takeDown(storage.database, context.env, context.vault.id, file.hash, account)
+    : allow(storage.database, context.vault.id, file.hash, account)) : "missing";
   if (result === "missing") return failure(404, "not_found", "The site has no such file.");
   const home = `${context.base.slice(0, -"/_svartz/media".length)}/`;
   const location = (result === "pending" ? to("pendingTo") : undefined) ?? to("returnTo") ?? home;
@@ -143,11 +145,11 @@ const FILE_PATH = /^\/([^/]+)\/(?:(remove|allow)\/)?$/;
 /** The `media` server module: `server: { module, options }` with {@link MediaServerOptions} and the build's {@link MediaData}. */
 const mediaServer: ServerModuleFactory<MediaServerOptions, MediaData | undefined> = (options, data) => {
   let lastSweep = 0;
-  /** Delete what a takedown left in this vault's bucket, after the answer: at most once a minute, or `now`. */
+  /** Delete what takedowns and failed uploads left behind, after the answer: at most once a minute, or `now`. */
   const sweepLater = (context: ServerContext, storage: MediaStorage, now = false) => {
     if (!now && Date.now() - lastSweep < SWEEP_INTERVAL_MS) return;
     lastSweep = Date.now();
-    context.waitUntil(sweep(storage, context.vault.id));
+    context.waitUntil(sweep(storage.database, context.env));
   };
 
   const provides: MediaProvides = {
@@ -155,7 +157,7 @@ const mediaServer: ServerModuleFactory<MediaServerOptions, MediaData | undefined
       const storage = await storageFor(context, options);
       if (storage instanceof Response) throw new Error("[svartz:media] a binding is missing");
       const asked = names.flatMap((name) => parseMediaName(name) ?? []);
-      const known = await findFiles(storage.database, asked.map(({ hash }) => hash), context.vault.id);
+      const known = await findFiles(storage.database, asked.map(({ hash }) => hash));
       return new Map(asked.flatMap(({ name, hash, extension, kind }) => {
         const file = known.get(hash);
         if (file?.extension !== extension) return [];

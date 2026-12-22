@@ -5,7 +5,7 @@
 import { MEDIA_TYPES, mediaReference, type MediaKind } from "@svartz/plugins/media";
 import { identify } from "./identify";
 import { MEGABYTE, type KindLimits } from "./limits";
-import { findFile, forgetPurges, migrate, nextGeneration, recordFile, type Database, type StoredFile } from "./store";
+import { abandonCopy, claimCopy, findFile, forgetDeletions, migrate, reserveCopy, type Copy, type Database, type StoredFile } from "./store";
 
 /** The slice of Cloudflare's `R2Bucket` the plugin uses. */
 export interface Bucket {
@@ -20,6 +20,8 @@ export interface Bucket {
 export interface MediaStorage {
   readonly database: Database;
   readonly bucket: Bucket;
+  /** The name `bucket` is bound as, such as `MEDIA`, which tells the site's buckets apart. */
+  readonly bucketName: string;
 }
 
 /** A file to store. */
@@ -74,14 +76,7 @@ const PLURALS = { image: "images", video: "videos", file: "PDFs" } as const sati
 
 export const fileName = ({ hash, extension }: Pick<StoredFile, "hash" | "extension">): string => `${hash}.${extension}`;
 
-/**
- * Where a file's bytes are in R2: its name, and once it has been taken down, how many times. A copy that a slow or
- * failed deletion left behind is then never the one a later upload is served from, nor the other way round.
- */
-export const objectKey = ({ generation, ...file }: Pick<StoredFile, "hash" | "extension" | "generation">): string =>
-  `${fileName(file)}${generation > 0 ? `.${generation}` : ""}`;
-
-function mediaOf(file: StoredFile): Media {
+function mediaOf(file: Omit<StoredFile, "removed" | "key">): Media {
   const name = fileName(file);
   return { reference: mediaReference({ name, size: file.size }), name, type: MEDIA_TYPES[file.extension].type, bytes: file.bytes, ...file.size };
 }
@@ -136,20 +131,19 @@ async function putStream(FixedLengthStream: FixedLength, put: (body: ReadableStr
 /**
  * Store `upload` in `storage`, once per bucket however often it's sent. Everything is checked against the bytes: the
  * type is read from them, and R2 refuses any that don't hash to `upload.hash`. Permission is the caller's to check. The
- * bytes go to R2 before the row goes to D1, so a failure between the two leaves an object nothing serves, and a retry
- * completes it.
+ * bytes go to R2 under a key of this upload's own, queued for deletion until D1 says the file is served from it, so one
+ * that fails, dies or loses to a takedown or another upload leaves nothing behind and touches nobody else's.
  */
-export async function storeUpload({ database, bucket }: MediaStorage, upload: Upload): Promise<UploadResult> {
+export async function storeUpload({ database, bucket, bucketName }: MediaStorage, upload: Upload): Promise<UploadResult> {
   await migrate(database);
   const { hash, bytes, limits } = upload;
   const takenDown = () => refuse("removed", "This file was removed from the site and can't be uploaded again.");
   const reader = upload.body.getReader();
   try {
-    const known = await findFile(database, hash);
+    const known = await findFile(database, hash, bucketName);
     if (known?.removed) return takenDown();
-    // A file has one row for the whole site, but vaults may keep separate buckets, and a bucket can lose an object.
-    // Where this one lacks it, store it as if it were new.
-    if (known && await bucket.head(objectKey(known))) return { media: mediaOf(known), created: false };
+    // Another bucket's copy isn't this one's, and a bucket can lose an object: then store it as if it were new.
+    if (known?.key && await bucket.head(known.key)) return { media: mediaOf(known), created: false };
 
     // Node, under `svartz dev` or in a script, can't stream to R2, so there the whole file is read, and a byte more
     // would show it's longer than it claims.
@@ -166,25 +160,28 @@ export async function storeUpload({ database, bucket }: MediaStorage, upload: Up
     const Streaming = ended ? undefined : FixedLengthStream;
     if (!Streaming && head.byteLength !== bytes) return mismatch();
 
-    const file = { hash, bytes, ...identified, generation: known?.generation ?? await nextGeneration(database, hash) };
-    const put = (body: ReadableStream | Uint8Array) => bucket.put(objectKey(file), body, { sha256: hash, httpMetadata: { contentType: type } });
+    const file = { hash, bytes, ...identified };
+    const copy: Copy = { key: `${fileName(file)}/${crypto.randomUUID()}`, bucket: bucketName, hash };
+    const put = (body: ReadableStream | Uint8Array) => bucket.put(copy.key, body, { sha256: hash, httpMetadata: { contentType: type } });
+    /** Delete what this upload wrote. When that fails, its place in the queue sees to it. */
+    const discard = async () => {
+      await abandonCopy(database, copy);
+      await bucket.delete(copy.key).then(() => forgetDeletions(database, [copy.key]), (error: unknown) => console.error(`[media] couldn't delete ${copy.key} yet`, error));
+    };
+    await reserveCopy(database, copy);
     try {
       await (Streaming ? putStream(Streaming, put, head, reader, bytes) : put(head));
     } catch (error) {
+      await discard();
       if (error instanceof Error && /checksum/i.test(error.message)) return mismatch();
       throw error;
     }
 
-    const created = await recordFile(database, file, upload.uploader);
-    const current = created ? undefined : await findFile(database, hash);
-    if (!created && (!current || current.removed || current.generation !== file.generation)) {
-      // Taken down while these bytes were on their way, so the put above brought them back. If deleting them fails
-      // here, a sweep does it, now that nothing says the bucket is clear.
-      await forgetPurges(database, file);
-      await bucket.delete(objectKey(file));
-      return takenDown();
-    }
-    return { media: mediaOf({ ...file, removed: false }), created };
+    const claimed = await claimCopy(database, copy, file, upload.uploader, known?.key);
+    if (claimed) return { media: mediaOf(file), created: claimed.created };
+    // Taken down, or stored by someone else, while these bytes were on their way.
+    await discard();
+    return (await findFile(database, hash, bucketName))?.key ? { media: mediaOf(file), created: false } : takenDown();
   } finally {
     // Tells the sender to stop when the file was settled before its end.
     await reader.cancel().catch(() => undefined);

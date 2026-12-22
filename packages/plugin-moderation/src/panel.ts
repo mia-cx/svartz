@@ -359,7 +359,7 @@ function reportItem(report: Report, shown: Shown, context: PageContext): string 
   ];
   const actions = buttons.length === 0 ? "" : `<div class="sv-moderation-actions">${buttons.join("")}</div>`;
   return `<li class="sv-moderation-report" id="${id}">
-<p class="sv-moderation-meta"><span class="sv-moderation-kind">${KIND_LABELS[report.target.kind] ?? "Other"}</span> <span class="sv-account-muted">reported ${time(report.createdAt)}</span></p>
+<p class="sv-moderation-meta"><span class="sv-moderation-kind">${Object.hasOwn(KIND_LABELS, report.target.kind) ? KIND_LABELS[report.target.kind] : "Other"}</span> <span class="sv-account-muted">reported ${time(report.createdAt)}</span></p>
 <p class="sv-moderation-target" id="${id}-target">${shown.what}</p>
 ${shown.quote === undefined ? "" : `<blockquote class="sv-moderation-quote">${escape(shown.quote)}</blockquote>`}
 ${shown.usedOn ? `<p class="sv-moderation-uses">Used on ${shown.usedOn}</p>` : ""}

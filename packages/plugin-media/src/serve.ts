@@ -8,7 +8,7 @@
  * otherwise put them in the edge cache, where a takedown can't reach. Asking costs one D1 read and answers 304.
  */
 import { MEDIA_TYPES, parseMediaName, type MediaKind } from "@svartz/plugins/media";
-import { objectKey, type MediaStorage } from "./upload";
+import type { MediaStorage } from "./upload";
 import { findFile } from "./store";
 
 const CACHE_CONTROL = "private, no-cache";
@@ -57,13 +57,15 @@ function removed(request: Request, kind: MediaKind, failure: Failure): Response 
 type Failure = (status: number, error: string, message: string) => Response;
 
 /** The answer to a GET or HEAD of the file `name`, `<hash>.<extension>`: 404 for one the site never had, 410 for one taken down. */
-export async function serveFile(request: Request, { database, bucket }: MediaStorage, name: string, failure: Failure): Promise<Response> {
+export async function serveFile(request: Request, { database, bucket, bucketName }: MediaStorage, name: string, failure: Failure): Promise<Response> {
   const missing = () => failure(404, "not_found", "The site has no such file.");
   const asked = parseMediaName(name);
-  const file = asked && await findFile(database, asked.hash);
+  const file = asked && await findFile(database, asked.hash, bucketName);
   if (!file || file.extension !== asked.extension) return missing();
   const { type, kind } = MEDIA_TYPES[file.extension];
   if (file.removed) return removed(request, kind, failure);
+  // Another vault's bucket may have it. Settled here, so a HEAD and a browser asking about its cached copy hear it too.
+  if (!file.key) return missing();
 
   const etag = `"${file.hash}"`;
   const headers = new Headers({ "cache-control": CACHE_CONTROL, etag });
@@ -86,7 +88,7 @@ export async function serveFile(request: Request, { database, bucket }: MediaSto
   const status = range ? 206 : 200;
   if (request.method === "HEAD") return new Response(null, { status, headers });
 
-  const object = await bucket.get(objectKey(file), { ...range && { range } });
+  const object = await bucket.get(file.key, { ...range && { range } });
   if (!object) {
     console.error(`[media] R2 has no ${name}, though the database lists it`);
     return missing();

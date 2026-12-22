@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { Bucket } from "../src/server";
+import { storeUpload, type Bucket } from "../src/server";
 import { sweep, takeDown } from "../src/takedown";
 import { BLOG_MEDIA, MEDIA, ORIGIN, png, sha256, startSite } from "./harness";
 
@@ -62,7 +62,7 @@ describe("taking a file down", () => {
     expect(answer.headers.get("location")).toBe("/wiki/");
   });
 
-  it("reaches a vault with its own bucket at once, and clears that bucket when the vault is next asked", async () => {
+  it("reaches a vault with its own bucket at once, bytes and all", async () => {
     const { bytes, name } = await stored();
     await site.upload(bytes, moderator, { media: BLOG_MEDIA });
     expect(await site.stored(site.blogBucket)).toContain(name);
@@ -70,28 +70,13 @@ describe("taking a file down", () => {
     await site.post(`${name}/remove`, moderator, { returnTo: REPORT });
 
     expect((await site.fetch(`${BLOG_MEDIA}/${name}/`)).status).toBe(410);
-    await vi.waitFor(async () => expect(await site.stored(site.blogBucket)).not.toContain(name));
-  });
-
-  it("stands when the bucket refuses to delete, says so, and deletes later", async () => {
-    const { name, url } = await stored();
-    const hash = name.slice(0, 64);
-    const actor = { id: "alan-id", handle: "alan" };
-    const failing = { ...site.bucket, delete: () => Promise.reject(new Error("R2 is down")) };
-    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
-
-    expect(await takeDown({ database: site.db, bucket: failing }, "wiki", hash, actor)).toBe("pending");
-    expect((await site.fetch(url, { headers: { accept: "application/json" } })).status).toBe(410);
-
-    await sweep({ database: site.db, bucket: site.bucket }, "wiki");
-    expect(await site.stored()).not.toContain(name);
-    quiet.mockRestore();
+    expect(await site.stored(site.blogBucket)).not.toContain(name);
   });
 });
 
 it("deletes the file it takes down first, whatever backlog a broken bucket left", async () => {
-  await site.db.batch(Array.from({ length: 150 }, (_, n) => site.db.prepare(`INSERT INTO media_files (hash, extension, bytes, uploader_id, created_at, removed_at)
-    VALUES (?, 'png', 1, 'someone', '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z')`).bind(n.toString(16).padStart(64, "0"))));
+  await site.db.batch(Array.from({ length: 150 }, (_, n) => site.db.prepare("INSERT INTO media_deletions (key, bucket, hash, due_at) VALUES (?, 'MEDIA', ?, 1)")
+    .bind(`old/${n}`, n.toString(16).padStart(64, "0"))));
   const { name } = await stored(await png(9, 9));
 
   await site.post(`${name}/remove`, moderator, { returnTo: REPORT });
@@ -134,38 +119,6 @@ describe("allowing a file again", () => {
     expect(await site.stored()).not.toContain(name);
   });
 
-  it("doesn't bring back a copy another vault hasn't deleted yet, and still has it deleted", async () => {
-    const { bytes, name } = await stored();
-    await site.upload(bytes, moderator, { media: BLOG_MEDIA });
-    await site.post(`${name}/remove`, moderator, { returnTo: REPORT });
-    await site.post(`${name}/allow`, moderator, { returnTo: REPORT });
-    await site.upload(bytes, moderator);
-
-    // The blog's bucket held the old copy until now, and nobody uploaded the file there again.
-    expect((await site.fetch(`${BLOG_MEDIA}/${name}/`)).status).toBe(404);
-    await sweep({ database: site.db, bucket: site.blogBucket as unknown as Bucket }, "blog");
-    expect((await site.stored(site.blogBucket)).filter((key) => key.startsWith(name))).toEqual([]);
-    expect((await site.fetch(`${MEDIA}/${name}/`)).status).toBe(200);
-  });
-
-  it("keeps a file uploaded again while the old copy was still being deleted", async () => {
-    const { bytes, name, url } = await stored();
-    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
-    const failing = { ...site.bucket, delete: () => Promise.reject(new Error("R2 is down")) };
-    await takeDown({ database: site.db, bucket: failing }, "wiki", name.slice(0, 64), { id: "alan-id", handle: "alan" });
-    quiet.mockRestore();
-    // The sweep has chosen what to delete when the file is allowed and uploaded again.
-    const slow = { ...site.bucket, delete: async (keys: string | string[]) => {
-      await site.post(`${name}/allow`, moderator, { returnTo: REPORT });
-      expect((await site.upload(bytes, moderator)).status).toBe(201);
-      await site.bucket.delete(keys);
-    } };
-
-    await sweep({ database: site.db, bucket: slow }, "wiki");
-
-    expect((await site.fetch(url)).status).toBe(200);
-  });
-
   it("changes nothing for a file the site still shows", async () => {
     const { name, url } = await stored();
     const before = (await site.audited()).length;
@@ -174,5 +127,113 @@ describe("allowing a file again", () => {
 
     expect((await site.fetch(url)).status).toBe(200);
     expect(await site.audited()).toHaveLength(before);
+  });
+});
+
+describe("uploads, takedowns and deletions in any order", () => {
+  const real = () => ({
+    head: (key: string) => site.bucket.head(key), get: (...get: Parameters<Bucket["get"]>) => site.bucket.get(...get),
+    put: (...put: Parameters<Bucket["put"]>) => site.bucket.put(...put), delete: (keys: string | string[]) => site.bucket.delete(keys),
+  });
+  /** Send `bytes` as a script does, through a bucket that may be slow or broken. */
+  const send = (bytes: Uint8Array, bucket: Bucket = real()) => storeUpload({ database: site.db, bucket, bucketName: "MEDIA" }, {
+    hash: sha256(bytes), bytes: bytes.byteLength, body: new Blob([bytes]).stream(), uploader: "someone", limits: { image: 5 },
+  });
+  const copies = async (name: string) => (await site.stored()).filter((stored) => stored === name).length;
+  const status = async (name: string, media = MEDIA, init = {}) => (await site.fetch(`${media}/${name}/`, init)).status;
+  const remove = (name: string) => site.post(`${name}/remove`, moderator);
+  const allow = (name: string) => site.post(`${name}/allow`, moderator);
+
+  /** What happens while one upload's bytes are on their way, how that upload ends, and what the site then shows. */
+  it.each<[string, (bytes: Uint8Array, name: string) => Promise<unknown>, object, number]>([
+    ["nothing", async () => {}, { created: true }, 200],
+    ["the same file is stored by someone else", async (bytes) => send(bytes), { created: false }, 200],
+    ["it's stored and taken down", async (bytes, name) => { await send(bytes); await remove(name); }, { refused: "removed" }, 410],
+    ["it's stored, taken down and allowed", async (bytes, name) => { await send(bytes); await remove(name); await allow(name); }, { created: true }, 200],
+    ["it's stored, taken down, allowed and stored again", async (bytes, name) => { await send(bytes); await remove(name); await allow(name); await send(bytes); }, { created: false }, 200],
+    ["it's stored, taken down, allowed, stored and taken down again", async (bytes, name) => { await send(bytes); await remove(name); await allow(name); await send(bytes); await remove(name); }, { refused: "removed" }, 410],
+  ])("while an upload arrives, %s", async (_case, meanwhile, outcome, shown) => {
+    const bytes = await png();
+    const name = `${sha256(bytes)}.png`;
+    const slow: Bucket = { ...real(), put: async (...put) => {
+      await meanwhile(bytes, name);
+      return site.bucket.put(...put);
+    } };
+
+    expect(await send(bytes, slow)).toMatchObject(outcome);
+
+    expect(await status(name)).toBe(shown);
+    expect(await copies(name)).toBe(shown === 200 ? 1 : 0);
+  });
+
+  it("a losing upload's late cleanup leaves the file that was stored since", async () => {
+    const bytes = await png();
+    const name = `${sha256(bytes)}.png`;
+    const slow: Bucket = {
+      ...real(),
+      put: async (...put) => { await send(bytes); await remove(name); return site.bucket.put(...put); },
+      // It has lost, and is about to delete what it wrote.
+      delete: async (keys) => { await allow(name); await send(bytes); await site.bucket.delete(keys); },
+    };
+
+    await send(bytes, slow);
+
+    expect(await status(name)).toBe(200);
+    expect(await copies(name)).toBe(1);
+  });
+
+  it("a file allowed and stored again during a deletion stays", async () => {
+    const { bytes, name } = await stored();
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    await site.db.prepare("UPDATE media_files SET removed_at = '2026-12-02T00:00:00.000Z' WHERE hash = ?").bind(sha256(bytes)).run();
+    await site.db.batch([
+      site.db.prepare("INSERT INTO media_deletions (key, bucket, hash, due_at) SELECT key, bucket, hash, 0 FROM media_copies WHERE hash = ?").bind(sha256(bytes)),
+      site.db.prepare("DELETE FROM media_copies WHERE hash = ?").bind(sha256(bytes)),
+    ]);
+    const slow: Bucket = { ...real(), delete: async (keys) => { await allow(name); await send(bytes); await site.bucket.delete(keys); } };
+
+    await sweep(site.db, { MEDIA: slow });
+    quiet.mockRestore();
+
+    expect(await status(name)).toBe(200);
+    expect(await copies(name)).toBe(1);
+  });
+
+  it("a vault whose copy was removed doesn't show the file because another stored it again", async () => {
+    const { bytes, name } = await stored();
+    await site.upload(bytes, moderator, { media: BLOG_MEDIA });
+    const etag = (await site.fetch(`${BLOG_MEDIA}/${name}/`)).headers.get("etag")!;
+    await remove(name);
+    await allow(name);
+    await site.upload(bytes, moderator);
+
+    expect(await status(name)).toBe(200);
+    expect(await status(name, BLOG_MEDIA)).toBe(404);
+    expect(await status(name, BLOG_MEDIA, { method: "HEAD" })).toBe(404);
+    expect(await status(name, BLOG_MEDIA, { headers: { "if-none-match": etag } })).toBe(404);
+  });
+
+  it("a takedown stands when the bucket refuses to delete, says so, and the bytes go later", async () => {
+    const { bytes, name } = await stored();
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const broken: Bucket = { ...real(), delete: () => Promise.reject(new Error("R2 is down")) };
+
+    expect(await takeDown(site.db, { MEDIA: broken }, "wiki", sha256(bytes), { id: "alan-id", handle: "alan" })).toBe("pending");
+    expect(await status(name, MEDIA, { headers: { accept: "application/json" } })).toBe(410);
+    await vi.waitFor(async () => expect(await copies(name)).toBe(0));
+    quiet.mockRestore();
+  });
+
+  it("an upload that dies after sending its bytes leaves nothing for good", async () => {
+    const bytes = await png();
+    const name = `${sha256(bytes)}.png`;
+    const dying: Bucket = { ...real(), put: async (...put) => { await site.bucket.put(...put); throw new Error("The Worker stopped"); } };
+    await expect(send(bytes, { ...dying, delete: () => Promise.reject(new Error("The Worker stopped")) })).rejects.toThrow("The Worker stopped");
+    expect(await copies(name)).toBe(1);
+
+    await sweep(site.db, { MEDIA: real() }, Date.now() + 2 * 24 * 3_600_000);
+
+    expect(await copies(name)).toBe(0);
+    expect(await status(name)).toBe(404);
   });
 });

@@ -209,7 +209,7 @@ export async function seedUpload(db: Database, bucket: Bucket, uploader: string,
   const start = extension === "pdf" ? "%PDF-1.7\n" : "\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x28\0\0\0\x1e";
   const bytes = Buffer.from(`${start}${seed}`, "latin1");
   const hash = createHash("sha256").update(bytes).digest("hex");
-  await storeUpload({ database: db, bucket }, { hash, bytes: bytes.byteLength, body: new Blob([bytes]).stream(), uploader, limits: { image: 1, file: 1 } });
+  await storeUpload({ database: db, bucket, bucketName: "MEDIA" }, { hash, bytes: bytes.byteLength, body: new Blob([bytes]).stream(), uploader, limits: { image: 1, file: 1 } });
   return `${hash}.${extension}`;
 }
 

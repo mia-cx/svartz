@@ -31,7 +31,7 @@ Create the bucket with `wrangler r2 bucket create wiki-media`. Keep it private: 
 
 The vault needs `auth` with the [accounts database](auth.md#the-accounts-database) bound as `SVARTZ_DB`, and a Cloudflare target. The build fails, naming the vault, without `auth` or on a `node` target; without either binding, requests answer 503 and name the one that's missing. The plugin creates its tables in the accounts database on first use, all starting with `media_`.
 
-A file is recorded once for the whole site, so taking it down reaches every vault that shares the accounts database. Host vaults can share one bucket. With a bucket each, a file has to be uploaded to every vault that shows it.
+A file is recorded once for the whole site, so taking it down reaches every vault that shares the accounts database. Host vaults can share one bucket. With a bucket each, bound under different names, a file has to be uploaded to every vault that shows it.
 
 | Option | Value |
 | --- | --- |
@@ -110,9 +110,9 @@ With [`@svartz/plugin-moderation`](moderation.md) on the vault, readers report a
 - Uploading the same file is refused. Changing a single byte makes another file, so this stops a repeat, not a determined person.
 - The audit log has `media:file:remove` on `media:<hash>.<extension>`, with no picture and no link to one.
 
-The database is changed first, in one transaction with the audit entry, and the bytes are deleted from R2 after. When that fails, the takedown stands and the report says the stored copy is still being deleted. The site tries again on requests for uploads, at most once a minute, and whenever the removed file itself is asked for. A vault with a bucket of its own deletes its copy the same way, the next time it answers for uploads. Until then the copy sits in a private bucket that nothing serves, and it never comes back: a file allowed and uploaded again is stored under a key of its own.
+The database is changed first, in one transaction with the audit entry, and then the bytes are deleted from every bucket the site binds. When that fails, the takedown stands and the report says the stored copy is still being deleted. The site tries again on requests for uploads, at most once a minute, and whenever the removed file itself is asked for. Until then the copy sits in a private bucket that nothing serves.
 
-A takedown can't be undone, since the bytes are gone. **Allow image again** on the report, open or closed, lifts the refusal: the file can be uploaded again, and its address answers 404 until it is. Each vault still deletes the old copy it holds. The audit log records it as `media:file:allow`.
+A takedown can't be undone, since the bytes are gone. **Allow image again** on the report, open or closed, lifts the refusal: the file can be uploaded again, and its address answers 404 until it is. A vault with a bucket of its own shows it once it's uploaded there. The audit log records it as `media:file:allow`.
 
 Suspending an account leaves its uploads up.
 
@@ -122,7 +122,7 @@ Files are served with `Cache-Control: private, no-cache` and an `ETag`. A browse
 
 They aren't `immutable`, though a file's bytes never change, because whether the site still shows it can. An immutable file taken down would stay in every browser that had seen it, and in Cloudflare's cache on SvelteKit 2 sites, for as long as a year. Asking each time is what makes a takedown work on the next request, wherever the file was cached. Don't add a Cloudflare cache rule that overrides these headers for `/_svartz/media/`.
 
-A file is served only while its row in the database says so, which is what a [takedown](#taking-a-file-down) changes.
+A file is served only while the database says so, which is what a [takedown](#taking-a-file-down) changes.
 
 ## Routes
 
@@ -171,7 +171,7 @@ import { getPlatformProxy } from "wrangler";
 
 const { env, dispose } = await getPlatformProxy({ configPath: "wrangler.json" });
 const file = await readFile("mural.png");
-const result = await storeUpload({ database: env.SVARTZ_DB, bucket: env.MEDIA }, {
+const result = await storeUpload({ database: env.SVARTZ_DB, bucket: env.MEDIA, bucketName: "MEDIA" }, {
   hash: createHash("sha256").update(file).digest("hex"),
   bytes: file.byteLength,
   body: new Blob([file]).stream(),
@@ -183,4 +183,4 @@ else console.log(result.media.reference, result.created ? "stored" : "already th
 await dispose();
 ```
 
-The bindings are local unless the Wrangler config marks them `remote: true`.
+`bucketName` is the binding's name in the site's config, which is how the site knows where the file is. The bindings are local unless the Wrangler config marks them `remote: true`.

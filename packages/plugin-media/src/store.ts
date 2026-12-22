@@ -1,6 +1,11 @@
 /**
  * What the site knows about each stored file, in D1, in the database auth keeps accounts in: a file is served only
- * while its row here says so, whatever R2 holds. The plugin owns its schema and {@link migrate} brings the database up
+ * while its rows here say so, whatever R2 holds.
+ *
+ * Each upload writes its bytes under a key no other upload ever uses. A key is always in one of two tables:
+ * `media_copies`, when it's the one its bucket serves a file from, or `media_deletions`, when it's to be deleted, which
+ * is where it starts. It moves between them in one transaction with whatever moved it. So a deletion can't reach a copy
+ * that is or will be served, however uploads, takedowns and deletions overlap, and nothing written is ever forgotten. The plugin owns its schema and {@link migrate} brings the database up
  * to date on first use. Every table starts with `media_`.
  */
 import type { MediaExtension, MediaReference } from "@svartz/plugins/media";
@@ -26,8 +31,8 @@ export interface StoredFile {
   readonly size?: MediaReference["size"];
   /** Whether it was taken down: its address then answers 410, and the same file can't be uploaded again. */
   readonly removed: boolean;
-  /** How many times the file had been taken down when it was stored, which its key in R2 carries. */
-  readonly generation: number;
+  /** The key of the copy this vault's bucket serves; missing when that bucket has none. */
+  readonly key?: string;
 }
 
 const MIGRATIONS_TABLE = "media_migrations";
@@ -58,22 +63,22 @@ const MIGRATIONS: readonly (readonly string[])[] = [
     )`,
   ],
   [
-    // Every takedown, in order for each file. They outlive the ban, so a file allowed again can't cancel a deletion a
-    // vault still owes, and each upload after one gets a storage key of its own.
-    `CREATE TABLE IF NOT EXISTS media_removals (
+    // The copy of each file each bucket serves. A bucket goes by its binding's name, which vaults that share it share.
+    `CREATE TABLE IF NOT EXISTS media_copies (
+      bucket TEXT NOT NULL,
       hash TEXT NOT NULL,
-      generation INTEGER NOT NULL,
-      extension TEXT NOT NULL,
-      removed_at TEXT NOT NULL,
-      PRIMARY KEY (hash, generation)
+      key TEXT NOT NULL UNIQUE,
+      PRIMARY KEY (bucket, hash)
     )`,
-    // The takedowns each vault's bucket is clear of.
-    `CREATE TABLE IF NOT EXISTS media_purges (
-      vault TEXT NOT NULL,
+    // Keys to delete from their bucket once `due_at`, in milliseconds, has passed.
+    `CREATE TABLE IF NOT EXISTS media_deletions (
+      key TEXT PRIMARY KEY,
+      bucket TEXT NOT NULL,
       hash TEXT NOT NULL,
-      generation INTEGER NOT NULL,
-      PRIMARY KEY (vault, hash, generation)
+      due_at INTEGER NOT NULL
     )`,
+    `CREATE INDEX IF NOT EXISTS media_deletions_due ON media_deletions (due_at)`,
+    `CREATE INDEX IF NOT EXISTS media_deletions_by_hash ON media_deletions (hash)`,
   ],
 ];
 
@@ -126,55 +131,95 @@ export async function spendUpload(db: Database, account: string, limit: number):
   return spent!.results.length > 0 ? undefined : Math.ceil((windowStart + HOUR_MS - now) / MS_PER_SECOND);
 }
 
-/** SQL for how many times file `f` was taken down before the copy its row is about, which a takedown under way isn't. */
-const GENERATION = "(SELECT COUNT(*) FROM media_removals r WHERE r.hash = f.hash) - (f.removed_at IS NOT NULL)";
-
-/** How many times the file with this SHA-256 was taken down: the generation a new upload of it belongs to. */
-export async function nextGeneration(db: Database, hash: string): Promise<number> {
-  const { results } = await db.prepare("SELECT COUNT(*) AS taken FROM media_removals WHERE hash = ?").bind(hash).all<{ taken: number }>();
-  return results[0]!.taken;
-}
-
-/** The file with this SHA-256, taken down or not. */
-export async function findFile(db: Database, hash: string): Promise<StoredFile | undefined> {
-  const { results: [row] } = await db.prepare(`SELECT extension, bytes, width, height, removed_at, ${GENERATION} AS generation FROM media_files f WHERE hash = ?`).bind(hash)
-    .all<{ extension: MediaExtension; bytes: number; width: number | null; height: number | null; removed_at: string | null; generation: number }>();
+/** The file with this SHA-256, taken down or not, with the copy the bucket bound as `bucket` serves. */
+export async function findFile(db: Database, hash: string, bucket: string): Promise<StoredFile | undefined> {
+  const { results: [row] } = await db.prepare(`SELECT extension, bytes, width, height, removed_at, c.key FROM media_files f
+      LEFT JOIN media_copies c ON c.hash = f.hash AND c.bucket = ?2 WHERE f.hash = ?1`).bind(hash, bucket)
+    .all<{ extension: MediaExtension; bytes: number; width: number | null; height: number | null; removed_at: string | null; key: string | null }>();
   if (!row) return undefined;
-  const { extension, bytes, width, height, removed_at, generation } = row;
-  return { hash, extension, bytes, ...width !== null && height !== null && { size: { width, height } }, removed: removed_at !== null, generation };
+  const { extension, bytes, width, height, removed_at, key } = row;
+  return { hash, extension, bytes, ...width !== null && height !== null && { size: { width, height } }, removed: removed_at !== null, ...key !== null && { key } };
 }
 
 /** What a moderator is told about a file. */
-export interface FileDetails extends StoredFile {
+export interface FileDetails extends Omit<StoredFile, "key" | "size"> {
   /** The id of the account that uploaded it. */
   readonly uploader: string;
-  /** Whether it was taken down but `vault`'s bucket still holds its bytes. */
+  /** Whether it was taken down but some bucket still holds its bytes. */
   readonly pending: boolean;
 }
 
-/** The files with these SHA-256s that the site knows, by hash, in one query. `vault` is the one asking. */
-export async function findFiles(db: Database, hashes: readonly string[], vault: string): Promise<Map<string, FileDetails>> {
-  const { results } = await db.prepare(`SELECT hash, extension, bytes, uploader_id, removed_at, ${GENERATION} AS generation, removed_at IS NOT NULL AND NOT EXISTS
-        (SELECT 1 FROM media_purges p WHERE p.vault = ? AND p.hash = f.hash AND p.generation = ${GENERATION}) AS pending
-      FROM media_files f WHERE hash IN (SELECT value FROM json_each(?))`).bind(vault, JSON.stringify(hashes))
-    .all<{ hash: string; extension: MediaExtension; bytes: number; uploader_id: string; removed_at: string | null; generation: number; pending: number }>();
-  return new Map(results.map(({ hash, extension, bytes, uploader_id, removed_at, generation, pending }) =>
-    [hash, { hash, extension, bytes, uploader: uploader_id, removed: removed_at !== null, generation, pending: pending === 1 }]));
+/** SQL true when a copy of the file with hash `f.hash` is due to be deleted, given the time as parameter 1. */
+const DUE = "EXISTS (SELECT 1 FROM media_deletions d WHERE d.hash = f.hash AND d.due_at <= ?1)";
+
+/** The files with these SHA-256s that the site knows, by hash, in one query. */
+export async function findFiles(db: Database, hashes: readonly string[]): Promise<Map<string, FileDetails>> {
+  const { results } = await db.prepare(`SELECT hash, extension, bytes, uploader_id, removed_at, removed_at IS NOT NULL AND ${DUE} AS pending
+      FROM media_files f WHERE hash IN (SELECT value FROM json_each(?2))`).bind(Date.now(), JSON.stringify(hashes))
+    .all<{ hash: string; extension: MediaExtension; bytes: number; uploader_id: string; removed_at: string | null; pending: number }>();
+  return new Map(results.map(({ hash, extension, bytes, uploader_id, removed_at, pending }) =>
+    [hash, { hash, extension, bytes, uploader: uploader_id, removed: removed_at !== null, pending: pending === 1 }]));
 }
 
-/** Record that no bucket is known to be clear of this copy of a taken-down file, so every vault deletes it again. */
-export async function forgetPurges(db: Database, { hash, generation }: Pick<StoredFile, "hash" | "generation">): Promise<void> {
-  await db.prepare("DELETE FROM media_purges WHERE hash = ? AND generation = ?").bind(hash, generation).run();
+/** A copy an upload is about to write, or has. */
+export interface Copy {
+  readonly key: string;
+  readonly bucket: string;
+  readonly hash: string;
+}
+
+/** Far longer than any upload takes: a key still unclaimed by then is from one that died. */
+const CLAIM_WITHIN_MS = 24 * HOUR_MS;
+
+/** Queue `copy` for deletion before anything is written under its key, in case the upload never gets to claim it. */
+export async function reserveCopy(db: Database, { key, bucket, hash }: Copy): Promise<void> {
+  await db.prepare("INSERT INTO media_deletions (key, bucket, hash, due_at) VALUES (?, ?, ?, ?)").bind(key, bucket, hash, Date.now() + CLAIM_WITHIN_MS).run();
 }
 
 /**
- * Record a file whose bytes are in R2. Answers whether this call recorded it: a file has one row, whoever sends it
- * again. A file taken down since its upload began isn't recorded, even once allowed: these bytes are the old copy's.
+ * Make `copy`, whose bytes are in R2, the one its bucket serves `file` from. It fails, answering `undefined`, when the
+ * file is taken down, or the bucket already serves another copy than `lost`, the one found missing from it. Otherwise
+ * answers whether the site first learned of the file by this.
  */
-export async function recordFile(db: Database, file: Omit<StoredFile, "removed">, uploader: string): Promise<boolean> {
-  const { results } = await db.prepare(`INSERT INTO media_files (hash, extension, bytes, width, height, uploader_id, created_at)
-      SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE (SELECT COUNT(*) FROM media_removals WHERE hash = ?1) = ?8 ON CONFLICT (hash) DO NOTHING RETURNING hash`)
-    .bind(file.hash, file.extension, file.bytes, file.size?.width ?? null, file.size?.height ?? null, uploader, new Date().toISOString(), file.generation)
-    .all();
+export async function claimCopy(db: Database, copy: Copy, file: Omit<StoredFile, "removed" | "key" | "hash">, uploader: string, lost: string | undefined): Promise<{ created: boolean } | undefined> {
+  const reserved = "EXISTS (SELECT 1 FROM media_deletions WHERE key = ?1)";
+  const [added, claimed] = await db.batch([
+    db.prepare(`INSERT INTO media_files (hash, extension, bytes, width, height, uploader_id, created_at)
+      SELECT ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE ${reserved} ON CONFLICT (hash) DO NOTHING RETURNING hash`)
+      .bind(copy.key, copy.hash, file.extension, file.bytes, file.size?.width ?? null, file.size?.height ?? null, uploader, new Date().toISOString()),
+    db.prepare(`INSERT INTO media_copies (bucket, hash, key)
+      SELECT ?2, ?3, ?1 WHERE ${reserved} AND EXISTS (SELECT 1 FROM media_files WHERE hash = ?3 AND removed_at IS NULL)
+      ON CONFLICT (bucket, hash) DO UPDATE SET key = excluded.key WHERE key = ?4 RETURNING key`)
+      .bind(copy.key, copy.bucket, copy.hash, lost ?? null),
+    db.prepare("DELETE FROM media_deletions WHERE key = ?1 AND EXISTS (SELECT 1 FROM media_copies WHERE key = ?1)").bind(copy.key),
+  ]);
+  return claimed!.results.length > 0 ? { created: added!.results.length > 0 } : undefined;
+}
+
+/** Queue `copy`, which its upload couldn't claim, for deletion now. */
+export async function abandonCopy(db: Database, { key, bucket, hash }: Copy): Promise<void> {
+  await db.prepare("INSERT OR REPLACE INTO media_deletions (key, bucket, hash, due_at) VALUES (?, ?, ?, ?)").bind(key, bucket, hash, Date.now()).run();
+}
+
+/** Up to `limit` copies due to be deleted by `now`, the latest first. */
+export async function dueDeletions(db: Database, now: number, limit: number): Promise<Copy[]> {
+  const { results } = await db.prepare("SELECT key, bucket, hash FROM media_deletions WHERE due_at <= ? ORDER BY due_at DESC LIMIT ?").bind(now, limit).all<Copy>();
+  return results;
+}
+
+/** Whether a copy of the file with this hash is still to be deleted. */
+export async function isDeletionDue(db: Database, hash: string): Promise<boolean> {
+  const { results } = await db.prepare("SELECT 1 FROM media_deletions WHERE hash = ? AND due_at <= ? LIMIT 1").bind(hash, Date.now()).all();
   return results.length > 0;
 }
+
+/** Take `keys`, which their bucket no longer holds, off the queue. */
+export async function forgetDeletions(db: Database, keys: readonly string[]): Promise<void> {
+  await db.prepare("DELETE FROM media_deletions WHERE key IN (SELECT value FROM json_each(?))").bind(JSON.stringify(keys)).run();
+}
+
+/** The statements that queue every copy of the file with this hash for deletion, for the batch that takes it down. */
+export const releaseCopies = (db: Database, hash: string): Statement[] => [
+  db.prepare("INSERT INTO media_deletions (key, bucket, hash, due_at) SELECT key, bucket, hash, ?2 FROM media_copies WHERE hash = ?1").bind(hash, Date.now()),
+  db.prepare("DELETE FROM media_copies WHERE hash = ?").bind(hash),
+];
