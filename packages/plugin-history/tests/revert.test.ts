@@ -64,8 +64,8 @@ const git = (sha: string, at: number, message = "Edit the guide"): TestCommit =>
  * site recorded committing for those accounts; and `vandalised`, the head, a commit the site has no record of. Ada is
  * an admin. Grace's save earned 4 points; Alan's credit is still owed, its lines not counted yet.
  */
-async function wiki() {
-  const site = await createSite();
+async function wiki(options: Parameters<typeof createSite>[0] = {}) {
+  const site = await createSite(options);
   const [ada, grace, alan] = [await site.signUp(ADA), await site.signUp(GRACE), await site.signUp(ALAN)];
   const start = git("0", -10, "Start the guide");
   const restored = git("a", 0);
@@ -216,7 +216,7 @@ describe("reverting a page", () => {
   // public, one whose frontmatter would take a page the moderator can't revert, and a page already reading so.
   it.each([
     ["the page changed since the form loaded", { head: "d" }, [], "changed"],
-    ["a revision that isn't one of the page's changes", { revision: "9" }, [], "too-old"],
+    ["a revision that isn't one of the page's changes", { revision: "9" }, [], "not-a-change"],
     ["a revision that was a draft", {}, [["a", "---\ndraft: true\n---\n\nSet up the wiki.\n"], ["e", VANDALISED]], "hidden"],
     ["a revision that takes the hidden page's route", {}, [["a", "---\naliases: [secret]\n---\n\nSet up the wiki.\n"], ["e", VANDALISED]], "route"],
     ["a page that already reads so", {}, [["a", VANDALISED], ["e", VANDALISED]], "unchanged"],
@@ -295,6 +295,90 @@ describe("reverting a page", () => {
     expect(await query(site, "SELECT commit_sha FROM submissions_edits WHERE commit_sha = ?", DIRECT_COMMIT)).toEqual(recorded);
     expect((await query(site, "SELECT points FROM auth_reputation WHERE source = 'reversal' AND account_id = ?", grace.id)).map(({ points }) => points))
       .toEqual(reversed);
+  });
+});
+
+describe("reverting far back", () => {
+  /** The guide's history of `count` changes, newest first, as GitHub lists it a page of 100 at a time. */
+  const long = (count: number): TestCommit[] =>
+    Array.from({ length: count }, (_, n) => ({ ...git("a", 0), sha: (count - n).toString(16).padStart(40, "c") }));
+  /** GitHub listing pages 1 to `last` of `commits`: the first from the branch, the rest from its head. */
+  const pages = (commits: readonly TestCommit[], last: number) => Array.from({ length: last }, (_, index) =>
+    historyExchange(GUIDE_PATH, commits.slice(index * 100, (index + 1) * 100), index === 0 ? {} : { from: commits[0]!.sha, page: index + 1 }));
+
+  // Proves a revert reaches past the first 100 changes: the second page of the history offers it, the form counts what
+  // it undoes, and the commit undoes every one of them.
+  it("reverts to a change on a later page of the history, undoing everything since", async () => {
+    const site = await createSite();
+    const ada = await site.signUp(ADA);
+    const commits = long(150);
+    const [head, target] = [commits[0]!, commits[120]!];
+    const headers = { headers: { cookie: ada.cookie } };
+
+    replayGitHub([firstToken, historyExchange(GUIDE_PATH, commits.slice(100), { page: 2 }), ...pages(commits, 1), ...backfill([])], INSTALLATION_TOKEN);
+    const listed = (await site.page(`${HISTORY}?page=2`, headers))!.html;
+    await site.settle();
+    expect(listed.match(/>Revert to this</g)).toHaveLength(50);
+    expect(listed).toContain(`?from=${target.sha}&#38;to=${head.sha}#sv-history-revert`);
+
+    replayGitHub([
+      contentExchange(GUIDE_PATH, head.sha, VANDALISED), contentExchange(GUIDE_PATH, target.sha, RESTORED), ...pages(commits, 2),
+    ], INSTALLATION_TOKEN);
+    await site.push([target, head]);
+    const form = await site.page(`${HISTORY}?from=${target.sha}&to=${head.sha}`, headers);
+    expect(text(form!.html)).toContain("undoing 120 changes.");
+
+    const github = replayGitHub([...pages(commits, 2), ...committerExchanges, ...await commitAsAda(RESTORED, VANDALISED, revertMessage(target.sha, ada.id))], INSTALLATION_TOKEN);
+    const response = await revert(site, ada.cookie, { revision: target.sha, head: head.sha, to: head.sha });
+
+    expect(response.headers.get("location")).toBe(`${HISTORY}?status=reverted`);
+    expect(github.pending).toEqual([]);
+    expect(await query(site, "SELECT COUNT(*) AS n FROM submissions_undone")).toEqual([{ n: 120 }]);
+  });
+
+  // Proves the search is bounded, costs what a free Worker has, and never takes a revision it didn't get to for one
+  // that isn't there: past 1,000 changes it says so, and when GitHub stops answering midway, to try again.
+  it("says when a revision is past what it searches, or GitHub stops answering midway", async () => {
+    const site = await createSite();
+    const ada = await site.signUp(ADA);
+    const commits = long(1100);
+    const fields = { revision: commits[1050]!.sha, head: commits[0]!.sha, to: commits[0]!.sha };
+    replayGitHub([firstToken, ...pages(commits, 10)], INSTALLATION_TOKEN);
+    site.d1.count = 0;
+
+    const past = await revert(site, ada.cookie, fields);
+    const cost = site.d1.count;
+    const [first, second] = pages(commits, 2);
+    replayGitHub([first!, { ...second!, response: { status: 502 } }], INSTALLATION_TOKEN);
+    const midway = await revert(site, ada.cookie, fields);
+
+    expect(past.headers.get("location")).toContain("&revert=too-old#");
+    expect(cost).toBeLessThan(30);
+    expect(midway.headers.get("location")).toContain("&revert=github#");
+    expect(await query(site, "SELECT 1 FROM auth_audit WHERE action = 'history:page:revert'")).toEqual([]);
+  });
+});
+
+describe("a revert's limit", () => {
+  // Proves reverts are limited per account, before GitHub is asked anything, and that the page says how long to wait.
+  it("holds each account to its own number of reverts, and says when to try again", async () => {
+    const page = await wiki({ revertsPerMinute: 1 });
+    const { site, ada, grace, commits: c } = page;
+    await site.grant("grace", "history:reverts:write", "page:wiki/guide");
+    const fields = { revision: "9".repeat(40), head: c.vandalised.sha, to: c.vandalised.sha };
+    const github = replayGitHub([firstToken, historyExchange(GUIDE_PATH, listOf(page)), historyExchange(GUIDE_PATH, listOf(page))], INSTALLATION_TOKEN);
+
+    await revert(site, ada.cookie, fields);
+    const asked = github.requests.length;
+    const limited = await revert(site, ada.cookie, fields);
+    expect(github.requests).toHaveLength(asked);
+    const other = await revert(site, grace.cookie, fields);
+
+    expect(limited.headers.get("location")).toMatch(/&revert=rate-limited&retry=(?:60|5\d)#sv-history-revert$/);
+    expect(other.headers.get("location")).toContain("&revert=not-a-change#");
+    replayGitHub([contentExchange(GUIDE_PATH, c.vandalised.sha, VANDALISED), contentExchange(GUIDE_PATH, c.restored.sha, RESTORED)], INSTALLATION_TOKEN);
+    const shown = await site.page(`${HISTORY}?from=${c.restored.sha}&to=${c.vandalised.sha}&revert=rate-limited&retry=90`);
+    expect(text(shown!.html)).toContain("You've reverted too many pages. Try again in 2 minutes.");
   });
 });
 
@@ -461,17 +545,74 @@ describe("reverting a submission the mirror doesn't know merged yet", () => {
   /** `db`, running `mark` once its first read has answered, before the reader goes on. */
   const markingAfterRead = (db: MirrorDatabase, mark: () => Promise<unknown>): MirrorDatabase => {
     let marked: Promise<unknown> | undefined;
-    const statement = (prepared: Statement): Statement => ({
-      bind: (...values) => statement(prepared.bind(...values)),
-      run: () => prepared.run(),
-      all: async <Row>() => {
-        const read = await prepared.all<Row>();
-        await (marked ??= mark());
-        return read;
-      },
-    });
-    return { prepare: (query) => statement(db.prepare(query)), batch: (statements) => db.batch(statements) };
+    const real = new WeakMap<Statement, Statement>();
+    const statement = (prepared: Statement): Statement => {
+      const wrapped: Statement = {
+        bind: (...values) => statement(prepared.bind(...values)),
+        run: () => prepared.run(),
+        all: async <Row>() => {
+          const read = await prepared.all<Row>();
+          await (marked ??= mark());
+          return read;
+        },
+      };
+      real.set(wrapped, prepared);
+      return wrapped;
+    };
+    return { prepare: (query) => statement(db.prepare(query)), batch: (statements) => db.batch(statements.map((each) => real.get(each)!)) };
   };
+
+  // Proves a revert that landed takes its points back even when nothing after the branch moved could be written, neither
+  // its record nor the reversals: once the mirror learns its commit is on the branch, and once. Until then, as for one
+  // whose commit never lands, the submission keeps what it earned.
+  it("takes back what a landed revert undid when every write after it failed", async () => {
+    const site = await createSite();
+    const [ada, grace] = [await site.signUp(ADA), await site.signUp(GRACE)];
+    await site.graceOpensPullRequest(grace);
+    const restored = git("a", 0);
+    await site.push([restored, MERGE]);
+    await site.settle();
+    pollingGitHub();
+    await site.request(`/wiki/_svartz/submissions/status/?edit=${SUBMISSION_ID}`, { headers: { cookie: grace.cookie } });
+    await site.settle();
+    const ledger = () => query(site, "SELECT source, points FROM auth_reputation WHERE account_id = ? ORDER BY id", grace.id);
+    expect(await ledger()).toEqual([{ source: "edit", points: 4 }]);
+
+    replayGitHub([
+      firstToken,
+      historyExchange(GUIDE_PATH, [MERGE, restored]),
+      contentExchange(GUIDE_PATH, restored.sha, RESTORED),
+      contentExchange(GUIDE_PATH, MERGE.sha, VANDALISED),
+      ...committerExchanges,
+      ...await commitAsAda(RESTORED, VANDALISED, revertMessage(restored.sha, ada.id)),
+    ], INSTALLATION_TOKEN);
+    const replayed = globalThis.fetch;
+    const prepare = site.db.prepare;
+    // The database stops taking writes as GitHub moves the branch.
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      if (init.method === "PATCH") {
+        vi.spyOn(site.db, "prepare").mockImplementation((sql: string) => {
+          if (/^\s*(?:INSERT|UPDATE|DELETE)/.test(sql)) throw new Error("D1 is unavailable");
+          return prepare(sql);
+        });
+      }
+      return replayed(input, init);
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const response = await revert(site, ada.cookie, { revision: restored.sha, head: MERGE.sha, to: MERGE.sha });
+    vi.restoreAllMocks();
+    expect(response.headers.get("location")).toBe(`${HISTORY}?status=reverted`);
+    expect(await query(site, "SELECT 1 FROM submissions_edits WHERE commit_sha = ?", DIRECT_COMMIT)).toEqual([]);
+
+    const mirror = { db: site.db, scope: scopeOf(REPO, "content") };
+    await credit(mirror, REPO, { SVARTZ_DB: site.db });
+    expect(await ledger()).toEqual([{ source: "edit", points: 4 }]);
+
+    await site.push([{ sha: DIRECT_COMMIT, message: "Revert", at: 50, author: ADA_AUTHOR, files: [GUIDE_PATH] }]);
+    await site.settle();
+    await credit(mirror, REPO, { SVARTZ_DB: site.db });
+    expect(await ledger()).toEqual([{ source: "edit", points: 4 }, { source: "reversal", points: -4 }]);
+  });
 
   // Proves credit takes back a save it credits after a revert stored that it undid it, by itself: it checks for the
   // marker after posting. So no point stands when the revert's own reading missed the save or its taking back failed.

@@ -23,6 +23,7 @@ import {
   replayGitHub,
   rows,
   text,
+  unchangedExchange,
   type Exchange,
   type TestCommit,
 } from "./harness";
@@ -416,4 +417,27 @@ describe("who made a change", () => {
       `19 Nov 2026, 10:00 UTC Grace Hopper grace on GitHub Edit ${GUIDE_PATH}`,
     ]);
   });
+});
+
+// Proves a view of a page whose changes GitHub says are the same costs a 304 and shows the same list, that a new change
+// replaces the list and its validator together, and that no other page is asked with this one's.
+it("asks GitHub for a page's changes conditionally, and shows the list it kept when they haven't changed", async () => {
+  const site = await createSite();
+  const { added, saved } = guideCommits("nobody");
+  const setup: TestCommit = { ...added, sha: "d".repeat(40), files: ["content/setup.md"] };
+  const view = async (exchanges: Exchange[], path = HISTORY) => {
+    const github = replayGitHub(exchanges, INSTALLATION_TOKEN);
+    const shown = rows(await site.page(path));
+    await site.settle();
+    expect(github.pending).toEqual([]);
+    return shown;
+  };
+
+  const first = await view([firstToken, historyExchange(GUIDE_PATH, [added], { headers: { etag: 'W/"one"' } }), ...backfill([added])]);
+  expect(first).toHaveLength(1);
+  expect(await view([unchangedExchange(GUIDE_PATH, 'W/"one"')])).toEqual(first);
+  expect(await view([historyExchange("content/setup.md", [setup], { headers: { etag: 'W/"setup"' } })], "/wiki/-/history/setup/")).toHaveLength(1);
+  const second = await view([historyExchange(GUIDE_PATH, [saved, added], { ifNoneMatch: 'W/"one"', headers: { etag: 'W/"two"' } })]);
+  expect(second).toHaveLength(2);
+  expect(await view([unchangedExchange(GUIDE_PATH, 'W/"two"')])).toEqual(second);
 });

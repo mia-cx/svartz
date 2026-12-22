@@ -202,10 +202,12 @@ ${preview}
 }
 
 /** The changes section of a submission's view: the files the reviewer may review, and a count of the rest. */
-export function changesSection({ files, hidden, complete, unavailable, comments, status }: {
+export function changesSection({ files, hidden, unread, complete, unavailable, comments, status }: {
   readonly files: readonly ReviewedFile[];
   /** Files the reviewer may not review: counted, never named. */
   readonly hidden: number;
+  /** Files GitHub couldn't be asked for just now, so nobody can tell yet whether the reviewer may review them. */
+  readonly unread: number;
   /** Whether GitHub listed every file. */
   readonly complete: boolean;
   /** GitHub couldn't be asked for the changes. */
@@ -220,6 +222,7 @@ export function changesSection({ files, hidden, complete, unavailable, comments,
     : [
       ...files.map((file, index) => fileHtml(file, index, comments, status)),
       ...(hidden > 0 ? [`<p class="sv-account-muted">${plural(hidden, "file you can't review", "files you can't review")}</p>`] : []),
+      ...(unread > 0 ? [`<p class="sv-account-muted">${plural(unread, "file", "files")} couldn't be read from GitHub right now. Reload the page in a few minutes.</p>`] : []),
       ...(complete ? [] : ["<p class=\"sv-account-muted\">GitHub lists only part of these changes.</p>"]),
     ].join("\n");
   return `<section class="svartz-submissions-changes" aria-labelledby="svartz-changes">
@@ -238,17 +241,23 @@ export interface Decisions {
   readonly close?: { readonly action: string; readonly returnTo: string };
 }
 
+const BLOCKED = {
+  "not-allowed": "<p>You can't review every file this submission changes, so you can't approve, merge or close it here.</p>",
+  unread: "<p>Some of these changes couldn't be read from GitHub right now. Reload the page in a few minutes to approve, merge or close this submission.</p>",
+} as const;
+
 /**
  * The review section, while the submission is open: the forms, or, when the reviewer may not review all of it, why
- * there are none. `undefined` decisions with `blocked` false shows nothing, as when GitHub couldn't be asked.
+ * there are none: `not-allowed`, or `unread` while GitHub can't be asked for some of it. `undefined` decisions without
+ * `blocked` shows nothing, as when GitHub couldn't be asked at all.
  */
-export function reviewSection({ decisions, blocked, status }: { decisions: Decisions | undefined; blocked: boolean; status: ActionStatus | undefined }): string {
+export function reviewSection({ decisions, blocked, status }: { decisions: Decisions | undefined; blocked: "not-allowed" | "unread" | undefined; status: ActionStatus | undefined }): string {
   const shownStatus = status?.file === undefined ? statusLine(status) : "";
   if (!decisions) {
     if (!blocked && !shownStatus) return "";
     return `<section class="svartz-submissions-review" id="svartz-review" aria-labelledby="svartz-review-heading">
 <h2 id="svartz-review-heading">Review</h2>
-${shownStatus}${blocked ? "<p>You can't review every file this submission changes, so you can't approve, merge or close it here.</p>" : ""}
+${shownStatus}${blocked ? BLOCKED[blocked] : ""}
 </section>`;
   }
   const hidden = `<input type="hidden" name="pull" value="${decisions.number}">

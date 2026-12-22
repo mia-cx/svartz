@@ -508,6 +508,7 @@ const submissions: ServerModuleFactory<ServerOptions, BuildData> = (options, dat
       credentials: options.app ? { app: options.app } : { token: options.token },
       database: options.sync.database,
       ...(options.sync.live.environment ? { environment: options.sync.live.environment } : {}),
+      rateLimit: options.guard.rateLimit,
     }),
     publicUrl,
   });

@@ -21,7 +21,9 @@
  *   `submissions_posted_reviews` every review, with the verdict the account gave; the view `submissions_decisions`
  *   reads each review's decision and who made it from both.
  * - `submissions_credits`: what reputation still owes for each save an account made, and whether a revert's reversal
- *   of it is written (see `credit.ts`); `submissions_undone`: the commits reverts undid.
+ *   of it is written (see `credit.ts`); `submissions_undone`: the commits reverts undid; `submissions_reverting`: what
+ *   each revert's commit undoes, stored before the branch moves to it, which counts only once the branch holds it.
+ * - `submissions_lists`: GitHub's lists of a file's commits, each with the ETag it came with (see `commits.ts`).
  *
  * Deliveries arrive at least once and in any order, so every write is idempotent and never moves a record backwards:
  * a pull request by `updated_at`, a run by attempt and progress, a deployment by status id, a comment until deleted.
@@ -264,6 +266,25 @@ const MIGRATIONS: readonly (readonly string[])[] = [
     "CREATE INDEX IF NOT EXISTS submissions_edits_by_commit ON submissions_edits (scope, commit_sha)",
     "CREATE INDEX IF NOT EXISTS submissions_pulls_by_merge ON submissions_pulls (scope, merge_commit)",
   ],
+  [
+    // A page of GitHub's list of a file's commits, as `commits.ts` keeps it, beside the ETag it came with. `path` is the
+    // request. A version that changes what `list` holds must empty the table, or a 304 would mean the old form.
+    `CREATE TABLE IF NOT EXISTS submissions_lists (
+      scope TEXT NOT NULL,
+      path TEXT NOT NULL,
+      etag TEXT NOT NULL,
+      list TEXT NOT NULL,
+      PRIMARY KEY (scope, path)
+    )`,
+    // What each revert's commit undoes, a JSON array of SHAs, stored before the branch moves to it. It says nothing
+    // until the mirror holds the commit; `honourReverts` then copies it to `submissions_undone`.
+    `CREATE TABLE IF NOT EXISTS submissions_reverting (
+      scope TEXT NOT NULL,
+      commit_sha TEXT NOT NULL,
+      undoes TEXT NOT NULL,
+      PRIMARY KEY (scope, commit_sha)
+    )`,
+  ],
 ];
 
 const migrated = new WeakMap<Database, Promise<void>>();
@@ -482,6 +503,25 @@ export async function recordEdit(
       ? [db.prepare(`INSERT INTO submissions_undone (scope, sha) SELECT ?1, value FROM json_each(?2) WHERE true
         ON CONFLICT (scope, sha) DO NOTHING`).bind(scope, JSON.stringify(undoes))]
       : [],
+  ]);
+}
+
+/**
+ * Store that `commit`, a revert the branch hasn't moved to yet, undoes the commits `undoes`: so what they earned is
+ * taken back once it lands, even when nothing after the move could be written.
+ */
+export async function markReverting({ db, scope }: Mirror, commit: string, undoes: readonly string[]): Promise<void> {
+  await db.prepare("INSERT INTO submissions_reverting (scope, commit_sha, undoes) VALUES (?, ?, ?) ON CONFLICT DO NOTHING")
+    .bind(scope, commit, JSON.stringify(undoes)).run();
+}
+
+/** Record as undone what every revert the mirror now holds on the content branch undid. One D1 call. */
+export async function honourReverts({ db, scope }: Mirror): Promise<void> {
+  const landed = "EXISTS (SELECT 1 FROM submissions_commits c WHERE c.scope = r.scope AND c.sha = r.commit_sha)";
+  await db.batch([
+    db.prepare(`INSERT INTO submissions_undone (scope, sha) SELECT r.scope, j.value FROM submissions_reverting r, json_each(r.undoes) j
+      WHERE r.scope = ? AND ${landed} ON CONFLICT (scope, sha) DO NOTHING`).bind(scope),
+    db.prepare(`DELETE FROM submissions_reverting AS r WHERE r.scope = ? AND ${landed}`).bind(scope),
   ]);
 }
 
