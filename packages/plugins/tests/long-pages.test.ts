@@ -7,8 +7,8 @@ import { build, note } from "./built-page";
 /** How often a page was parsed. */
 const parser = vi.hoisted(() => ({ runs: 0 }));
 
-// The Markdown library takes most of the time and grows in ways of its own. This stand-in gives our steps the whole
-// page as text and as HTML instead, which is all that their patterns read.
+// The Markdown library takes most of the time. This stand-in gives our own steps the whole page as text and as HTML,
+// which is all that their patterns read.
 vi.mock("remark-parse", () => ({
   default(this: { parser: (text: string) => unknown }) {
     this.parser = (text) => {
