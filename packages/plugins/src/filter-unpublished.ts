@@ -6,6 +6,7 @@ import { definePlugin, describeValue, isAccessKey, pageAccess, type ProcessedFil
 import { referencedAssets } from "./internal/asset-references";
 import { publicationOverride } from "./internal/datetime";
 import { shouldIgnore } from "./internal/ignore";
+import { TOO_DEEP } from "./internal/nesting";
 import { requestedProtection } from "./internal/protection";
 
 const NOTE_EXTENSIONS = new Set([".md", ".mdx", ".svx"]);
@@ -80,11 +81,14 @@ export const filterUnpublished = definePlugin(() => ({
 
   filterUnpublished: {
     run(ctx) {
+      const tooDeep = ctx.meta.get(TOO_DEEP) as ReadonlySet<string> | undefined;
       const publishedNotes = ctx.files.filter((file) => {
         if (!isNote(file)) return false;
         const published = publishesNote(ctx.config, file.path, file.frontmatter);
         warnAboutAccess(ctx.config, file, published);
-        return published;
+        if (!published || !tooDeep?.has(file.path)) return published;
+        console.warn(`[svartz:nesting] ${file.path} is nested too deeply, so the page isn't published. Look for tags that are never closed`);
+        return false;
       });
 
       let protectedCount = 0;

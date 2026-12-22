@@ -1,11 +1,14 @@
-import GithubSlugger from "github-slugger";
 import { posix } from "node:path";
 import { definePlugin } from "@svartz/core";
-import { encodeAttachmentPath, renderAssetEmbed } from "./internal/attachments";
-import { embedStart, isNote, missingEmbed, targetFinder } from "./internal/embeds";
+import { selfContained } from "./internal/agent-markdown";
+import { encodeAttachmentPath, renderAssetEmbed, urlSuffix } from "./internal/attachments";
+import { isNote, missingEmbed, targetFinder } from "./internal/embeds";
+import { embedScope } from "./internal/footnotes";
+import { DEEPEST, nestsTooDeeply } from "./internal/nesting";
 import { hiddenSlugs } from "./internal/routes";
-import { linkLabelHtml, replaceEmbeds, replaceHtmlNoteLinks } from "./internal/link-spans";
-import { extractSectionMarkdown, findWikilinkSpans, pageHeadings, type PositionedLink } from "./internal/parse";
+import { findLinkSpans, isOwnSection, replaceEmbeds, replaceHtmlNoteLinks, type PositionedLink } from "./internal/link-spans";
+import { sectionMarkdown } from "./internal/parse";
+import { replaceSpans } from "./internal/spans";
 import { transformMarkdown } from "./transform-ofm";
 
 function routeDirectoryForSlug(slug: string): string {
@@ -16,9 +19,6 @@ function relativeHref(sourceSlug: string, targetPath: string): string {
   const relative = posix.relative(routeDirectoryForSlug(sourceSlug), targetPath);
   return relative.length === 0 ? "./" : relative;
 }
-
-/** The id the page gives a heading that says `section`. */
-const sectionId = (section: string | undefined): string | undefined => (section ? new GithubSlugger().slug(section) : undefined);
 
 /** The address of a note, or of its heading with the id `heading`, seen from the note at `sourceSlug`. */
 function relativeNoteHref(
@@ -63,8 +63,9 @@ export const transformEmbeds = definePlugin(() => ({
       const tagsRoute = routes?.tags ?? "tags";
       const hidden = hiddenSlugs(ctx.files);
       const noteBySlug = new Map(noteFiles.map((file) => [file.slug, file] as const));
-      // As the contents list reads them, before an embed brings a note its own.
-      const contents = new Map(noteFiles.map((file) => [file.slug, file.content] as const));
+
+      /** How many embeds may hold each other. A link stands in for one below that. */
+      let embedLevels = DEEPEST;
 
       const expandEmbed = (
         sourceSlug: string,
@@ -74,38 +75,63 @@ export const transformEmbeds = definePlugin(() => ({
         alias: string | undefined,
         seen: Set<string>,
         hostTags: Set<string>,
+        scoped: (markdown: string) => string,
       ): string => {
+        const from = noteBySlug.get(targetSlug)!;
+        const source = noteBySlug.get(sourceSlug)!;
         const target = noteBySlug.get(targetSlug);
+        const address = escapeHtml(relativeNoteHref(sourceSlug, targetSlug, find.anchor(targetSlug, { type: "wikilink", section }, source)));
         if (target?.protection && target.protection.group !== sourceGroup) {
           const title = target.protection.hidden
             ? "Locked note"
             : String(target.frontmatter?.[ctx.config.frontmatter.titleField] ?? targetSlug);
-          return `<div class="svartz-embed svartz-embed-locked" data-svartz-locked><a href="${relativeNoteHref(sourceSlug, targetSlug, sectionId(section))}">${escapeHtml(alias ?? title)}</a></div>`;
+          return `<div class="svartz-embed svartz-embed-locked" data-svartz-locked><a href="${address}">${escapeHtml(alias ?? title)}</a></div>`;
         }
 
         const visitKey = `${targetSlug}#${section ?? ""}`;
-        if (seen.has(visitKey)) {
-          return `<p><a href="${relativeNoteHref(sourceSlug, targetSlug, sectionId(section))}">${alias ?? targetSlug}</a></p>`;
+        if (seen.has(visitKey) || seen.size > embedLevels) {
+          return `<p><a href="${address}">${alias ?? targetSlug}</a></p>`;
         }
 
         seen.add(visitKey);
         const targetSource = sourceBodies.get(noteBySlug.get(targetSlug)?.path ?? "") ?? noteBySlug.get(targetSlug)?.content;
         if (!targetSource) {
-          return `<p><a href="${relativeNoteHref(sourceSlug, targetSlug, sectionId(section))}">${alias ?? targetSlug}</a></p>`;
+          return `<p><a href="${address}">${alias ?? targetSlug}</a></p>`;
         }
 
-        const from = noteBySlug.get(targetSlug)!;
-        const shown = section
-          ? extractSectionMarkdown(targetSource, sectionId(section)!, pageHeadings(contents.get(targetSlug)!, (inner) => embedStart(find.embed(inner, from))), from.extension === ".svx")
-          : undefined;
+        const heading = section ? find.heading(targetSlug, { type: "wikilink", section }, from) : undefined;
 
-        // Seen from the page that shows it, before a nested embed adds links of its own.
-        const placed = replaceHtmlNoteLinks(shown?.markdown ?? targetSource, (link) => {
+        // Seen from the page that shows it.
+        const placed = replaceHtmlNoteLinks(heading ? sectionMarkdown(targetSource, find.headings(targetSlug), heading, from.extension === ".svx") : targetSource, (link) => {
           const resolved = find.note({ raw: "", target: link.target, type: "html" }, from);
-          return resolved === null ? undefined : relativeNoteHref(sourceSlug, resolved, sectionId(link.section));
+          return resolved === null ? undefined : relativeNoteHref(sourceSlug, resolved, find.anchor(resolved, { type: "html", section: link.section }, from));
         });
 
-        const expanded = replaceEmbeds(placed, (_raw, inner) => {
+        // The target's raw source skipped link resolution and the OFM transforms; apply both here.
+        // Spans come from parsed Markdown, so code, escapes, and raw HTML keep their wikilink text.
+        /** Where `link` leads from the page that shows it, or nothing when that is nowhere. */
+        const linkHref = (link: PositionedLink): string | undefined => {
+          if (isOwnSection(link)) return find.heading(targetSlug, link, from) && relativeNoteHref(sourceSlug, targetSlug, find.anchor(targetSlug, link, from));
+          // A Markdown link to a place on its own page names the id itself.
+          if (!link.target) return link.section && relativeNoteHref(sourceSlug, targetSlug, link.section);
+          const assetPath = find.asset(from, link.target);
+          if (assetPath) return relativeHref(sourceSlug, `/${assetPath}`) + urlSuffix(link.section ? `${link.target}#${link.section}` : link.target);
+          const resolved = find.note(link, from);
+          return resolved ? relativeNoteHref(sourceSlug, resolved, find.anchor(resolved, link, from)) : undefined;
+        };
+        const linked = replaceSpans(placed, findLinkSpans(placed), (raw, link) => {
+          const href = linkHref(link);
+          if (link.type === "markdown") {
+            // It keeps its label and title.
+            const { start, end } = link.destination ?? link;
+            return href && link.destination ? raw.slice(0, start - link.start) + href.replace(/[\s()<>]/g, (character) => `%${character.charCodeAt(0).toString(16).padStart(2, "0")}`) + raw.slice(end - link.start) : raw;
+          }
+          const label = find.label(link, from);
+          return href ? `<a href="${escapeHtml(href)}">${label}</a>` : label;
+        });
+
+        // After the links, since those of a nested embed already lead where their own note says.
+        const expanded = replaceEmbeds(linked, (_raw, inner) => {
           const embed = find.embed(inner, from);
           if (embed.asset) return embedAsset(sourceSlug, embed.asset, embed.alias);
           if (!embed.note) return missingEmbed(embed);
@@ -118,53 +144,62 @@ export const transformEmbeds = definePlugin(() => ({
             embed.alias,
             new Set(seen),
             hostTags,
+            scoped,
           );
         });
-
-        // The target's raw source skipped link resolution and the OFM transforms; apply both here.
-        // Spans come from parsed Markdown, so code, escapes, and raw HTML keep their wikilink text.
-        const linkHtml = (link: PositionedLink) => {
-          const label = linkLabelHtml(link);
-          const assetPath = find.asset(from, link.target);
-          if (assetPath) return `<a href="${relativeHref(sourceSlug, `/${assetPath}`)}">${label}</a>`;
-          const resolved = find.note(link, from);
-          return resolved ? `<a href="${relativeNoteHref(sourceSlug, resolved, sectionId(link.section))}">${label}</a>` : label;
-        };
-        const linked = findWikilinkSpans(expanded).reduceRight(
-          (markdown, link) => markdown.slice(0, link.start) + linkHtml(link) + markdown.slice(link.end),
-          expanded,
-        );
-        const tagged = transformMarkdown(linked, sourceSlug, tagsRoute, false, hidden);
+        const tagged = transformMarkdown(expanded, sourceSlug, tagsRoute, false, hidden);
         for (const tag of tagged.tags) hostTags.add(tag);
 
         return [
-          `<div class="svartz-embed" data-embed="${targetSlug}">`,
-          `<p class="svartz-embed-source"><a href="${relativeNoteHref(sourceSlug, targetSlug, shown ? shown.id : sectionId(section))}">${alias ?? noteBySlug.get(targetSlug)?.frontmatter?.[ctx.config.frontmatter.titleField] ?? targetSlug}</a></p>`,
+          `<div class="svartz-embed" data-embed="${escapeHtml(targetSlug)}">`,
+          `<p class="svartz-embed-source"><a href="${address}">${alias ?? noteBySlug.get(targetSlug)?.frontmatter?.[ctx.config.frontmatter.titleField] ?? targetSlug}</a></p>`,
           "",
-          tagged.content,
+          scoped(tagged.content),
           "",
           "</div>",
         ].join("\n");
       };
 
       for (const file of noteFiles) {
-        const hostTags = new Set(file.inlineTags ?? []);
-        file.content = replaceEmbeds(file.content, (_raw, inner) => {
-          const embed = find.embed(inner, file);
-          if (embed.asset) return embedAsset(file.slug, embed.asset, embed.alias);
-          if (!embed.note) return missingEmbed(embed);
+        const written = file.content.toLowerCase();
+        let embeds = 0;
+        /** An embedded note's Markdown with labels that no other note on the page has, the page's own included. */
+        const scoped = (markdown: string): string => {
+          // mdsvex has no footnotes: it reads one as a link, and would show the longer label.
+          if (file.extension === ".svx") return markdown;
+          do embeds++; while (written.includes(`${embedScope(embeds)}:`));
+          return selfContained(markdown, embedScope(embeds));
+        };
+        let hasNotes = false;
+        const fill = () => {
+          const hostTags = new Set(file.inlineTags ?? []);
+          const content = replaceEmbeds(file.content, (_raw, inner) => {
+            const embed = find.embed(inner, file);
+            if (embed.asset) return embedAsset(file.slug, embed.asset, embed.alias);
+            if (!embed.note) return missingEmbed(embed);
 
-          return expandEmbed(
-            file.slug,
-            file.protection?.group,
-            embed.note,
-            embed.section,
-            embed.alias,
-            new Set([file.slug]),
-            hostTags,
-          );
-        });
-        file.inlineTags = [...hostTags];
+            hasNotes = true;
+            return expandEmbed(
+              file.slug,
+              file.protection?.group,
+              embed.note,
+              embed.section,
+              embed.alias,
+              new Set([file.slug]),
+              hostTags,
+              scoped,
+            );
+          });
+          return { content, inlineTags: [...hostTags] };
+        };
+        embedLevels = DEEPEST;
+        let filled = fill();
+        if (hasNotes && file.extension !== ".svx" && nestsTooDeeply(filled.content)) {
+          console.warn(`[svartz:nesting] ${file.path} would be nested too deeply with the notes it embeds, so it links to them`);
+          embedLevels = 0;
+          filled = fill();
+        }
+        Object.assign(file, filled);
       }
     },
     options: { fatal: true },

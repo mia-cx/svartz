@@ -90,6 +90,12 @@ describe("renderPreview", () => {
     expect(await render("[[Nobody|the *raid*]]")).toBe('<p><span class="svartz-unresolved-link" role="link" aria-disabled="true">the <em>raid</em></span></p>');
   });
 
+  it("links the note's own headings by the ids they have, and shows the words of one it lacks", async () => {
+    const html = await render("[[#Costs]] [[#costs|what it *cost*]] [[Guide#Costs|by name]] [[#Nope]]\n\n## Costs ![[chart.png]]");
+    expect(html).toContain('<p><a href="#costs-">Costs</a> <a href="#costs-">what it <em>cost</em></a> <a href="/docs/wiki/guide/#costs-">by name</a> <span class="svartz-unresolved-link" role="link" aria-disabled="true">Nope</span></p>');
+    expect(html).toContain('<h2 id="costs-">');
+  });
+
   it("shows a wikilink to no published note unresolved, as the site does", async () => {
     expect(await render("See [[Charles Babbage]].")).toContain(
       '<span class="svartz-unresolved-link" role="link" aria-disabled="true">Charles Babbage</span>',

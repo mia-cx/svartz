@@ -12,6 +12,7 @@ import { resolveConfig } from "@svartz/config";
 import { getCompilerContributions, runStages, type PluginContext } from "@svartz/core";
 import { citations, createCorePlugins, roamFlavoredMarkdown } from "@svartz/plugins";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { mayReadNotes } from "../src/cache";
 import { history } from "../src/index";
 
 // Svartz's own code, by content, as the version cache keys it: a test changes it to stand for a new release.
@@ -440,6 +441,45 @@ describe("the version cache", () => {
     } finally {
       software.fingerprint = "svartz-1";
     }
+  });
+
+  // Proves an old version can't keep the site from being published, when nobody can edit it any more.
+  it("shows a version that is nested too deeply without its rendered page", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const repo = await repository();
+    for (const wording of ["One.", "<div>".repeat(2000), "Three."]) {
+      await repo.write("posts/hello.md", post(wording));
+      await repo.commit("Change the post");
+    }
+    const built = await build(repo.vault);
+    expect(built.cache).toEqual({ compiled: 3, reused: 0 });
+    expect(warn.mock.calls.flat().join()).toContain("without its rendered page: it is nested too deeply");
+    warn.mockRestore();
+  });
+
+  // Proves the key of a cached version counts other notes' text whenever its links may read it, brackets in a path included.
+  it.each([
+    ["[[Other#Costs]]", true], ["[costs](Other.md#costs)", true], ["[costs](<Other (draft).md#Costs>)", true], ['<a href="Other.md#costs">costs</a>', true], ["![[Other]]", true],
+    ["[[Other\\|#1]]", true], ["[costs](\n<Other.md#costs>)", true], ['<a href=\n"Other.md#costs">costs</a>', true],
+    ["# Costs\n\n[[Other]] and [other](Other.md)", false], ["[[Other]] is part of #project.", false], ["[other](Other.md)\n\n#project", false], ["# Costs\n\nPlain text.", false],
+  ])("knows whether %s may read another note", (markdown, reads) => {
+    expect(mayReadNotes(markdown)).toBe(reads);
+  });
+
+  // Proves an older version's link to a heading follows the heading, whose id only the other note's text says.
+  it("compiles a version again when the note whose heading it links changes", async () => {
+    const repo = await repository();
+    await repo.write("posts/other.md", "---\ntitle: Other\n---\n\n## Costs\n");
+    for (const wording of ["One, see [[other]].", "Two, see [[other#Costs]].", "Three."]) {
+      await repo.write("posts/hello.md", post(wording));
+      await repo.commit(`Say ${wording}`);
+    }
+    await build(repo.vault);
+    await repo.write("posts/other.md", "---\ntitle: Other\n---\n\n## Costs ![A chart](https://example.com/chart.svg)\n");
+
+    const changed = await build(repo.vault);
+    expect(changed.cache).toEqual({ compiled: 1, reused: 2 });
+    expect([...changed.ctx.artifacts.values()].map(({ contents }) => String(contents)).join("")).toContain("other/#costs-\"");
   });
 
   // Proves visibility is decided before the cache is read: a version the vault excludes since never shows, though

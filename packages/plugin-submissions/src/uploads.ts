@@ -363,7 +363,7 @@ export function altFor(name: string, kind: MediaKind): string {
   return kind !== "file" && NAMELESS.test(said) ? "" : said;
 }
 
-const UPLOAD_BEFORE = /!\[[^\]]*\]\(media:[^)\s]*\)$/;
+const UPLOAD_BEFORE = /!\[[^[\]]*\]\(media:[^()\s]*\)$/;
 const UPLOAD_AFTER = /^!\[[^\]]*\]\(media:/;
 /** A heading, quoted or not, which holds no picture: one added there goes under it. */
 const HEADING = /^(?:[ \t]*>[ \t]?)*#{1,6}[ \t]/;

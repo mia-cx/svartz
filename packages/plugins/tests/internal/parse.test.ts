@@ -5,7 +5,10 @@ import {
   extractDescription,
   countWords,
   extractHeadings,
-  extractSectionMarkdown,
+  findHeading,
+  noteHeadings,
+  sectionMarkdown,
+  stripMarkdownToText,
 } from "../../src/internal/parse";
 
 describe("extractFrontmatter", () => {
@@ -210,6 +213,7 @@ describe("wikilinks with formatting in their label", () => {
     // Neither a link nor a picture fits in a link's label.
     "[[Dawn|see [the *raid*](https://example.com)]]", "[[Dawn|![a](b.png) raid]]",
     // Emphasis that starts inside and ends outside belongs to neither.
+    "[[Dawn [[",
     "[[Dawn|the *raid]] ends*", "[[Dawn|the *[[raid* x]]",
   ])("finds none in %s", (markdown) => {
     expect(extractRawLinks(markdown)).toEqual([]);
@@ -217,6 +221,13 @@ describe("wikilinks with formatting in their label", () => {
 });
 
 describe("heading extraction", () => {
+  /** The section an embed of `#name` shows. */
+  const section = (markdown: string, name: string) => {
+    const headings = noteHeadings(markdown, () => "![]()");
+    const heading = findHeading(headings, name);
+    return heading && sectionMarkdown(markdown, headings, heading);
+  };
+
   it("uses Setext headings and stable duplicate IDs while ignoring code", () => {
     const markdown = ["# Hello *world*", "Hello world", "===========", "```md", "# Fake", "```", "## Hello world"].join("\n");
     expect(extractHeadings(markdown, () => "![]()")).toEqual([
@@ -224,17 +235,24 @@ describe("heading extraction", () => {
       { depth: 1, text: "Hello world", slug: "hello-world-1" },
       { depth: 2, text: "Hello world", slug: "hello-world-2" },
     ]);
-    expect(extractSectionMarkdown(markdown, "hello-world-1")?.markdown).toBe("Hello world\n===========\n```md\n# Fake\n```\n## Hello world");
+    expect(section(markdown, "hello-world-1")).toBe("Hello world\n===========\n```md\n# Fake\n```\n## Hello world");
   });
 
   it("ends a section at a heading that holds only an image, which the contents list leaves out", () => {
     for (const image of ["![Timeline](timeline.svg)", "![[timeline.svg]]"]) {
       const markdown = `## Summary\n\nShort.\n\n## ${image}\n\nLong.\n\n## Costs`;
-      expect(extractSectionMarkdown(markdown, "summary")?.markdown).toBe("## Summary\n\nShort.");
+      expect(section(markdown, "summary")).toBe("## Summary\n\nShort.");
       expect(extractHeadings(markdown, () => "![]()").map(({ text }) => text)).toEqual(["Summary", "Costs"]);
     }
     // Nothing names a heading without any text, so no section starts there.
-    expect(extractSectionMarkdown("## ![](timeline.svg)\n\nLong.", "")).toBeUndefined();
+    expect(section("## ![](timeline.svg)\n\nLong.", "")).toBeUndefined();
+  });
+
+  // Proves a page whose footnotes each cite the next doesn't hold up the build: a parse per step takes minutes.
+  it("follows a long chain of footnotes", () => {
+    const chain = Array.from({ length: 2000 }, (_, index) => `[^${index}]: Step ${index}.[^${index + 1}]`);
+    const markdown = `## Costs\n\nIt cost.[^0]\n\n## Later\n\n${chain.join("\n\n")}\n\n[^2000]: The end.\n\n[^unused]: Never.`;
+    expect(section(markdown, "costs")).toBe(`## Costs\n\nIt cost.[^0]\n\n${chain.join("\n\n")}\n\n[^2000]: The end.`);
   });
 
   // Proves an embed that names a section still finds it: readers write what the heading's source says, alt text included.
@@ -246,7 +264,7 @@ describe("heading extraction", () => {
     ["<em>Costs</em> in full", "costs-in-full"],
     ["<em>Costs</em> in full", "emcostsem-in-full"],
   ])("finds the section under %s", (heading, slug) => {
-    expect(extractSectionMarkdown(`Before.\n\n## ${heading}\n\nIts text.\n\n## Next`, slug)?.markdown).toBe(`## ${heading}\n\nIts text.`);
+    expect(section(`Before.\n\n## ${heading}\n\nIts text.\n\n## Next`, slug)).toBe(`## ${heading}\n\nIts text.`);
   });
 });
 
@@ -260,6 +278,9 @@ describe("extractDescription", () => {
     { name: "keeps inline code and hyphenated words", markdown: "Run `pnpm dev` for a well-known server.", description: "Run pnpm dev for a well-known server." },
     { name: "keeps a space at a hard break", markdown: "First line.  \nSecond line.\\\nThird line.", description: "First line. Second line. Third line." },
     { name: "shows a wikilink's label without its formatting", markdown: "See [[raids|the `raids[0]` *entry*]] and `[[raids]]`.", description: "See the raids[0] entry and [[raids]]." },
+    { name: "opens with a wikilink whose title reads like a list", markdown: "[[1. Getting Started]]\n\nThen the rest.", description: "1. Getting Started" },
+    { name: "opens with a wikilink whose label reads like a heading", markdown: "[[raids|# 1]]\n\nThen the rest.", description: "# 1" },
+    { name: "skips an embed with a bracket in its label's code, and keeps an embed that is code", markdown: "![[raids|the `raids[0]`]]\n\nWrite `![[raids]]`.", description: "Write ![[raids]]." },
     { name: "gives a note that is only an embed none", markdown: "![[diagram.png]]", description: "" },
     { name: "leaves out footnote marks", markdown: "It opened[^1] in May.[^note]\n\n[^1]: A leaflet.\n[^note]: Another.", description: "It opened in May." },
     { name: "leaves out footnote marks without a footnote, but not in code", markdown: "It opened[^1] in May. Write `[^1]` for a note.", description: "It opened in May. Write [^1] for a note." },
@@ -270,6 +291,26 @@ describe("extractDescription", () => {
   ])("$name", ({ markdown, description }) => {
     expect(extractDescription(markdown)).toBe(description);
   });
+});
+
+it("keeps the words after a loose < in the search text, and none of a comment", () => {
+  expect(stripMarkdownToText("Wide < 800 px <b>or</b> more. <!-- a --> b\n\n<!-- never closed <i>c</i> d")).toBe("Wide < 800 px or more. b");
+});
+
+it("keeps the words of a comment that nothing closes out of the search text, after a > as well", () => {
+  expect(stripMarkdownToText("Before.\n\n<!-- a -> b\n\nNot ready yet.")).toBe("Before.");
+});
+
+it("keeps the words between two tags that each hold a backtick", () => {
+  expect(stripMarkdownToText('<b title="a ` key">One</b> tide `code` table. <b title="a ` key">Two</b>')).toBe("One tide table. Two");
+});
+
+it("keeps the words after a comment that only an example opens", () => {
+  expect(stripMarkdownToText("Before.\n\n```html\n<!--\n```\n\nTide tables. <!-- a --> Later.")).toBe("Before. Tide tables. Later.");
+});
+
+it("leaves footnote marks out of the search text, and keeps the footnotes", () => {
+  expect(stripMarkdownToText("It opened[^1] in May.[^embed-1:a]\n\n[^1]: A leaflet.\n[^embed-1:a]: Another.")).toBe("It opened in May. A leaflet. Another.");
 });
 
 describe("countWords", () => {
@@ -321,9 +362,10 @@ describe("long TOML properties", () => {
     ["dates whose names are written another way", (count) => lines(count, (index) => `"\\u0064ate${index}" = 2026-02-30`)],
     ["lines that look like the property", (count) => `text = """\n${lines(count, () => "at = 1 = 2")}\n"""\nat = 2026-02-30`],
     ["equals signs in one line", (count) => `text = "at ${"= ".repeat(count * 300)}"\nat = 2026-02-30`],
-  ])("take about as much longer as they have more %s", (_, block) => {
+  ])("take about as much longer as they have more %s", { retry: 2 }, (_, block) => {
     const [short, long] = [block(SHORT), block(SHORT * TIMES)];
-    // In turns, and the quickest of each, since a busy machine only ever adds to it.
+    // In turns, and the quickest of each, since a busy machine only ever adds to it. It may be busy for all of them, so
+    // the test may run again: what takes the square takes it every time.
     const rounds = Array.from({ length: 6 }, () => [time(short), time(long)] as const);
     const [quickest, slower] = [Math.min(...rounds.map(([time]) => time)), Math.min(...rounds.map(([, time]) => time))];
     // Reading every part again for each other part would make it the square, 64.

@@ -28,7 +28,8 @@ import { allocateRedirects, alternateNames, hiddenSlugs, markdownHref, routeHref
 import { folderNoteRank, isFolderNote, normalizeSlugSegment, tagAddress, tagFromTitle } from "./internal/slug";
 import { portableMarkdown } from "./internal/agent-markdown";
 import { createAssetResolver } from "./internal/asset-references";
-import { buildSlugMap, resolveLink } from "./internal/resolve";
+import { targetFinder } from "./internal/embeds";
+import { isOwnSection } from "./internal/link-spans";
 import { mediaUrl } from "./media";
 import { DERIVED_PROPERTIES, type DerivedProperties } from "./transform-description";
 
@@ -43,12 +44,7 @@ function withMarkdown(ctx: PluginContext, entries: readonly IndexEntry[]): Index
   const sources = (ctx.meta.get("sourceBodies") as ReadonlyMap<string, string> | undefined) ?? new Map<string, string>();
   const notes = ctx.files.filter((file) => isMarkdownFile(file.extension));
   const publicNotes = new Map(notes.filter((file) => !file.protection).map((file) => [file.slug, file]));
-  const slugMap = buildSlugMap(notes.map((file) => ({
-    slug: file.slug,
-    path: file.path,
-    aliases: alternateNames(file.frontmatter, ctx.config.frontmatter.aliasesField),
-  })));
-  const allSlugs = notes.map((file) => file.slug);
+  const find = targetFinder(ctx);
   const publicAssets = ctx.meta.get("svartz:publicAssetPaths") as ReadonlySet<string> | undefined;
   const resolveAsset = createAssetResolver(ctx.files.filter((file) =>
     !isMarkdownFile(file.extension) && (!publicAssets || publicAssets.has(file.path))));
@@ -61,9 +57,12 @@ function withMarkdown(ctx: PluginContext, entries: readonly IndexEntry[]): Index
     if (!file || entry.locked || source === undefined) return entry;
     const markdown = portableMarkdown(file, source, {
       note(link) {
-        const slug = resolveLink({ raw: "", label: undefined, ...link }, slugMap, allSlugs, ctx.config.linkResolution, file.slug, notes);
-        return slug ? hrefs.get(slug) : undefined;
+        const slug = isOwnSection(link) ? find.heading(file.slug, link, file) && file.slug : find.note({ raw: "", ...link }, file);
+        const anchor = slug ? find.anchor(slug, link, file) : undefined;
+        const href = slug ? hrefs.get(slug) : undefined;
+        return href && `${href}${anchor ? `#${anchor}` : ""}`;
       },
+      label: (link) => find.words(link, file),
       asset(target) {
         const path = resolveAsset(file, target);
         return path && `${mountPath}/${path.split("/").map(encodeURIComponent).join("/")}`;

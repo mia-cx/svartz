@@ -3,32 +3,37 @@
  * author's source, so math stays TeX and callouts stay callouts. Anything the
  * page hides stays out: Obsidian and HTML comments, and `.svx` script and style.
  */
-import GithubSlugger from "github-slugger";
 import matter from "gray-matter";
 import { posix } from "node:path";
-import type { ProcessedFile } from "@svartz/core";
+import type { ProcessedFile, RawLink } from "@svartz/core";
 import { parseFragment, type DefaultTreeAdapterMap } from "parse5";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { visit } from "unist-util-visit";
 import { hiddenCommentSpans, htmlAssetSpans, maskHiddenComments, referenceDefinitionSpans } from "./asset-references";
 import { parseMediaReference, type MediaReference } from "../media";
+import { writtenId } from "./footnotes";
 import remarkGfm from "./gfm";
-import { escapeOutsideCode, findHtmlNoteLinks, findProseEmbeds, htmlAddress, linkDestination, wikilinkLabel } from "./link-spans";
+import { escapeOutsideCode, findHtmlNoteLinks, findProseEmbeds, htmlAddress, linkDestination } from "./link-spans";
 import { findLinkSpans } from "./parse";
 import { mapSrcset } from "./srcset";
-import { IMAGE_EXTENSIONS, splitEmbedInner } from "./attachments";
+import { IMAGE_EXTENSIONS, splitEmbedInner, urlSuffix } from "./attachments";
+import { elementSpans, replaceSpans } from "./spans";
 import type { NoteLink } from "./resolve";
 
 const markdownParser = unified().use(remarkParse);
-const SVX_BLOCK = /<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi;
 // `![[photo.png|300]]` sizes an image; it is not alt text.
 const IMAGE_SIZE = /^\d+(?:x\d+)?$/;
 const NOTE_FILE = /\.(?:md|mdx|svx)$/i;
 
 export interface AgentMarkdownLinks {
-  /** URL for a resolved note link: its Markdown copy, or its page when it has none. Undefined hides the link. */
+  /**
+   * URL for a resolved note link: its Markdown copy, or its page when it has none, with the id of the heading it names.
+   * Undefined hides the link. A wikilink without a target names this note.
+   */
   note(target: { target: string; section?: string; type: NoteLink["type"] }): string | undefined;
+  /** What to show for a wikilink, as Markdown. */
+  label(link: RawLink): string;
   /** URL for a public vault attachment named from this note. */
   asset(target: string): string | undefined;
   /** URL for a file `@svartz/plugin-media` stores. */
@@ -41,15 +46,12 @@ interface Replacement {
   readonly text: string;
 }
 
-const anchor = (section: string | undefined): string =>
-  section ? `#${new GithubSlugger().slug(section)}` : "";
-
 const escapeLabel = (label: string): string => escapeOutsideCode(label, /[[\]]/g, (bracket) => `\\${bracket}`);
 
 /** An attachment keeps its authored `?query#fragment` verbatim, such as `manual.pdf#page=3`. Only note sections are heading slugs. */
 const assetUrl = (links: AgentMarkdownLinks, target: string): string | undefined => {
   const url = links.asset(target);
-  return url && `${url}${/[?#].*$/.exec(target)?.[0] ?? ""}`;
+  return url && `${url}${urlSuffix(target)}`;
 };
 
 /** Plain text as a link's label that reads back the same, inside a table too. */
@@ -74,8 +76,7 @@ function definitionUrl(target: string, links: AgentMarkdownLinks): string | unde
   const asset = assetUrl(links, target);
   if (asset) return asset;
   const [path = "", section] = target.split("#");
-  const url = links.note({ target: path, section: section || undefined, type: "markdown" });
-  return url && `${url}${anchor(section)}`;
+  return links.note({ target: path, section: section || undefined, type: "markdown" });
 }
 
 /** `source` with each replacement made, in one pass, so thousands of links in a long page stay quick. */
@@ -185,16 +186,15 @@ function tidyOutsideCode(markdown: string): string {
  */
 export function portableMarkdown(file: ProcessedFile, source: string, links: AgentMarkdownLinks): string {
   const executable = file.extension === ".svx";
-  const shown = executable ? source.replace(SVX_BLOCK, "") : source;
+  const shown = executable ? replaceSpans(source, elementSpans(source, "script|style"), () => "") : source;
   const visible = maskHiddenComments(shown, executable);
   const replacements: Replacement[] = [
     // Comments go entirely, so text after one stays where it was instead of behind a run of spaces.
     ...hiddenCommentSpans(shown, executable).map(({ start, end }) => ({ start, end, text: "" })),
     ...findLinkSpans(visible).flatMap((link): Replacement[] => {
-      const label = link.type === "wikilink" ? wikilinkLabel(link) : link.label ?? link.target;
+      const label = link.type === "wikilink" ? links.label(link) : link.label ?? link.target;
       const asset = assetUrl(links, link.section ? `${link.target}#${link.section}` : link.target);
-      const note = asset ? undefined : links.note(link);
-      const url = asset ?? (note && `${note}${anchor(link.section)}`);
+      const url = asset ?? links.note(link);
       // A Markdown link swaps only its destination, keeping its label markup and title.
       if (link.destination && url) return [{ ...link.destination, text: url }];
       // A Markdown link to another path, such as a host route, stays as authored. One to a note that
@@ -205,7 +205,7 @@ export function portableMarkdown(file: ProcessedFile, source: string, links: Age
     }),
     ...findHtmlNoteLinks(visible).flatMap(({ start, end, target, section }): Replacement[] => {
       const url = links.note({ target, section, type: "html" });
-      return url ? [{ start, end, text: htmlAddress(`${url}${anchor(section)}`) }] : [];
+      return url ? [{ start, end, text: htmlAddress(url) }] : [];
     }),
     ...referenceDefinitionSpans(visible).flatMap(({ start, end, target }): Replacement[] => {
       const url = definitionUrl(target, links);
@@ -380,6 +380,10 @@ export function rebaseLinks(markdown: string, from: URL, format: (url: URL) => s
 
 /** A reference or footnote label at the start of its definition: `[doc]:` or `[^1]:`. */
 const DEFINITION_LABEL = /^\[\^?(?:\\.|[^\\\]])+\]/;
+/** A footnote's mark that the parser left as text. */
+const LOOSE_MARK = /(?<!\\)\[\^[^[\]\s]+\]/g;
+/** A link to a footnote in raw HTML, as in an imported table with merged cells. */
+const HTML_MARK = /\shref=["']#user-content-fn-([^"'\s>]+)/g;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
 /** Where the `[label]` ending at `end` opens: its last `[` that no backslash escapes, since a label holds no other. */
@@ -394,12 +398,14 @@ function labelStart(markdown: string, end: number): number {
 
 /**
  * A copy that still means the same once joined with others into one document, as in `llms-full.txt`. Each reference
- * and footnote label gets the `scope` prefix, so a definition binds only the page that wrote it, and a fence the page
- * leaves open closes at its end instead of swallowing the next page.
+ * and footnote label gets the `scope` prefix, so a definition binds only the page that wrote it, a footnote's mark
+ * without a footnote stays text, and a fence the page leaves open closes at its end instead of swallowing the next page.
  */
 export function selfContained(markdown: string, scope: string): string {
   const tree = gfmParser.parse(markdown);
   const label = (identifier: string) => `${scope}:${identifier}`;
+  const footnotes = new Set<string>();
+  visit(tree, "footnoteDefinition", ({ identifier }) => void footnotes.add(identifier));
   const replacements: Replacement[] = [];
   visit(tree, (node) => {
     const start = node.position?.start.offset;
@@ -414,6 +420,13 @@ export function selfContained(markdown: string, scope: string): string {
     } else if (node.type === "definition" || node.type === "footnoteDefinition") {
       const own = DEFINITION_LABEL.exec(markdown.slice(start))?.[0];
       if (own) replacements.push({ start, end: start + own.length, text: node.type === "definition" ? `[${label(node.identifier)}]` : `[^${label(node.identifier)}]` });
+    } else if (node.type === "html") {
+      for (const { index, 0: before, 1: identifier } of markdown.slice(start, end).matchAll(HTML_MARK)) {
+        const at = start + index + before.length - identifier!.length;
+        if (footnotes.has(writtenId(identifier!))) replacements.push({ start: at, end: at, text: label("") });
+      }
+    } else if (node.type === "text") {
+      for (const { index } of markdown.slice(start, end).matchAll(LOOSE_MARK)) replacements.push({ start: start + index, end: start + index, text: "\\" });
     }
   });
   let body = markdown;

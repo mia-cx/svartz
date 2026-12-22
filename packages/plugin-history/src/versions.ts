@@ -15,8 +15,8 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { getCompilerContributions, matchThemeRoute, PluginAggregateError, type IndexEntry, type PluginContext, type ProcessedFile, type SvartzTheme } from "@svartz/core";
-import { buildFingerprint, fileFingerprints, mayEmbed, VersionCache, versionKey } from "./cache";
-import { compileNoteVersion, keepsAttachment, publishedAttachments, publishesNote } from "@svartz/plugins";
+import { buildFingerprint, fileFingerprints, mayReadNotes, VersionCache, versionKey } from "./cache";
+import { compileNoteVersion, keepsAttachment, NestingError, publishedAttachments, publishesNote } from "@svartz/plugins";
 import { extractFrontmatter, pageAccess } from "@svartz/plugins/routes";
 import { diffLines } from "./diff";
 import { commitsOf, filesAt, filesChanged, readFiles, repositoryOf, type Commit, type Repository } from "./git";
@@ -259,7 +259,7 @@ async function buildVersions(ctx: PluginContext, maxVersions: number, cache: Ver
       const key = versionKey(build, files, { slug: note.slug, path: note.path, href: note.href }, {
         sha: version.commit.sha,
         path: version.path,
-        embeds: mayEmbed(version.markdown),
+        readsNotes: mayReadNotes(version.markdown),
       });
       let compiled = await cache.get(key);
       if (compiled) {
@@ -286,13 +286,14 @@ async function buildVersions(ctx: PluginContext, maxVersions: number, cache: Ver
           await cache.set(key, compiled);
         } catch (error) {
           const where = `the version of "${note.path}" in vault "${vault}" at ${version.commit.sha}`;
-          // An old version can't be edited to fix what a plugin couldn't read in it: its page shows its changes without
+          // An old version can't be edited to fix how deeply it is nested, or what a plugin couldn't read in it: its page shows its changes without
           // the rendered page, and the build goes on. A fatal error still stops the build, as it does for a note. It
           // isn't cached, so the next build tries again.
-          if (!(error instanceof PluginAggregateError) || error.errors.some(({ fatal }) => fatal)) {
+          const unread = error instanceof NestingError ? [error] : error instanceof PluginAggregateError && !error.errors.some(({ fatal }) => fatal) ? error.errors : undefined;
+          if (!unread) {
             throw new Error(`[history] couldn't build ${where}`, { cause: error });
           }
-          console.warn(`[history] showing ${where} without its rendered page: ${error.errors.map(({ message }) => message).join("; ")}`);
+          console.warn(`[history] showing ${where} without its rendered page: ${unread.map(({ message }) => message).join("; ")}`);
         }
       }
       for (const { path, snapshot } of compiled?.attachments ?? []) {

@@ -2,7 +2,8 @@
  * core:discover-files — traverse vault directory, read file contents, assign slugs.
  *
  * Postcondition: every ProcessedFile in ctx.files has a required `slug: string`
- * (vault-relative, extensionless, case-normalized via fileToSlug).
+ * (vault-relative, extensionless, case-normalized via fileToSlug). A page that is nested too deeply to build keeps
+ * only its properties, and `core:filter-unpublished` leaves it out.
  */
 
 import { readdir, readFile, lstat, realpath, stat } from "node:fs/promises";
@@ -10,6 +11,7 @@ import { join, extname, relative } from "node:path";
 import { definePlugin } from "@svartz/core";
 import { fileToSlug } from "./internal/slug";
 import { shouldIgnore } from "./internal/ignore";
+import { fileNestsTooDeeply, propertiesOnly, TOO_DEEP } from "./internal/nesting";
 import { readGitDates } from "./internal/git-dates";
 
 const MAX_SYMLINK_DEPTH = 4;
@@ -78,14 +80,21 @@ export const discoverFiles = definePlugin(() => ({
       const gitDates = ctx.config.discovery?.dateSources.includes("git")
         ? await readGitDates(vaultPath) : new Map();
 
+      // One of these keeps only its properties, which say whether it is published, so that no step reads the rest.
+      const tooDeep = new Set<string>();
+      ctx.meta.set(TOO_DEEP, tooDeep);
       ctx.files = await Promise.all(
         filePaths.map(async (relPath) => {
           const fullPath = join(vaultPath, relPath);
           const fileStat = await stat(fullPath);
           const extension = extname(relPath).toLowerCase();
-          const content = isMarkdownFile(relPath)
+          let content = isMarkdownFile(relPath)
             ? await readFile(fullPath, "utf-8")
             : "";
+          if (extension !== ".svx" && fileNestsTooDeeply(content)) {
+            tooDeep.add(relPath);
+            content = propertiesOnly(content);
+          }
           return {
             path: relPath,
             slug: fileToSlug(relPath),

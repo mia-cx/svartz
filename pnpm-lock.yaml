@@ -649,6 +649,9 @@ importers:
       hast-util-to-html:
         specifier: ^9.0.5
         version: 9.0.5
+      hast-util-to-string:
+        specifier: ^3.0.1
+        version: 3.0.1
       js-yaml:
         specifier: ^3.15.3
         version: 3.15.3
@@ -700,9 +703,6 @@ importers:
       rehype-raw:
         specifier: ^7.0.0
         version: 7.0.0
-      rehype-slug:
-        specifier: ^6.0.0
-        version: 6.0.0
       rehype-stringify:
         specifier: ^10.0.1
         version: 10.0.1

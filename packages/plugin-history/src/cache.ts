@@ -70,7 +70,7 @@ export async function buildFingerprint(ctx: PluginContext, extra: unknown): Prom
 export interface FileFingerprint {
   /** Its path, route, frontmatter and protection: what resolving a link to it reads. */
   readonly target: string;
-  /** Its source, which only embedding it reads. */
+  /** Its source, which only embedding it or linking to a heading in it reads. */
   readonly body: string;
 }
 
@@ -83,25 +83,28 @@ export function fileFingerprints(ctx: PluginContext): Map<string, FileFingerprin
   }]));
 }
 
+/** A link with a `#section`, or what may be one: a wikilink, or from where a Markdown or HTML link's address starts to the end of the line. */
+const SECTION_LINK = /\[\[(?:(?!\[\[|\]\])[^#])*#|\]\(\s*(?!\s)(?:(?!\]\()[^\n#])*#|\shref\s*=\s*(?!\s)(?:(?!\shref)[^\n#])*#/i;
+
 /**
- * Whether `markdown` may embed another note, whose source its compile then reads: Obsidian's `![[…]]`, and any
- * `{{…}}` a plugin might expand. Saying yes when unsure only compiles a version again.
+ * Whether `markdown`'s compile may read another note's source: to embed it, as Obsidian's `![[…]]` and any `{{…}}` a
+ * plugin might expand do, or to find the heading a link names. Saying yes when unsure only compiles a version again.
  */
-export const mayEmbed = (markdown: string) => markdown.includes("![[") || markdown.includes("{{");
+export const mayReadNotes = (markdown: string) => markdown.includes("![[") || markdown.includes("{{") || SECTION_LINK.test(markdown);
 
 /**
  * The key of one version: the build's fingerprint, every published file but the note's own (with their sources when
- * the version may embed one), and the version itself: its commit, its path then, and the note whose place it takes.
+ * the version may read them), and the version itself: its commit, its path then, and the note whose place it takes.
  */
 export function versionKey(
   build: string,
   files: ReadonlyMap<string, FileFingerprint>,
   note: { readonly slug: string; readonly path: string; readonly href: string },
-  version: { readonly sha: string; readonly path: string; readonly embeds: boolean },
+  version: { readonly sha: string; readonly path: string; readonly readsNotes: boolean },
 ): string {
   // The version takes the note's place in its compile, so the note's own file, which each commit changes, isn't read.
   const others = [...files].filter(([path]) => path !== note.path)
-    .map(([path, { target, body }]) => `${path}:${target}${version.embeds ? `:${body}` : ""}`).sort();
+    .map(([path, { target, body }]) => `${path}:${target}${version.readsNotes ? `:${body}` : ""}`).sort();
   return hash(describeValue({ build, others: hash(others.join("\n")), note, version }));
 }
 

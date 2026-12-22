@@ -11,17 +11,17 @@ import { compile } from "mdsvex";
 import { Effect } from "effect";
 import MiniSearch from "minisearch";
 import rehypeAutolinkHeadings from "rehype-autolink-headings";
-import rehypeSlug from "rehype-slug";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { definePlugin, getCompilerContributions, SEARCH_INDEX_OPTIONS, type Artifact, type Index, type PluginContext, type ProcessedFile } from "@svartz/core";
 import { renderMarkdownTree } from "./internal/render-markdown";
 import { compileContent } from "./internal/compile-content";
+import { rehypeHeadingIds } from "./internal/heading-ids";
 
 type MdsvexOptions = NonNullable<Parameters<typeof compile>[1]>;
 
 const BASE_REHYPE_PLUGINS = [
-  rehypeSlug,
+  rehypeHeadingIds,
   [
     rehypeAutolinkHeadings,
     {

@@ -104,11 +104,21 @@ describe("note embeds", () => {
 
   it("fills in an embed with code in its label, and none that code holds or cuts", () => {
     const cut = "![[Dawn|a `b]] c` d";
-    const source = note("home.md", `![[Dawn|the \`raid\`]]\n\n${cut}\n\n![[\`Dawn\`|x]]`);
+    const source = note("home.md", `![[Dawn|the \`raid\`]] ![[lost|\`plan[0]\` or \`[1]\`]]\n\n${cut}\n\n![[\`Dawn\`|x]]`);
     transformEmbeds().transformEmbeds!.run(context([source, note("Dawn.md", "Won.")]));
     expect(source.content).toContain('<a href="../Dawn/">the `raid`</a>');
+    expect(source.content).toContain("<p>`plan[0]` or `[1]`</p>");
     expect(source.content).toContain("Won.");
     expect(source.content).toMatch(/!\[\[Dawn\|a `b\]\] c` d\n\n!\[\[`Dawn`\|x\]\]$/);
+  });
+
+  it("leads an embedded note's Markdown links where they lead on its own page", () => {
+    const source = note("deep/home.md", "![[places/guide]]");
+    const map: ProcessedFile = { path: "places/map (old).pdf", slug: "map", extension: ".pdf", content: "" };
+    const files = [source, note("places/guide.md", "[*P*](Paris.md \"City\") [below](#maps) [map](<map (old).pdf>) [page](<map (old).pdf#page=3>) [out](https://e.com) [gone](Gone.md)\n\n## Maps"), note("places/Paris.md", "Here."), map];
+    transformEmbeds().transformEmbeds!.run(context(files));
+
+    expect(source.content).toContain('[*P*](../../places/Paris/ "City") [below](../../places/guide/#maps) [map](../../places/map%20%28old%29.pdf) [page](../../places/map%20%28old%29.pdf#page=3) [out](https://e.com) [gone](Gone.md)');
   });
 
   it("formats the label of a wikilink in what it transcludes", () => {

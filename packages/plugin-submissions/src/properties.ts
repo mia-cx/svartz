@@ -19,7 +19,7 @@ import { siteForms } from "./site-forms";
 import { siteUploads } from "./uploads";
 
 /** A top-level frontmatter key: plain, or quoted. */
-const KEY = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s#:'"-][^:]*?|-[^\s:][^:]*?)[ \t]*:(?=[ \t]|$)/;
+const KEY = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s#:'"-][^:]*?|-[^\s:][^:]*?)(?<![ \t])[ \t]*:(?=[ \t]|$)/;
 
 /** One top-level frontmatter property: its key, and its lines from `from` to `to`. `colon` is just past the `:`. */
 interface Property {

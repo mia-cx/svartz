@@ -4,10 +4,11 @@ import { unified } from "unified";
 import { visit } from "unist-util-visit";
 import { attachmentResolver, splitEmbedInner } from "./attachments";
 import { extractRawLinks, findEmbeds } from "./link-spans";
+import { isInSpans, replaceSpans, tagSpans } from "./spans";
 
-const HTML_TAG = /<(?:a|audio|iframe|img|link|source|video)\b[^>]*>/gi;
+const ASSET_TAGS = "a|audio|iframe|img|link|source|video";
 const HTML_ASSET = /\b(?:href|src|poster|srcset)\s*=\s*(["'])(.*?)\1/gi;
-const ROAM_MEDIA = /\{\{\[\[(?:audio|video|pdf)\]\]:\s*([^}\r\n]+)\}\}/gi;
+const ROAM_MEDIA = /\{\{\[\[(?:audio|video|pdf)\]\]:\s*(?!\s)((?:(?!\{\{)[^}\r\n])+)\}\}/gi;
 const markdown = unified().use(remarkParse);
 
 /**
@@ -35,20 +36,28 @@ export function hiddenCommentSpans(source: string, executable = false): { start:
   // Like the page renderer, `%%` opens and closes a comment anywhere outside code, image alt text included.
   const obsidianDelimiters = [...source.matchAll(/%%/g)]
     .map((marker) => marker.index!)
-    .filter((offset) => !code.some(({ start, end }) => offset >= start && offset < end));
+    .filter((offset) => !isInSpans(offset, code));
   for (let index = 0; index + 1 < obsidianDelimiters.length; index += 2) {
     hidden.push({ start: obsidianDelimiters[index]!, end: obsidianDelimiters[index + 1]! + 2 });
   }
-  return hidden.sort((left, right) => left.start - right.start);
+  // One kind of comment can reach into the other, and they hide what both hold.
+  const spans: { start: number; end: number }[] = [];
+  for (const span of hidden.sort((left, right) => left.start - right.start)) {
+    const last = spans.at(-1);
+    if (last && span.start < last.end) last.end = Math.max(last.end, span.end);
+    else spans.push(span);
+  }
+  return spans;
 }
 
 /** Hide non-rendered comments without changing source offsets. */
 export function maskHiddenComments(source: string, executable = false): string {
-  let masked = source;
-  for (const { start, end } of hiddenCommentSpans(source, executable).reverse()) {
-    masked = masked.slice(0, start) + masked.slice(start, end).replace(/[^\r\n]/g, " ") + masked.slice(end);
-  }
-  return masked;
+  return replaceSpans(source, hiddenCommentSpans(source, executable), (comment) => comment.replace(/[^\r\n]/g, " "));
+}
+
+/** The source with each hidden comment as an empty HTML one, on as many lines, so what follows it reads as on the page. */
+export function emptyHiddenComments(source: string, executable = false): string {
+  return replaceSpans(source, hiddenCommentSpans(source, executable), (comment) => `<!--${comment.replace(/[^\n]/g, "")}-->`);
 }
 
 /** Source spans for local Roam media outside code and HTML. */
@@ -97,11 +106,11 @@ export function referenceDefinitionSpans(source: string): { start: number; end: 
 /** URL attributes on media and link tags in one HTML node, offset from the node's start; `srcset` yields each candidate. */
 export function htmlAssetSpans(html: string): { start: number; end: number; target: string }[] {
   const spans: { start: number; end: number; target: string }[] = [];
-  for (const tag of html.matchAll(HTML_TAG)) {
-    for (const match of tag[0].matchAll(HTML_ASSET)) {
+  for (const tag of tagSpans(html, ASSET_TAGS)) {
+    for (const match of html.slice(tag.start, tag.end).matchAll(HTML_ASSET)) {
       const value = match[2]!;
       // The match ends with the value and its closing quote.
-      const valueStart = tag.index! + match.index! + match[0].length - value.length - 1;
+      const valueStart = tag.start + match.index! + match[0].length - value.length - 1;
       if (!/^srcset/i.test(match[0])) {
         spans.push({ start: valueStart, end: valueStart + value.length, target: value });
         continue;

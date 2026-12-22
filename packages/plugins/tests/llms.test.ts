@@ -386,6 +386,14 @@ describe("Markdown copies for LLM agents", () => {
     expect(asset("setup.md")).toMatch(/^\| \[the next\]\([^)]*next\.md\) \|$/m);
   });
 
+  it("leads a copy's links to the ids headings have", async () => {
+    const asset = await emit(build([
+      file("setup.md", "---\ntitle: Setup\n---\n[[next#Costs]], [[#Own part]], [[#Nope]] and [the costs](next.md#Costs).\n\n## Own ![](https://e.com/a.png) *part*"),
+      file("next.md", "---\ntitle: Next\n---\n## Costs ![](https://e.com/a.png)"),
+    ]));
+    expect(asset("setup.md")).toMatch(/\[next\]\([^)]*next\.md#costs-\), \[Own part\]\([^)]*setup\.md#own--part\), Nope and \[the costs\]\([^)]*next\.md#costs-\)\./);
+  });
+
   it("keeps each page's references and fences to itself in llms-full.txt", async () => {
     const full = (await emit(build([
       file("a.md", "---\ntitle: A\n---\nRead [doc] and [more][doc].[^1]\n\n[doc]: https://a.example\n[^1]: A's note.\n\n```js\nconst open = true;"),
