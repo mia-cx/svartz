@@ -27,7 +27,8 @@ const ascii = (view: DataView, at: number, length: number): string =>
  * turn it, which swaps the two.
  */
 function jpegSize(view: DataView): Size | undefined {
-  let sideways = false;
+  // The first EXIF block decides. Reading every one would let a file made of thousands keep the Worker busy.
+  let orientation: number | undefined;
   for (let at = 2; view.getUint8(at) === 0xff;) {
     const marker = view.getUint8(at + 1);
     // 0xff may pad a marker.
@@ -40,9 +41,9 @@ function jpegSize(view: DataView): Size | undefined {
     // The frame headers, SOF0 to SOF15, without the three markers in that range that are tables.
     if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
       const [height, width] = [view.getUint16(at + 5), view.getUint16(at + 7)];
-      return sideways ? { width: height, height: width } : { width, height };
+      return orientation !== undefined && orientation >= 5 ? { width: height, height: width } : { width, height };
     }
-    if (marker === 0xe1 && ascii(view, at + 4, 6) === "Exif\0\0") sideways ||= exifOrientation(view, at + 10) >= 5;
+    if (marker === 0xe1 && ascii(view, at + 4, 6) === "Exif\0\0") orientation ??= exifOrientation(view, at + 10);
     at += 2 + length;
   }
   return undefined;

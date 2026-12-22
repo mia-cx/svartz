@@ -123,14 +123,15 @@ describe("serving", () => {
     return `${MEDIA}/${media.name}/`;
   };
 
-  it("shows an image inline, and holds a browser to its type with no scripts or origin, even with HTML inside", async () => {
+  it("shows an image inline, and holds a browser to its type with no scripts, even with HTML inside", async () => {
     const polyglot = Buffer.concat([await png(), Buffer.from("<script>alert(1)</script>")]);
     const { headers } = await site.fetch(await upload(polyglot));
 
     expect(headers.get("content-type")).toBe("image/png");
     expect(headers.get("x-content-type-options")).toBe("nosniff");
     expect(headers.get("content-disposition")).toMatch(/^inline;/);
-    expect(headers.get("content-security-policy")).toMatch(/default-src 'none'.*sandbox$/);
+    expect(headers.get("content-security-policy")).toMatch(/^default-src 'none';.* sandbox/);
+    expect(headers.get("content-security-policy")).not.toMatch(/script|allow-scripts/);
   });
 
   it("downloads a PDF instead of opening it", async () => {

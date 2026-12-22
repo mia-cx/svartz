@@ -44,8 +44,16 @@ describe("a note that names uploads", () => {
 
     expect(page).toContain(`"attributes":{"src":"${url(`${IMAGE}.png`)}","alt":"A mural","width":"640","height":"480"}`);
     expect(page).toMatch(new RegExp(`"tag":"video","attributes":{"src":"${url(`${VIDEO}.mp4`)}","controls":true,"playsInline":true,"preload":"metadata","aria-label":"The making of"}`));
-    expect(page).toContain(`"attributes":{"href":"${url(`${PDF}.pdf`)}","download":true}`);
+    expect(page).toContain(`"attributes":{"href":"${url(`${PDF}.pdf`)}","download":""}`);
     expect(page).toContain(`"attributes":{"href":"${url(`${IMAGE}.png`)}","rel":"external"}`);
+  });
+
+  it("shows them in an executable note too", async () => {
+    const { contents } = await build({ "page.svx": `![A mural](media:${IMAGE}.png#640x480)\n\n![[media:${VIDEO}.mp4]]\n` });
+    const page = contents("pages/page.svelte");
+
+    expect(page).toMatch(new RegExp(`<img\\s[^>]*src="${url(`${IMAGE}.png`)}"[^>]*\\swidth="640"\\s+height="480"`));
+    expect(page).toMatch(new RegExp(`<video\\s+src="${url(`${VIDEO}.mp4`)}"\\s+controls`));
   });
 
   it("shows them where another note embeds it, and leaves code as written", async () => {

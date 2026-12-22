@@ -82,7 +82,7 @@ function mediaElement(image: Element, media: MediaReference, src: string): void 
     image.properties = { src, controls: true, playsInline: true, preload: "metadata", ...label && { ariaLabel: label }, ...title && { title } };
   } else {
     image.tagName = "a";
-    image.properties = { href: src, download: true, ...title && { title } };
+    image.properties = { href: src, download: "", ...title && { title } };
     image.children = [{ type: "text", value: label ?? media.name }];
   }
 }
@@ -102,7 +102,7 @@ export function rehypeMedia({ root }: { readonly root: string }) {
         }
         element.properties[name] = url;
         // SvelteKit would look for a page at the link's URL; either attribute leaves the link to the browser.
-        if (element.tagName === "a") Object.assign(element.properties, media.kind === "file" ? { download: true } : { rel: ["external"] });
+        if (element.tagName === "a") Object.assign(element.properties, media.kind === "file" ? { download: "" } : { rel: ["external"] });
       }
     });
   };

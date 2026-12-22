@@ -1,7 +1,7 @@
 /**
  * Serving a stored file. The page's own origin answers with a stranger's bytes, so a file is only ever what its
- * extension says: its type is one of the few the site stores, `nosniff` holds the browser to it, and the policy gives a
- * file opened by itself no scripts and no origin.
+ * extension says: its type is one of the few the site stores, `nosniff` holds the browser to it, and the policy lets a
+ * file opened by itself run no scripts.
  *
  * A file's content never changes, but whether the site still shows it can. So a browser may keep the bytes and must ask
  * before each use (`no-cache`), and no shared cache may keep them (`private`): SvelteKit's Cloudflare adapter would
@@ -12,8 +12,11 @@ import { fileName, type MediaStorage } from "./upload";
 import { findFile } from "./store";
 
 const CACHE_CONTROL = "private, no-cache";
-/** `sandbox` takes scripts and the site's origin away; the rest lets a browser's own image and video pages show the file. */
-const CONTENT_SECURITY_POLICY = "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox";
+/**
+ * For a file opened by itself: no scripts, by the sandbox and by `default-src` both. The rest lets a browser's own image
+ * and video pages show it; without `allow-same-origin` a video's page may not load the video.
+ */
+const CONTENT_SECURITY_POLICY = "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox allow-same-origin";
 
 /** Whether an `If-None-Match` header names `etag`, or anything. */
 const matches = (header: string | null, etag: string): boolean =>
