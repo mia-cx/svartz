@@ -16,7 +16,7 @@ const placeType = () =>
 	note('types/Place.md', 'defines: place\nfields:\n  ruler: { kind: link }\n  allies: { kind: links }\n  size: { kind: number }\n  flag: { kind: media }\n  image: { kind: media }');
 
 /** Builds the index of `files` and answers it with every warning printed. */
-async function build(files: ProcessedFile[], { theme = {}, frontmatter = {} }: { theme?: object; frontmatter?: object } = {}) {
+async function build(files: ProcessedFile[], { theme = {}, frontmatter = {}, passwordGroups = {}, meta = {} }: { theme?: object; frontmatter?: object; passwordGroups?: object; meta?: object } = {}) {
 	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 	const ctx = {
 		config: {
@@ -41,12 +41,12 @@ async function build(files: ProcessedFile[], { theme = {}, frontmatter = {} }: {
 			site: { title: 'Wiki' },
 			discovery: { socialImages: { enabled: false }, favicon: { enabled: false } },
 			target: { type: 'static' },
-			passwordGroups: {},
+			passwordGroups,
 			plugins: []
 		},
 		files,
 		artifacts: new Map(),
-		meta: new Map([['svartz:theme', { routes: [] }]])
+		meta: new Map<string, unknown>([['svartz:theme', { routes: [] }], ...Object.entries(meta)])
 	} as unknown as PluginContext;
 	const plugins = [...createCorePlugins(), ...extensions.flatMap((extension) => extension.plugins ?? [])];
 	await runStages(plugins, ctx, ['parseFrontmatter', 'filterUnpublished', 'allocateRoutes', 'resolveLinks', 'indexContent']);
@@ -55,7 +55,10 @@ async function build(files: ProcessedFile[], { theme = {}, frontmatter = {} }: {
 	return { index: ctx.index!, warnings: warn.mock.calls.map(([message]) => String(message)) };
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+	vi.restoreAllMocks();
+	vi.unstubAllEnvs();
+});
 
 it('counts link fields as backlinks, resolved as links in the body are, and never to an unpublished page', async () => {
 	const { index, warnings } = await build([
@@ -98,6 +101,16 @@ it('builds a typed page whose image is missing', async () => {
 	expect(index.entries.map(({ slug }) => slug)).toEqual(['places/vessa', 'types/place']);
 });
 
+it('leaves a preview field to the kind its type gives it', async () => {
+	const type = note('types/Map.md', 'defines: map\nfields:\n  image: { kind: url }\n  cover: { kind: choice, options: [hard, soft] }');
+	const { warnings } = await build([
+		type,
+		note('North.md', 'type: map\nimage: htps://example.com/map.png'),
+		note('South.md', 'type: map\ncover: soft')
+	]);
+	expect(warnings).toEqual([expect.stringMatching(/^\[svartz:theme-wiki\] North\.md: field "image" expected a web address/)]);
+});
+
 it("fails on a missing preview image in a field the page's type doesn't define", async () => {
 	const page = note('places/Vessa.md', 'type: place\nimage: https://i.example/vessa.png\nsocialImage: missing.png');
 	await expect(build([placeType(), page])).rejects.toMatchObject({ errors: [{ message: expect.stringContaining('"missing.png"') }] });
@@ -108,6 +121,24 @@ it('finds a published file whose name is written percent-encoded', async () => {
 	const page = note('places/Vessa.md', 'type: place\nflag: assets/Map%20%232.png', '![Map](/assets/Map%20%232.png)');
 	const { index, warnings } = await build([placeType(), page, map]);
 	expect([index.assets.map(({ path }) => path), warnings]).toEqual([['assets/Map #2.png'], []]);
+});
+
+it("warns when only a protected page publishes a public page's file", async () => {
+	vi.stubEnv('WIKI_STAFF', 'secret');
+	const flag: ProcessedFile = { path: 'flag.png', slug: 'flag', extension: '.png', content: '' };
+	const locked = note('places/Vault.md', 'password_group: staff', '![](/flag.png)');
+	const { warnings } = await build([placeType(), note('places/Vessa.md', 'type: place\nflag: flag.png'), locked, flag], {
+		passwordGroups: { staff: { env: 'WIKI_STAFF' } },
+		meta: { 'svartz:protectionReady': true }
+	});
+	expect(warnings).toEqual([expect.stringMatching(/places\/Vessa\.md: field "flag" names the file "flag\.png"/)]);
+});
+
+it('drops the image exemptions of page types that are gone from the last build', async () => {
+	const stale = { 'svartz:checkedImages': new Map([['Vessa.md', new Set(['image'])]]) };
+	await expect(build([note('Vessa.md', 'image: missing.png')], { meta: stale })).rejects.toMatchObject({
+		errors: [{ message: expect.stringContaining('"missing.png"') }]
+	});
 });
 
 it('leaves renamed metadata out of the warnings, and publishes its names for the theme', async () => {

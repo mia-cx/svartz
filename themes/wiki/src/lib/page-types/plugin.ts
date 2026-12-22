@@ -1,30 +1,8 @@
 /** The build's side of page types: warnings for what is wrong, and backlinks from link fields. */
-import { posix } from 'node:path';
-import type { PluginContext, ProcessedFile, RawLink, SvartzPlugin } from '@svartz/core';
+import { attachmentPath, type PluginContext, type ProcessedFile, type RawLink, type SvartzPlugin } from '@svartz/core';
 import { definedBy, pageProblems, pageTypeOf, readFields, readPageTypes, typesFolder, type PageSource, type Problem } from './page-types.js';
 
 const NOTE = /\.(?:md|mdx|svx)$/i;
-/** The frontmatter `core:emit-images` takes a page's preview image from. */
-const PREVIEW_IMAGES = new Set(['image', 'cover', 'socialImage']);
-
-/** `Map%202.png` as `Map 2.png`; a name with a bare `%` stays as written. */
-function decoded(name: string): string {
-	try {
-		return decodeURIComponent(name);
-	} catch {
-		return name;
-	}
-}
-
-/** Whether `name`, on the note at `path`, names one of the published `attachments`, by the rules `assetHref` resolves by. */
-function isPublished(name: string, path: string, attachments: readonly string[]): boolean {
-	return [name, decoded(name)].some((spelling) => {
-		const relative = posix.join(posix.dirname(path), spelling).toLowerCase();
-		const fromRoot = spelling.replace(/^\/+/, '').toLowerCase();
-		const sameName = attachments.filter((attachment) => posix.basename(attachment) === posix.basename(fromRoot));
-		return sameName.length === 1 || attachments.includes(relative) || attachments.includes(fromRoot);
-	});
-}
 
 const warn = ({ path, field, message }: Problem) =>
 	console.warn(`[svartz:theme-wiki] ${path}: ${field === undefined ? '' : `field "${field}" `}${message}`);
@@ -39,13 +17,17 @@ function run(ctx: PluginContext) {
 		metadataFields: Object.values(metadataKeys)
 	});
 	problems.forEach(warn);
+	// A page type decides what its fields hold, so one the preview can't use doesn't fail the build: its kind has
+	// refused it with a warning, or it was never meant as a file, such as a book's `cover: soft`.
+	const checkedImages = new Map<string, ReadonlySet<string>>();
+	// Set even without page types: a dev server keeps `ctx.meta` from build to build.
+	ctx.meta.set('svartz:checkedImages', checkedImages);
 	// `type:` may mean anything to a vault that defines no page types.
 	if (types.size === 0) return;
 
-	const attachments = ctx.files.filter(({ path }) => !NOTE.test(path)).map(({ path }) => path.toLowerCase());
-	// A missing image in these fields is one of the warnings below, so it doesn't fail the build as in other fields.
-	const checkedImages = new Map<string, ReadonlySet<string>>();
-	ctx.meta.set('svartz:checkedImages', checkedImages);
+	// Files only protected pages publish stay encrypted, so no field can show them.
+	const published = ctx.meta.get('svartz:publicAssetPaths') as ReadonlySet<string> | undefined;
+	const attachments = ctx.files.map(({ path }) => path).filter((path) => !NOTE.test(path) && (!published || published.has(path)));
 	for (const file of notes) {
 		const page = sourceOf(file);
 		const type = pageTypeOf(page, types);
@@ -57,8 +39,7 @@ function run(ctx: PluginContext) {
 			continue;
 		}
 		pageProblems(page, type).forEach(warn);
-		const images = type.fields.filter(({ name, kind }) => PREVIEW_IMAGES.has(name) && kind.attachment);
-		checkedImages.set(file.path, new Set(images.map(({ name }) => name)));
+		checkedImages.set(file.path, new Set(type.fields.map(({ name }) => name)));
 
 		const links = new Map<string, RawLink>((file.rawLinks ?? []).map((link) => [link.raw, link]));
 		for (const { name, definition, result } of readFields(type, page.properties)) {
@@ -67,7 +48,7 @@ function run(ctx: PluginContext) {
 				if (!links.has(link.raw)) links.set(link.raw, { ...link, type: 'wikilink' });
 			}
 			const attachment = definition.kind.attachment?.(result.value);
-			if (attachment !== undefined && !isPublished(attachment, file.path, attachments)) {
+			if (attachment !== undefined && !attachmentPath(attachments, file.path, attachment)) {
 				warn({ path: file.path, field: name, message: `names the file "${attachment}", which isn't published; use its web address` });
 			}
 		}

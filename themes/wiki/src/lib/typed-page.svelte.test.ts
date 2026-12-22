@@ -40,7 +40,7 @@ const TYPE = entry('types/Artwork.md', 'Artwork', {
 	}
 });
 
-function show(shown: IndexEntry, { type = TYPE, metadataFields }: { type?: IndexEntry; metadataFields?: string[] } = {}) {
+function show(shown: IndexEntry, { type = TYPE, metadataFields, assets = [] }: { type?: IndexEntry; metadataFields?: string[]; assets?: Index['assets'] } = {}) {
 	const entries = [type, ...(shown === type ? [] : [shown])];
 	const hrefs = entries.map(({ href }) => href);
 	const index: Index = {
@@ -52,7 +52,7 @@ function show(shown: IndexEntry, { type = TYPE, metadataFields }: { type?: Index
 		tags: [],
 		folders: [],
 		routes: { mountPath: '', notes: hrefs, redirects: {}, tags: [], folders: [], feed: [], theme: [], all: hrefs },
-		assets: [],
+		assets,
 		metadataFields
 	};
 	const theme = composeThemes(extensions, {});
@@ -118,6 +118,14 @@ it('shows an image that has a section once, in its row', async () => {
 	show(entry('art/Tide.md', 'Tide', { type: 'artwork', image: 'https://i.example/tide.png' }), { type });
 	await expect.element(page.getByRole('complementary', { name: 'Summary of Tide' })).toBeVisible();
 	expect([...document.querySelectorAll('.infobox img')].map((image) => image.closest('dd') !== null)).toEqual([true]);
+});
+
+it('shows a published image named by its encoded path from the vault root', async () => {
+	const assets = [{ path: 'assets/Map #2.png', sourcePath: 'assets/Map #2.png' }];
+	show(entry('art/Tide.md', 'Tide', { type: 'artwork', image: 'assets/Map%20%232.png' }), { assets });
+	await expect
+		.element(page.getByRole('complementary', { name: 'Summary of Tide' }).getByRole('img', { name: 'Tide' }))
+		.toHaveAttribute('src', '/assets/Map%20%232.png');
 });
 
 it("keeps a vault's renamed metadata out of the infobox", async () => {

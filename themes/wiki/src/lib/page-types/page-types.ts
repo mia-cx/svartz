@@ -78,10 +78,10 @@ const RESERVED = new Set([
 /** Frontmatter that Svartz reads, but that a page type may also define: a page sets it without its type having it. */
 const SHARED = new Set(['image', 'cover', 'socialImage', 'source']);
 
-/** `part of` and `part-of` read "Part of" unless the definition says otherwise. */
+/** `part of` and `part-of` read "Part of" unless the definition says otherwise, whatever the reader's locale. */
 const labelFrom = (name: string) => {
 	const words = name.replace(/[-_]+/g, ' ').trim();
-	return words.charAt(0).toLocaleUpperCase() + words.slice(1);
+	return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
 const string = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
@@ -161,7 +161,7 @@ export const definedBy = (path: string, types: PageTypes): PageType | undefined 
 /** The fields a page sets: its type's, in the type's order, then any the type doesn't have. Blank ones are left out. */
 export function readFields(type: PageType, properties: Properties): FieldValue[] {
 	const defined = type.fields
-		.filter(({ name }) => !isEmpty(properties[name]))
+		.filter(({ name }) => Object.hasOwn(properties, name) && !isEmpty(properties[name]))
 		.map((definition): FieldValue => {
 			const { name, label, kind, settings } = definition;
 			return { name, label, definition, result: kind.parse(properties[name], settings), text: plainText(properties[name]) };

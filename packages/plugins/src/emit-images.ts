@@ -32,8 +32,8 @@ function mountedAsset(ctx: PluginContext, name: string): string {
 }
 
 /**
- * The preview image fields a plugin checks and warns about itself, by note path, as theme-wiki does for page types'
- * fields. A missing image falls back to the generated preview there, where in any other field it fails the build.
+ * Frontmatter fields whose values a plugin checks itself, by note path, as theme-wiki does for page types' fields. One
+ * that names no published image falls back to the generated preview, where in any other field it fails the build.
  */
 const CHECKED_IMAGES = "svartz:checkedImages";
 

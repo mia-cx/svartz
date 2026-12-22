@@ -8,7 +8,7 @@
 </script>
 
 <div class="sv-prose">
-	<h2 id="fields">Fields</h2>
+	<h2 id="page-type-fields">Fields</h2>
 	<table>
 		<thead>
 			<tr><th scope="col">Field</th><th scope="col">Frontmatter</th><th scope="col">Value</th></tr>

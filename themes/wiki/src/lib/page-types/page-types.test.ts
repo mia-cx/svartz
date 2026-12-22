@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bySection, pageProblems, pageTypeOf, readFields, readPageTypes, sectionOf } from './index.js';
 
 const define = (properties: Record<string, unknown>, path = 'types/Artwork.md') => ({ path, properties: { defines: 'artwork', ...properties } });
@@ -10,6 +10,8 @@ function read(definition: Record<string, unknown>, value: unknown) {
 	return readFields(types.get('artwork')!, { value })[0]!;
 }
 
+afterEach(() => vi.restoreAllMocks());
+
 describe('field kinds', () => {
 	const vessa = { raw: '[[Vessa]]', target: 'Vessa', label: undefined };
 	it.each([
@@ -20,9 +22,14 @@ describe('field kinds', () => {
 		// YAML reads an unquoted date as a Date at midnight UTC.
 		['date', {}, new Date('2026-08-01'), '2026-08-01'],
 		['date', {}, '2026-08-01', '2026-08-01'],
-		// A protected page's frontmatter reaches the reader as JSON, which writes the Date out in full.
-		['date', {}, '2026-08-01T00:00:00.000Z', '2026-08-01'],
-		['text', {}, '2026-08-01T00:00:00.000Z', '2026-08-01'],
+		// Quoted or not, a timestamp reads as YAML reads it: in UTC, and with no offset UTC too.
+		['date', {}, new Date('2026-08-01T23:00:00-05:00'), '2026-08-02'],
+		['date', {}, '2026-08-01T23:00:00-05:00', '2026-08-02'],
+		['date', {}, '2026-08-01T10:00:00', '2026-08-01'],
+		['date', {}, '2026-08-01T10:00Z', '2026-08-01'],
+		['text', {}, new Date('2026-08-01'), '2026-08-01'],
+		['text', {}, '2026-08-01T00:00:00.000Z', '2026-08-01T00:00:00.000Z'],
+		['choice', { options: ['2026-08-01', '2026-08-01T00:00:00.000Z'] }, '2026-08-01T00:00:00.000Z', '2026-08-01T00:00:00.000Z'],
 		['link', {}, '[[Vessa]]', vessa],
 		['link', { to: 'place' }, '[[places/Vessa|the city]]', { raw: '[[places/Vessa|the city]]', target: 'places/Vessa', label: 'the city' }],
 		['links', {}, ['[[Vessa]]'], [vessa]],
@@ -42,6 +49,10 @@ describe('field kinds', () => {
 		['number', {}, 'about 40', 'about 40', /expected a number, got "about 40"/],
 		['date', {}, 'last spring', 'last spring', /expected a date/],
 		['date', {}, '2026-02-30', '2026-02-30', /expected a date/],
+		['date', {}, '2026-02-30T10:00:00Z', '2026-02-30T10:00:00Z', /expected a date/],
+		['date', {}, '2026-08-01T25:00:00Z', '2026-08-01T25:00:00Z', /expected a date/],
+		['date', {}, '2026-08-01T99:99Z', '2026-08-01T99:99Z', /expected a date/],
+		['date', {}, '2026-08-01Tea', '2026-08-01Tea', /expected a date/],
 		// Unquoted, YAML reads [[Vessa]] as a list in a list.
 		['link', {}, [['Vessa']], 'Vessa', /in quotes/],
 		['link', {}, '[[Vessa]], Lower Wards', '[[Vessa]], Lower Wards', /expected a page link/],
@@ -53,6 +64,14 @@ describe('field kinds', () => {
 	])('%s %j refuses %j and keeps it as text', (kind, settings, raw, text, problem) => {
 		expect(read({ kind, ...settings }, raw)).toMatchObject({ text, result: { ok: false, problem: expect.stringMatching(problem) } });
 	});
+});
+
+it('reads web addresses in browsers without `URL.canParse`', () => {
+	vi.spyOn(URL, 'canParse').mockImplementation(() => {
+		throw new TypeError('URL.canParse is not a function');
+	});
+	expect(read({ kind: 'url' }, 'https://wplace.live/x').result).toEqual({ ok: true, value: 'https://wplace.live/x' });
+	expect(read({ kind: 'url' }, 'wplace').result.ok).toBe(false);
 });
 
 describe('readPageTypes', () => {
@@ -129,6 +148,11 @@ describe('typed pages', () => {
 		expect(pageProblems({ path: 'tide.md', properties }, type)).toEqual([
 			{ path: 'tide.md', field: 'motto', message: 'isn\'t a field of the page type "artwork"' }
 		]);
+	});
+
+	it('reads only fields the page sets itself, whatever their names', () => {
+		const { types } = readPageTypes([define({ fields: { constructor: { kind: 'text' } } })]);
+		expect(readFields(types.get('artwork')!, {})).toEqual([]);
 	});
 
 	it("doesn't make a page of the note that defines the type", () => {

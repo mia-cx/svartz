@@ -48,9 +48,8 @@ export const isEmpty = (raw: unknown) =>
 /** Any frontmatter value as the plain text a reader can make sense of. */
 export function plainText(raw: unknown): string {
 	if (raw === undefined || raw === null) return '';
-	if (raw instanceof Date) return Number.isNaN(raw.getTime()) ? '' : plainText(raw.toISOString());
-	// YAML reads an unquoted 2026-08-01 as a date at midnight UTC, and a protected page's payload holds that as a string.
-	if (typeof raw === 'string') return raw.replace(/^(\d{4}-\d{2}-\d{2})T00:00:00\.000Z$/, '$1');
+	// YAML reads an unquoted 2026-08-01 as a date at midnight UTC.
+	if (raw instanceof Date) return Number.isNaN(raw.getTime()) ? '' : raw.toISOString().replace(/T00:00:00\.000Z$/, '');
 	if (Array.isArray(raw)) return raw.map(plainText).join(', ');
 	if (isRecord(raw)) return Object.entries(raw).map(([key, value]) => `${key}: ${plainText(value)}`).join(', ');
 	return String(raw);
@@ -75,17 +74,26 @@ const number: FieldKind<number> = {
 	}
 };
 
+/** A day, or a timestamp, in UTC unless it says otherwise as YAML reads unquoted ones. */
+const DATE = /^(\d{4}-\d{2}-\d{2})(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
+
+/** The UTC day of an ISO date, or undefined for one the calendar or the clock lacks. */
+function utcDay(iso: string): string | undefined {
+	const time = new Date(iso);
+	return Number.isNaN(time.getTime()) ? undefined : time.toISOString().slice(0, 10);
+}
+
 /** A calendar day, held as `2026-08-01` so values sort as text. */
 const date: FieldKind<string> = {
 	name: 'date',
 	describe: () => 'A date, such as 2026-08-01',
 	parse(raw) {
-		// A date with a time, as YAML or a protected page's payload gives it, keeps its day.
-		const day = plainText(raw).replace(/T[\d:.]+Z$/, '');
-		const parsed = new Date(day);
-		// The round trip refuses days the calendar lacks, such as 2026-02-30.
-		const real = /^\d{4}-\d{2}-\d{2}$/.test(day) && !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(day);
-		return real ? ok(day) : expected('a date such as 2026-08-01', raw);
+		const written = plainText(raw).trim();
+		const [, calendarDay, offset] = DATE.exec(written) ?? [];
+		// The round trip refuses days the calendar lacks, such as 2026-02-30, which `Date` may roll over.
+		const real = calendarDay !== undefined && utcDay(calendarDay) === calendarDay;
+		const day = real ? utcDay(written === calendarDay || offset ? written : `${written}Z`) : undefined;
+		return day ? ok(day) : expected('a date such as 2026-08-01', raw);
 	}
 };
 
@@ -190,9 +198,14 @@ const colour: FieldKind<string> = {
 
 /** The value when it is a web address. Refusing every other scheme keeps `javascript:` out of a link. */
 function webAddress(raw: unknown): string | undefined {
-	if (typeof raw !== 'string' || !URL.canParse(raw.trim())) return undefined;
-	const { protocol, href } = new URL(raw.trim());
-	return protocol === 'https:' || protocol === 'http:' ? href : undefined;
+	if (typeof raw !== 'string') return undefined;
+	// Not `URL.canParse`: Safari 16 and Chrome before 120, inside Vite's default target, lack it.
+	try {
+		const { protocol, href } = new URL(raw.trim());
+		return protocol === 'https:' || protocol === 'http:' ? href : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 const url: FieldKind<string> = {
