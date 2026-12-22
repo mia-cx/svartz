@@ -84,6 +84,10 @@ const CASES: Record<string, { html: string; markdown: string }> = {
     html: `<figure typeof="mw:File/Thumb"><a href="./File:Map.png" class="mw-file-description"><img src="//files.example/thumb/a/ab/Map.png/250px-Map.png" width="250"></a><figcaption>The ${link("./Target", "map")}</figcaption></figure><p>See <span typeof="mw:File"><a href="./File:I.png" class="mw-file-description"><img src="//files.example/thumb/a/ab/I.png/20px-I.png" width="20" alt="icon"></a></span></p>`,
     markdown: "![](https://files.example/a/ab/Map.png)\\\n*The [[Target|map]]*\n\nSee ![icon](https://files.example/thumb/a/ab/I.png/20px-I.png)\n",
   },
+  "a file name with a percent sign, linked from a table that stays HTML": {
+    html: `<table><tbody><tr><td colspan="2">${link("./100%25_map", "M")}</td></tr></tbody></table>${link("./100%25_map", "M")}`,
+    markdown: '<table><tbody>\n<tr><td colspan="2"><a href="100% map.md">M</a></td></tr></tbody>\n</table>\n\n[[100% map|M]]\n',
+  },
   "an image that links to an article still does": {
     html: '<p><a href="./Target"><img src="//files.example/a.png" width="20" alt="A"></a></p>',
     markdown: '<a href="Target.md"><img src="https://files.example/a.png" alt="A" width="20"></a>\n',
@@ -121,7 +125,7 @@ const CASES: Record<string, { html: string; markdown: string }> = {
 let vault: string;
 beforeAll(async () => {
   const wiki = await smallWiki({
-    articles: { Target: "<p>T</p>", ...Object.fromEntries(Object.values(CASES).map(({ html }, index) => [`Case ${index}`, html])) },
+    articles: { Target: "<p>T</p>", "100% map": "<p>M</p>", ...Object.fromEntries(Object.values(CASES).map(({ html }, index) => [`Case ${index}`, html])) },
     redirects: { "Old name": "Older name", "Older name": "Target" },
     pages: {
       "Template:Box": `<p typeof="mw:Extension/infobox" data-mw='${JSON.stringify({ name: "infobox", body: { extsrc:

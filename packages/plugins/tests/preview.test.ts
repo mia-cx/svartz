@@ -55,6 +55,13 @@ describe("renderPreview", () => {
     expect(html).toContain('<a href="/docs/wiki/people/ada-lovelace/">her</a>');
   });
 
+  it("links a note's file in raw HTML by its vault path first, as the build does", async () => {
+    const notes = [["Rain.md", "rain"], ["people/Rain.md", "people/rain"], ["100% map.md", "100-percent-map"]]
+      .map(([path, slug]) => ({ path: path!, slug: slug!, href: `/wiki/${slug}/`, title: slug! }));
+    const html = await render('<table><tr><td><a href="Rain.md">a</a><a href="./Rain.md">b</a><a href="100% map.md">c</a></td></tr></table>', { path: "people/New.md", notes });
+    expect(html.match(/href="[^"]*"/g)).toEqual(['href="/docs/wiki/rain/"', 'href="/docs/wiki/people/rain/"', 'href="/docs/wiki/100-percent-map/"']);
+  });
+
   it("links a note's file in raw HTML, as the build does", async () => {
     expect(await render('<table><tr><td><a href="Ada Lovelace.md#Early life">her</a></td></tr></table>', { path: "Guide.md" }))
       .toContain('<a href="/docs/wiki/people/ada-lovelace/#early-life">her</a>');

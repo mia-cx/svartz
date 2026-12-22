@@ -53,8 +53,15 @@ const resolveMarkdownPath = (
   return slugMap[vaultPath.toLowerCase()] ?? slugMap[fileToSlug(vaultPath)];
 };
 
+/**
+ * A link to resolve. `html` is an `<a href>` in raw HTML that names a note's file. It finds its note as a wikilink does,
+ * by vault path and then by name, so it keeps naming the same note when either one moves. `./` or `../` in front makes
+ * it start from the linking note's folder, as a Markdown link does.
+ */
+export type NoteLink = Omit<RawLink, "type"> & { readonly type: RawLink["type"] | "html" };
+
 export const resolveLink = (
-  link: RawLink,
+  link: NoteLink,
   slugMap: Record<string, string>,
   allSlugs: readonly string[],
   strategy: LinkResolutionStrategy,
@@ -64,7 +71,16 @@ export const resolveLink = (
   const target = link.target.trim();
   if (!target) return null;
 
-  if (link.type === "markdown") {
+  if (link.type === "html" && !/^\.\.?\//.test(target)) {
+    // A file name can hold a percent sign, `100% map.md`, so what's written counts before what it decodes to.
+    for (const name of new Set([target, decodePath(target)])) {
+      const slug = resolveLink({ ...link, target: name, type: "wikilink" }, slugMap, allSlugs, strategy, sourceSlug, sources);
+      if (slug !== null) return slug;
+    }
+    return null;
+  }
+
+  if (link.type !== "wikilink") {
     const resolved = resolveMarkdownPath(target, slugMap, sourceSlug, sources);
     if (resolved !== undefined) return resolved;
   }

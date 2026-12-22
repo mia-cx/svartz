@@ -84,27 +84,44 @@ const HTML_LINK = /(<a\b[^>]*?\shref\s*=\s*)(["'])(.*?)\2/gi;
 const NOTE_FILE = /\.(?:md|mdx|svx)$/i;
 const ENTITIES: Readonly<Record<string, string>> = { "&amp;": "&", "&quot;": '"', "&#39;": "'", "&apos;": "'" };
 
-/**
- * Points each `<a href="Paris.md">` in raw HTML at the address `hrefOf` gives for the note, in build and preview. HTML
- * is where a table goes that Markdown can't write, and its links have to survive a note moving as others do. Leaves a
- * link that `hrefOf` can't place, one to another site, and one from the site's root, which is an address already.
- */
-export function replaceHtmlNoteLinks(markdown: string, hrefOf: (target: string, section: string | undefined) => string | undefined): string {
-  if (!/<a\s[^>]*\.(?:md|mdx|svx)\b/i.test(markdown)) return markdown;
-  const spans: { start: number; end: number }[] = [];
-  visit(markdownParser.parse(markdown), "html", (node) => {
-    const start = node.position?.start.offset;
-    const end = node.position?.end.offset;
-    if (start !== undefined && end !== undefined) spans.push({ start, end });
-  });
-  return spans.reduceRight((content, { start, end }) =>
-    content.slice(0, start) + content.slice(start, end).replace(HTML_LINK, (raw, before: string, quote: string, value: string) => {
-      const [target = "", section] = value.replace(/&(?:amp|quot|apos|#39);/g, (entity) => ENTITIES[entity]!).split("#");
-      if (!NOTE_FILE.test(target) || target.startsWith("/") || /^[a-z][\w+.-]*:/i.test(target)) return raw;
-      const href = hrefOf(target, section || undefined);
-      return href === undefined ? raw : `${before}${quote}${href.replace(/[&"']/g, (char) => ({ "&": "&amp;", '"': "&quot;", "'": "&#39;" })[char]!)}${quote}`;
-    }) + content.slice(end), markdown);
+/** An `<a href>` in raw HTML that names a note's file, and where its address stands in the source. */
+export interface HtmlNoteLink {
+  readonly start: number;
+  readonly end: number;
+  readonly target: string;
+  readonly section?: string;
 }
+
+/**
+ * The links to notes in raw HTML, which is where a table goes that Markdown can't write. Leaves out code, links to
+ * other sites, and addresses from the site's root, such as a Markdown copy's `/paris.md`.
+ */
+export function findHtmlNoteLinks(markdown: string): HtmlNoteLink[] {
+  if (!/<a\s[^>]*\.(?:md|mdx|svx)\b/i.test(markdown)) return [];
+  const links: HtmlNoteLink[] = [];
+  visit(markdownParser.parse(markdown), "html", (node) => {
+    const from = node.position?.start.offset;
+    if (from === undefined) return;
+    for (const match of markdown.slice(from, node.position!.end.offset).matchAll(HTML_LINK)) {
+      const [target = "", section] = match[3]!.replace(/&(?:amp|quot|apos|#39);/g, (entity) => ENTITIES[entity]!).split("#");
+      if (!NOTE_FILE.test(target) || target.startsWith("/") || /^[a-z][\w+.-]*:/i.test(target)) continue;
+      const start = from + match.index + match[1]!.length + 1;
+      links.push({ start, end: start + match[3]!.length, target, section: section || undefined });
+    }
+  });
+  return links;
+}
+
+/** An address as an HTML attribute holds it, in either kind of quotes. */
+export const htmlAddress = (href: string): string =>
+  href.replace(/[&"']/g, (char) => ({ "&": "&amp;", '"': "&quot;", "'": "&#39;" })[char]!);
+
+/** Points each link to a note in raw HTML at the address `hrefOf` gives, and leaves those it can't place. */
+export const replaceHtmlNoteLinks = (markdown: string, hrefOf: (link: HtmlNoteLink) => string | undefined): string =>
+  findHtmlNoteLinks(markdown).reduceRight((content, link) => {
+    const href = hrefOf(link);
+    return href === undefined ? content : content.slice(0, link.start) + htmlAddress(href) + content.slice(link.end);
+  }, markdown);
 
 function isEscaped(source: string, offset: number): boolean {
   let slashes = 0;

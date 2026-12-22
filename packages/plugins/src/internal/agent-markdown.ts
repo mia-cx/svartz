@@ -14,9 +14,10 @@ import { visit } from "unist-util-visit";
 import { hiddenCommentSpans, htmlAssetSpans, maskHiddenComments, referenceDefinitionSpans } from "./asset-references";
 import { parseMediaReference, type MediaReference } from "../media";
 import remarkGfm from "./gfm";
-import { linkDestination } from "./link-spans";
+import { findHtmlNoteLinks, htmlAddress, linkDestination } from "./link-spans";
 import { findLinkSpans } from "./parse";
 import { IMAGE_EXTENSIONS, splitEmbedInner } from "./attachments";
+import type { NoteLink } from "./resolve";
 
 const markdownParser = unified().use(remarkParse);
 const EMBED = /!\[\[([^\]]+)\]\]/g;
@@ -27,7 +28,7 @@ const NOTE_FILE = /\.(?:md|mdx|svx)$/i;
 
 export interface AgentMarkdownLinks {
   /** URL for a resolved note link: its Markdown copy, or its page when it has none. Undefined hides the link. */
-  note(target: { target: string; section?: string; type: "wikilink" | "markdown" }): string | undefined;
+  note(target: { target: string; section?: string; type: NoteLink["type"] }): string | undefined;
   /** URL for a public vault attachment named from this note. */
   asset(target: string): string | undefined;
   /** URL for a file `@svartz/plugin-media` stores. */
@@ -167,6 +168,10 @@ export function portableMarkdown(file: ProcessedFile, source: string, links: Age
       if (link.destination && !NOTE_FILE.test(link.target)) return [];
       // An unresolved wikilink becomes its label, as on the page.
       return [{ start: link.start, end: link.end, text: noteLink(url, label) }];
+    }),
+    ...findHtmlNoteLinks(visible).flatMap(({ start, end, target, section }): Replacement[] => {
+      const url = links.note({ target, section, type: "html" });
+      return url ? [{ start, end, text: htmlAddress(`${url}${anchor(section)}`) }] : [];
     }),
     ...referenceDefinitionSpans(visible).flatMap(({ start, end, target }): Replacement[] => {
       const url = definitionUrl(target, links);

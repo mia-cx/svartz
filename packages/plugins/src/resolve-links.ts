@@ -166,8 +166,8 @@ export const resolveLinks = definePlugin(() => ({
           },
         );
 
-        rewrittenContent = replaceHtmlNoteLinks(rewrittenContent, (target, section) => {
-          const slug = resolveLink({ raw: "", target, type: "markdown" }, slugMap, allSlugs, strategy, file.slug, noteFiles);
+        rewrittenContent = replaceHtmlNoteLinks(rewrittenContent, ({ target, section }) => {
+          const slug = resolveLink({ raw: "", target, type: "html" }, slugMap, allSlugs, strategy, file.slug, noteFiles);
           return slug === null ? undefined : toRelativeNoteHref(file.slug, slug, section);
         });
 

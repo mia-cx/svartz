@@ -5,7 +5,7 @@ import { buildSlugMap, resolveLink } from "./internal/resolve";
 import { createAssetResolver } from "./internal/asset-references";
 import { encodeAttachmentPath, renderAssetEmbed, splitEmbedInner } from "./internal/attachments";
 import { alternateNames } from "./internal/routes";
-import { replaceEmbeds } from "./internal/link-spans";
+import { replaceEmbeds, replaceHtmlNoteLinks } from "./internal/link-spans";
 import { extractSectionMarkdown, findWikilinkSpans, type PositionedLink } from "./internal/parse";
 import { transformMarkdown } from "./transform-ofm";
 
@@ -106,7 +106,13 @@ export const transformEmbeds = definePlugin(() => ({
           ? extractSectionMarkdown(targetSource, new GithubSlugger().slug(section)) ?? targetSource
           : targetSource;
 
-        const expanded = replaceEmbeds(embeddedMarkdown, (_raw, inner) => {
+        // Seen from the page that shows it, before a nested embed adds links of its own.
+        const placed = replaceHtmlNoteLinks(embeddedMarkdown, (link) => {
+          const resolved = resolveLink({ raw: "", target: link.target, type: "html" }, slugMap, allSlugs, ctx.config.linkResolution, targetSlug, noteFiles);
+          return resolved === null ? undefined : relativeNoteHref(sourceSlug, resolved, link.section);
+        });
+
+        const expanded = replaceEmbeds(placed, (_raw, inner) => {
           const parsed = splitEmbedInner(inner);
           const assetPath = resolveAsset(noteBySlug.get(targetSlug)!, parsed.target);
           if (assetPath) {

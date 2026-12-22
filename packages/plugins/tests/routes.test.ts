@@ -391,6 +391,25 @@ describe("canonical route allocation", () => {
     expect(links.links).toEqual([]);
   });
 
+  it.each([
+    ["the note at that path, though one beside the link has the same name", "Paris.md", "../../paris/"],
+    ["the note beside it when the address says so", "./Paris.md", "../paris/"],
+    ["a note that moved, by its name", "old/Lyon.md", "../../cities/lyon/"],
+    ["a file name with a percent sign", "100% map.md", "../../100-percent-map/"],
+    ["a file name that reads as encoded, as it is written", "50%25 rule.md", "../../50-percent25-rule/"],
+    ["an encoded address", "My%20Note.md", "../../my-note/"],
+  ])("resolves a link in raw HTML to %s", (_what, href, expected) => {
+    const ctx = context([
+      note("Paris.md", "Root"), note("places/Paris.md", "Beside"), note("cities/Lyon.md", "L"), note("My Note.md", "N"),
+      note("100% map.md", "M"), note("50%25 rule.md", "R"), note("50% rule.md", "Another"),
+      note("places/table.md", `<table><tr><td><a href="${href}">x</a></td></tr></table>`),
+    ]);
+    parseFrontmatter().parseFrontmatter!.run(ctx);
+    allocateRoutesPlugin().allocateRoutes!.run(ctx);
+    resolveLinks().resolveLinks!.run(ctx);
+    expect(ctx.files.at(-1)!.content).toContain(`<a href="${expected}">`);
+  });
+
   it("rewrites only authored Markdown links and keeps code out of the graph", () => {
     const ctx = context([
       note("target.md", "Target"),
