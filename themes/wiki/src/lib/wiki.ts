@@ -174,7 +174,10 @@ export function articleLists(entry: IndexEntry, vault: VaultView, themeConfig: P
 	if (known) return known;
 	const { types, titles } = siteIndex({ entries: vault.entries, metadataFields: vault.metadataFields, themeConfig });
 	const context = { href: entry.href, types, titleAt: (href: string) => titles.get(href) };
-	const lists = pageLists(entry, types).flatMap((list): ArticleList[] => {
+	// A notice's own page documents the notice, whatever its `type`, so it has only the lists it gives itself.
+	const isNotice = noticeAt(entry.path, siteNotices(vault.entries)) !== undefined;
+	const page = isNotice ? { path: entry.path, properties: { ...entry.properties, type: undefined } } : entry;
+	const lists = pageLists(page, types).flatMap((list): ArticleList[] => {
 		let groups = list.via.length > 0 ? fillList(list, vault.note(entry.slug)?.backlinks ?? [], context) : wholeLists.get(list);
 		if (!groups) wholeLists.set(list, (groups = fillList(list, vault.entries, context)));
 		const count = groups.reduce((total, { pages }) => total + pages.length, 0);

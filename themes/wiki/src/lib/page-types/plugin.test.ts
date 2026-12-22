@@ -282,19 +282,28 @@ it('gives a category called Index an address of its own', async () => {
 	expect(new Set([...hrefs, '/tags/']).size).toBe(4);
 });
 
-it("doesn't head a group with a locked page's title", async () => {
+it("doesn't head a group with a locked or hidden page's title", async () => {
 	vi.stubEnv('WIKI_STAFF', 'secret');
-	const { index } = await build(
+	const { index, ctx } = await build(
 		[
 			note('types/Artwork.md', 'defines: artwork\nfields: { alliance: { kind: link } }'),
 			note('All.md', 'navboxes: [{ title: Artworks, from: artwork, groupBy: alliance }]'),
 			note('Tide.md', 'title: Tide\ntype: artwork\nalliance: "[[osu]]"'),
-			note('osu.md', 'title: Secret name\npassword_group: staff')
+			note('Wall.md', 'title: Wall\ntype: artwork\nalliance: "[[ring]]"'),
+			note('osu.md', 'title: Secret name\npassword_group: staff'),
+			note('ring.md', 'title: Hidden name\npassword_group: staff\nhide_locked: true')
 		],
 		{ passwordGroups: { staff: { env: 'WIKI_STAFF' } }, meta: { 'svartz:protectionReady': true } }
 	);
-	const vault = createVaultView(index, 'wiki');
-	expect(articleLists(vault.note('all')!.entry, vault).flatMap(({ groups }) => groups.map(({ heading }) => heading))).toEqual(['Osu']);
+	const headings = (shown: Index) => {
+		const vault = createVaultView(shown, 'wiki');
+		return articleLists(vault.note('all')!.entry, vault).flatMap(({ groups }) => groups.map(({ heading }) => heading));
+	};
+	expect(headings(index)).toEqual(['Osu', 'Ring']);
+	// A hidden note keeps its title even from readers who have unlocked its group.
+	const entries = (ctx.meta.get('svartz:protectedEntries') as Map<string, Index['entries']>).get('staff')!;
+	const unlocked = { entries, search: [{ slug: 'osu' }], graph: {} } as unknown as ProtectedGroupPayload;
+	expect(headings(mergeProtectedIndex(index, [unlocked]))).toEqual(['Ring', 'Secret name']);
 });
 
 it('warns when two categories share an address, and names both', async () => {
@@ -303,4 +312,17 @@ it('warns when two categories share an address, and names both', async () => {
 	// The same title in another case is the same category.
 	const { warnings } = await build([type, guide('A', 'C++'), guide('B', '"C#"'), guide('D', 'C++'), guide('E', 'Go'), note('F.md', 'tags: [go guides]')]);
 	expect(warnings).toEqual(['[svartz:index] The categories "C++ guides" and "C# guides" share the address /tags/c-guides/, so one page lists both']);
+});
+
+it("gives a notice's page and a page type's page none of a type's lists", async () => {
+	const { index } = await build([
+		note('types/Place.md', 'defines: place\ntype: place\nnavboxes: [{ title: Places, from: place }]'),
+		note('notices/Flooded.md', 'title: Flooded\ntone: caution\ntype: place\nnavboxes: [{ title: Dry places, from: place }]'),
+		note('Vessa.md', 'title: Vessa\ntype: place')
+	]);
+	const titles = (slug: string) => listsOn(index, slug).map(([title]) => title);
+	expect(titles('vessa')).toEqual(['Places']);
+	expect(titles('types/place')).toEqual([]);
+	// A list of its own is the notice's to have.
+	expect(titles('notices/flooded')).toEqual(['Dry places']);
 });
