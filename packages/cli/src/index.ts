@@ -878,6 +878,8 @@ function createProgram(): Command {
     .option("--mapping <file>", "A YAML file with the articles to skip, and the articles and files to hold")
     .option("--no-history", "Import only the current text, as files. Otherwise every edit becomes a commit in the vault's git repository")
     .option("--page <title>", "Import this article alone; repeat for more", repeat, [])
+    .option("--files <where>", `Upload the articles' files too: to the "site"'s storage on Cloudflare, or the "local" one svartz dev uses. Otherwise articles show them from the wiki`)
+    .option("--config <path>", "Path to svartz.config.ts, for --files")
     .option("-y, --yes", "Accept the wiki's licence without being asked")
     .action(async (wiki: string, flags: ImportFlags) => {
       await importCommand(wiki, flags);

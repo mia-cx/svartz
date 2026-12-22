@@ -145,6 +145,13 @@ export async function findFile(db: Database, hash: string): Promise<StoredFile |
   };
 }
 
+/** Which of these SHA-256s need no upload to bucket `bucket`: it serves a copy, or the file was taken down. */
+export async function findSettled(db: Database, bucket: string, hashes: readonly string[]): Promise<Set<string>> {
+  const { results } = await db.prepare(`SELECT hash FROM media_files f WHERE hash IN (SELECT value FROM json_each(?2))
+      AND (removed_at IS NOT NULL OR EXISTS (SELECT 1 FROM media_copies c WHERE c.hash = f.hash AND c.bucket = ?1))`).bind(bucket, JSON.stringify(hashes)).all<{ hash: string }>();
+  return new Set(results.map(({ hash }) => hash));
+}
+
 /** What a moderator is told about a file. */
 export interface FileDetails extends Omit<StoredFile, "copies" | "size"> {
   /** The id of the account that uploaded it. */
