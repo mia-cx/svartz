@@ -174,6 +174,18 @@ describe("files", () => {
     expect(await saved()).toContain(`> A wave.![one](${reference("a")})\n> ![two](${reference("b")})\n> ![the_plan.pdf](media:${"c".repeat(64)}.pdf)\n`);
   });
 
+  it("added in a heading, where the cursor starts, go under it in their order", async () => {
+    await edit(NOTE, "Rich text");
+    await pick("Add images or files", [picture("one.png"), picture("two.png"), picture("three.png")]);
+    for (const [name, digit] of [["two.png", "b"], ["three.png", "c"], ["one.png", "a"]] as const) {
+      (await sending(name)).arrive(reference(digit));
+      await expect.element(row(name)).not.toBeInTheDocument();
+    }
+    const lines = (await saved()).split("\r\n");
+    expect(lines.filter(Boolean)).toEqual(["---", "title: Tide", "---", "# Tide", `![one](${reference("a")})`, `![two](${reference("b")})`, `![three](${reference("c")})`, "A wave."]);
+    expect(lines.slice(3, 6)).toEqual(["# Tide", "", `![one](${reference("a")})`]);
+  });
+
   it.each([
     ["sunset_over-the bay.JPG", "sunset over the bay"], ["IMG_2041.jpg", ""], ["image.png", ""], ["Screenshot 2026-12-22 at 10.01.png", ""],
     ["20261222_101500.jpg", ""], ["3f2b8c1e-77aa-4d1e-9b0c-aa10bb20cc30.png", ""], ["imagine [a|b].png", "imagine a b"], ["Badge.png", "Badge"],
@@ -220,7 +232,7 @@ describe("a file that doesn't arrive", () => {
     await cursorAfter("A wave.");
     paste(editor().element(), [picture()]);
     (await sending("sunset.png")).fail("Couldn't reach the site. Check your connection and try again.", true);
-    await expect.element(row("sunset.png")).toHaveTextContent("sunset.png didn’t upload. Couldn't reach the site.");
+    await expect.element(row("sunset.png")).toHaveTextContent("sunset.png didn't upload. Couldn't reach the site.");
     await userEvent.keyboard(" Still writing.");
     await row("sunset.png").getByRole("button", { name: "Try again" }).click();
     await expect.element(row("sunset.png").getByRole("button", { name: "Cancel" })).toHaveFocus();
@@ -257,7 +269,7 @@ describe("a file that doesn't arrive", () => {
     upload.fail("Couldn't reach the site.", true);
     await expect.element(row("sunset.png").getByRole("button", { name: "Try again" })).toHaveFocus();
     await publish();
-    await expect.element(page.getByRole("alert")).toHaveTextContent("sunset.png didn’t upload. Try again, or remove it.");
+    await expect.element(page.getByRole("alert")).toHaveTextContent("sunset.png didn't upload. Try again, or remove it.");
     await row("sunset.png").getByRole("button", { name: "Remove" }).click();
     expect(page.getByRole("alert").elements()).toEqual([]);
     expect(sent).not.toHaveBeenCalled();

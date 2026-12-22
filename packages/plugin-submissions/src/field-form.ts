@@ -311,6 +311,7 @@ export class FieldForm {
       choose.textContent = src ? "Replace image" : "Choose image";
       remove.hidden = !stored;
       controls.hidden = row !== undefined;
+      element.toggleAttribute("data-held", input.hidden || controls.hidden);
       // The field's label is for whichever control stands for it.
       const labelled = !stored ? input : uploads?.types.image ? choose : remove;
       for (const control of [input, choose, remove]) control.removeAttribute("id");
@@ -408,7 +409,7 @@ export class FieldForm {
       write(reference) {
         const { doc, lineBreak } = view.state;
         const frontmatter = Frontmatter.read(doc, lineBreak);
-        if (!frontmatter) return "The page’s properties can’t be read. Check the lines between the two ---, then try again.";
+        if (!frontmatter) return "The page's properties can't be read. Check the lines between the two ---, then try again.";
         const target = path();
         if (!target) return undefined;
         const source = (flow: boolean) => encode(reference, "", { flow });

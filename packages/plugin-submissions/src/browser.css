@@ -490,13 +490,35 @@
 	vertical-align: middle;
 }
 
+.svartz-submissions .cm-line .svartz-submissions-upload {
+	margin-inline: var(--sv-space-1);
+}
+
 .svartz-submissions-upload[data-failed] {
 	border-color: var(--sv-signal);
 }
 
 .svartz-submissions-upload progress {
-	inline-size: 8rem;
-	accent-color: var(--sv-accent);
+	appearance: none;
+	flex: 0 1 8rem;
+	min-inline-size: 4rem;
+	block-size: 0.375rem;
+	border: 0;
+	border-radius: 999px;
+	background: var(--sv-rule);
+	overflow: hidden;
+}
+
+.svartz-submissions-upload progress::-webkit-progress-bar {
+	background: transparent;
+}
+
+.svartz-submissions-upload progress::-webkit-progress-value {
+	background: var(--sv-accent);
+}
+
+.svartz-submissions-upload progress::-moz-progress-bar {
+	background: var(--sv-accent);
 }
 
 .svartz-submissions-upload [hidden] {
@@ -897,6 +919,11 @@
 }
 
 .svartz-submissions-image [hidden] {
+	display: none;
+}
+
+/* The hint says what to type, so it goes with the input. */
+.svartz-submissions-form-field:has(> .svartz-submissions-image[data-held]) > .svartz-submissions-help > p:not(.svartz-submissions-mistake) {
 	display: none;
 }
 

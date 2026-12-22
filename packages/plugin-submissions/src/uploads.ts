@@ -30,6 +30,7 @@ class Upload {
 
   /** `done` takes the stored file, and answers what kept it off the page, if anything did. */
   constructor(readonly file: File, private readonly uploads: Uploads, private readonly only: MediaKind | undefined, private readonly done: (media: Media) => string | undefined, remove: () => void) {
+    this.element.dataset.svSignal = "";
     this.element.setAttribute("role", "group");
     this.element.setAttribute("aria-label", `Upload of ${file.name}`);
     // Says that the file is on its way and that it failed. The percentage would interrupt all the time.
@@ -79,7 +80,7 @@ class Upload {
     const focused = this.element.contains(document.activeElement);
     this.failed = failure !== undefined;
     this.element.toggleAttribute("data-failed", this.failed);
-    this.#text.textContent = failure ? `${this.file.name} didn’t upload. ${failure.message}` : `Uploading ${this.file.name}`;
+    this.#text.textContent = failure ? `${this.file.name} didn't upload. ${failure.message}` : `Uploading ${this.file.name}`;
     this.#progress.hidden = this.#percent.hidden = this.failed;
     this.#retry.hidden = !failure?.retry;
     this.#remove.textContent = failure ? "Remove" : "Cancel";
@@ -141,7 +142,8 @@ class Tray {
 
   /** Send `files` to land at `pos`. */
   add(files: readonly File[], pos: number) {
-    for (const file of files) this.#start(file, { pos });
+    const line = this.view.state.doc.lineAt(pos);
+    for (const file of files) this.#start(file, { pos: HEADING.test(line.text) ? line.to : pos });
     this.#draw();
   }
 
@@ -258,7 +260,7 @@ export function pendingUpload(view: EditorView): { readonly message: string; foc
   if (!item) return undefined;
   const { name } = item.upload.file;
   return {
-    message: item.upload.failed ? `${name} didn’t upload. Try again, or remove it.` : `${name} is still uploading. Wait for it, or cancel it.`,
+    message: item.upload.failed ? `${name} didn't upload. Try again, or remove it.` : `${name} is still uploading. Wait for it, or cancel it.`,
     focus() {
       if (!item.field?.shown) view.dispatch({ effects: EditorView.scrollIntoView(Math.max(item.pos, bodyStart(view.state.doc))) });
       item.upload.focus();
@@ -277,6 +279,8 @@ export function describe(name: string, kind: MediaKind): string {
 
 const UPLOAD_BEFORE = /!\[[^\]]*\]\(media:[^)\s]*\)$/;
 const UPLOAD_AFTER = /^!\[[^\]]*\]\(media:/;
+/** A heading, quoted or not, which holds no picture: one added there goes under it. */
+const HEADING = /^(?:[ \t]*>[ \t]?)*#{1,6}[ \t]/;
 /** Up to a place in a line of frontmatter where a value goes. */
 const VALUE = /(?:^|\s)(?:[^\s#][^#]*?:|-)\s*$/;
 
@@ -297,8 +301,13 @@ function written(state: EditorState, pos: number, media: Media, fileName: string
     const start = bodyStart(doc);
     return start > end ? { from: start, insert: `${text}${lineBreak}${doc.lineAt(start).text ? lineBreak : ""}` } : { from: end, insert: `${lineBreak}${text}` };
   }
+  const quotes = /^(?:[ \t]*>[ \t]?)*/.exec(line.text)![0];
+  if (HEADING.test(line.text)) {
+    const below = line.number < doc.lines && doc.line(line.number + 1).text.slice(quotes.length).trim();
+    return { from: line.to, insert: `${lineBreak}${quotes.trimEnd()}${lineBreak}${quotes}${text}${below ? `${lineBreak}${quotes.trimEnd()}` : ""}` };
+  }
   // Uploads added together each get a line, in the quote they are in. A table's row has only the one.
-  const apart = line.text.includes("|") ? " " : `${lineBreak}${/^(?:[ \t]*>[ \t]?)*/.exec(line.text)![0]}`;
+  const apart = line.text.includes("|") ? " " : `${lineBreak}${quotes}`;
   return { from: pos, insert: `${UPLOAD_BEFORE.test(before) ? apart : ""}${text}${UPLOAD_AFTER.test(line.text.slice(pos - line.from)) ? apart : ""}` };
 }
 
@@ -381,6 +390,10 @@ export const takeUploads = (uploads: Uploads): Extension => [
       if (files.length === 0 || !view.state.facet(EditorView.editable)) return false;
       view.plugin(uploadTray)!.add(files, view.state.selection.main.to);
       return true;
+    },
+    dragover(event, view) {
+      // Says that the text takes files, which not every browser assumes.
+      return Boolean(event.dataTransfer?.types.includes("Files")) && view.state.facet(EditorView.editable);
     },
     drop(event, view) {
       const files = filesIn(event.dataTransfer);
