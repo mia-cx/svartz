@@ -4,8 +4,8 @@
  * the App's bot, with the save's trailers, and never over a file that changed since the caller read it. A branch whose
  * rules refuse the commit is never sent a pull request instead. The commit is recorded as the account's save, which
  * history and contributions show as theirs, and which reputation owes nothing: the content is someone else's work.
- * The commits it undoes are recorded with it, and earn nothing afterwards: what their saves earned is taken back at
- * once, or by the next credit run when that fails. Page history's revert (`@svartz/plugin-history`) uses it.
+ * The commits it undoes are stored before the branch moves, and earn nothing once it has: what their saves earned is
+ * taken back at once, or by the next credit run when that fails. Page history's revert (`@svartz/plugin-history`) uses it.
  *
  * It also answers which pages restored content claims ({@link Restorer.claims}), as a save's commit checks them.
  */
@@ -17,7 +17,8 @@ import { CommitsUnavailable, sourceToken, type CommitSource } from "./commits";
 import { takeBack } from "./credit";
 import { SubmissionError } from "./errors";
 import { blobSha, commitSubmission, type Attribution, type CommitResult, type Person } from "./github";
-import { isDatabase, migrate, recordEdit, scopeOf, type Mirror } from "./mirror";
+import { createGuard } from "./guard";
+import { isDatabase, markReverting, migrate, recordEdit, scopeOf, type Mirror } from "./mirror";
 
 export type { RouteClaims } from "./claims";
 
@@ -68,14 +69,25 @@ export type Restored =
   | { readonly kind: "commit"; readonly sha: string; readonly url: string }
   | { readonly kind: "unchanged" | "changed" | "protected" | "busy" };
 
+/** Why an account may not restore right now, for it to read; `retryAfter` is how many seconds it waits, when known. */
+export interface Limited {
+  readonly message: string;
+  readonly retryAfter?: number;
+}
+
 /** Commits for one request. Make one per request with {@link restorer}. */
 export interface Restorer {
+  /**
+   * Count one restore against `account`'s own limit, the submissions plugin's `guard.rateLimit`, apart from its saves
+   * and reviews: `undefined` when it may go ahead. Ask before any GitHub request.
+   */
+  limit(account: Account): Promise<Limited | undefined>;
   /** The pages `markdown` at `vaultPath` claims, as permissions name them, when it publishes as page `self` now. */
   claims(vaultPath: string, markdown: string, self: string): ReadonlySet<string> | undefined;
   /**
    * Commit `restore.markdown` at its page's path as `restore.account`, record it as their save with the commits it
    * undoes, then take back what those commits' saves earned. GitHub failing throws {@link CommitsUnavailable};
-   * anything `beforeMove` throws propagates, and nothing moves. A failed record or take-back is logged: the commit
+   * anything `beforeMove` throws, or storing what the commit undoes, propagates, and nothing moves. A failed record or take-back is logged: the commit
    * stands, and credit takes back what the undone saves earned on its next run.
    */
   restore(restore: Restore): Promise<Restored>;
@@ -89,6 +101,7 @@ export function restorer(source: CommitSource, claimed: RouteClaims, token = sou
   const { repo, root, credentials } = source;
   const committer = credentials.app ? appCommitter(repo, credentials.app, token) : undefined;
   const claims = routeClaims(claimed);
+  const guard = createGuard({ rateLimit: source.rateLimit });
   const repoPath = (path: string) => (root ? `${root}/${path}` : path);
 
   async function mirrorFor(context: ServerContext): Promise<Mirror> {
@@ -103,10 +116,22 @@ export function restorer(source: CommitSource, claimed: RouteClaims, token = sou
     forRequest: (context: ServerContext): Restorer => ({
       claims,
 
+      async limit(account) {
+        try {
+          await guard.limit(`revert:account:${account.id}`, context.env, "reverts");
+          return undefined;
+        } catch (error) {
+          if (!(error instanceof SubmissionError)) throw error;
+          return { message: error.message, ...error.retryAfter !== undefined && { retryAfter: error.retryAfter } };
+        }
+      },
+
       async restore({ account, request, page, markdown, current, undoes, title, note, beforeMove }) {
         if (!committer) throw new CommitsUnavailable("only a GitHub App commits as an account");
         const path = repoPath(page.path);
         const id = crypto.randomUUID().replaceAll("-", "");
+        // Before any request, so a database that can't be reached refuses the restore whole.
+        const mirror = await mirrorFor(context);
         let committed: CommitResult;
         try {
           const by = await commitAttribution(account, await committer(context.env), request, context);
@@ -115,7 +140,12 @@ export function restorer(source: CommitSource, claimed: RouteClaims, token = sou
             { kind: "edit", id, path, page: page.href, pageUrl: new URL(page.href, request.url).href, markdown, note, title, submitter: account.identity },
             await blobSha(current),
             by,
-            { beforeMove },
+            {
+              async beforeMove(commit) {
+                await markReverting(mirror, commit.sha, undoes);
+                await beforeMove(commit);
+              },
+            },
           );
         } catch (error) {
           if (!(error instanceof SubmissionError)) throw error;
@@ -126,8 +156,7 @@ export function restorer(source: CommitSource, claimed: RouteClaims, token = sou
         if (committed.kind === "review") return { kind: committed.reason };
         if (!committed.made) return { kind: "unchanged" };
         const { sha, url } = committed;
-        const mirror = mirrorFor(context);
-        await mirror.then((records) => recordEdit(records, {
+        await recordEdit(mirror, {
           id,
           owner: `account:${account.id}`,
           kind: "commit",
@@ -140,14 +169,14 @@ export function restorer(source: CommitSource, claimed: RouteClaims, token = sou
           newPage: false,
           earns: false,
           undoes,
-        })).catch((error: unknown) => {
-          // The commit landed. Lost are the account's name on it (history shows its git author instead) and what it
-          // undid, so a save the mirror doesn't know landed yet may still earn once it does.
+        }).catch((error: unknown) => {
+          // The commit landed. Lost is the account's name on it: history shows its git author instead. What it undid was
+          // stored before the branch moved.
           console.error(`[submissions] restored ${path} as ${sha} but couldn't record it as the account's save`, error);
         });
         // Read after the record above stored what it undid: a save credited meanwhile is found here, and one credited
         // later finds the record.
-        await mirror.then((records) => takeBack(records, repo, context.env, undoes)).catch((error: unknown) => {
+        await takeBack(mirror, repo, context.env, undoes).catch((error: unknown) => {
           console.error(`[submissions] restored ${path} as ${sha} but couldn't take back what it undid earned yet; credit will`, error);
         });
         return { kind: "commit", sha, url };

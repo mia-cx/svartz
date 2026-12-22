@@ -17,8 +17,8 @@
  * A file is shown only when the reviewer holds `submissions:reviews:write` on the page it publishes as now, or would
  * publish as; a file outside the vault needs the permission on the whole site. While the pull request is open, a page
  * also needs the permission on every route its content at the head claims (`claims`, as a save's commit checks them),
- * so merging can't hand it a page the reviewer may not review; a page whose head can't be read counts as one they may
- * not. Other files are counted, never named, and neither are diff threads on them. Every action needs the permission
+ * so merging can't hand it a page the reviewer may not review. The pages are read together, in one request; while
+ * GitHub can't be asked for one, nothing can be decided, and the view says to try again. Other files are counted, never named, and neither are diff threads on them. Every action needs the permission
  * on every file the pull request changes, at the head GitHub holds now, which must be the head the reviewer looked at
  * for anything but a comment.
  *
@@ -36,7 +36,7 @@ import type { DashboardPanel, ServerContext } from "@svartz/core";
 import { pathRoute } from "@svartz/plugins/routes";
 import { PLUGIN_ID, type EditStage, type LinkTarget, type PreviewSettings } from "./api";
 import { attributed, header, MAX_REPLY_LENGTH, postedText, type Sender } from "./attribution";
-import { CommitsUnavailable, type CommitReader, type FileAt } from "./commits";
+import type { CommitReader, FileAt } from "./commits";
 import { SubmissionError } from "./errors";
 import {
   baseBranch,
@@ -224,21 +224,22 @@ export function createReview(setup: ReviewSetup) {
     return setup.branch ?? await readBranch(mirror) ?? baseBranch(github);
   }
 
+  /** The vault path of a page `pull` would publish `file` as, whose content may claim routes; `undefined` for any other file. */
+  function claimingPath(file: ChangedFile, pull: PullState): string | undefined {
+    const inside = vaultPath(file.path);
+    return pull.open && inside !== undefined && NOTE.test(inside) && file.status !== "removed" ? inside : undefined;
+  }
+
   /**
    * `file`, which the reviewer may review by its paths, judged by the routes its content claims too: only a page of an
-   * open pull request, whose head merging would publish, claims any. Its head is read through `reader`, within the
-   * reader's allowance.
+   * open pull request, whose head merging would publish, claims any. `heads` holds the pages' contents there, as
+   * {@link claimingPath} names them; one absent from it couldn't be read.
    */
-  async function judge(file: ChangedFile, pull: PullState, reader: CommitReader, may: Reviewer): Promise<Judged> {
-    const inside = vaultPath(file.path);
-    if (!pull.open || inside === undefined || !NOTE.test(inside) || file.status === "removed") return { file, reviewable: true };
-    let at: FileAt;
-    try {
-      at = await reader.headFile(inside, pull.headSha);
-    } catch (error) {
-      if (!(error instanceof CommitsUnavailable)) throw error;
-      return { file, reviewable: false, unread: true };
-    }
+  async function judge(file: ChangedFile, pull: PullState, heads: ReadonlyMap<string, FileAt>, may: Reviewer): Promise<Judged> {
+    const inside = claimingPath(file, pull);
+    if (inside === undefined) return { file, reviewable: true };
+    const at = heads.get(inside);
+    if (!at) return { file, reviewable: false, unread: true };
     if (at.kind !== "file") return { file, reviewable: false };
     // A route the page already holds, under its old path when this moves it, is no new claim.
     const before = vaultPath(file.previousPath ?? file.path);
@@ -260,10 +261,11 @@ export function createReview(setup: ReviewSetup) {
     if (!pull || !sameRepository(pull.baseRepo, setup.repo) || pull.baseRef !== await contentBranch(mirror, github)) throw notFound();
     const { files, complete } = await readChanges(github, pull.baseSha, pull.headSha);
     const allowed = await Promise.all(files.map(async (file) => await may.path(file.path) && (file.previousPath === undefined || await may.path(file.previousPath))));
-    const reader = setup.reader(context);
+    const pages = files.flatMap((file, index) => (allowed[index] ? claimingPath(file, pull) ?? [] : []));
+    const heads = pages.length > 0 ? await setup.reader(context).headFiles(pages, pull.headSha) : new Map<string, FileAt>();
     const judged: Judged[] = [];
-    // One at a time, so the reader's allowance goes to the files in GitHub's order.
-    for (const [index, file] of files.entries()) judged.push(allowed[index] ? await judge(file, pull, reader, may) : { file, reviewable: false });
+    // One at a time, so the pages checked first are the ones in GitHub's order.
+    for (const [index, file] of files.entries()) judged.push(allowed[index] ? await judge(file, pull, heads, may) : { file, reviewable: false });
     return { github, pull, files: judged, complete, mayAct: complete && judged.every(({ reviewable }) => reviewable) };
   }
 
@@ -428,6 +430,8 @@ export function createReview(setup: ReviewSetup) {
     const open = inspected?.pull.open === true;
     const acts = inspected?.mayAct === true;
     const files = inspected ? await reviewedFiles(inspected, context) : [];
+    const unread = inspected?.files.filter((file) => file.unread).length ?? 0;
+    const hidden = (inspected?.files.length ?? 0) - files.length - unread;
     // The page the site saved is named and linked only to whoever may review it.
     const saved = edit && await may.path(edit.path) ? edit.path : null;
     const published = saved === null ? undefined : vaultPath(saved);
@@ -450,7 +454,8 @@ export function createReview(setup: ReviewSetup) {
         : {}),
       changes: changesSection({
         files,
-        hidden: inspected ? inspected.files.length - files.length : 0,
+        hidden,
+        unread,
         complete: inspected?.complete ?? true,
         unavailable: !inspected,
         comments: acts && open ? { action: `${routes}/line/`, number, head: inspected!.pull.headSha } : undefined,
@@ -467,7 +472,8 @@ export function createReview(setup: ReviewSetup) {
             ...(edit ? { close: { action: `${context.base}/close/`, returnTo: here } } : {}),
           }
           : undefined,
-        blocked: open && !acts,
+        // Files that couldn't be read may be ones to review: only one that isn't settles it.
+        blocked: !open || acts ? undefined : unread > 0 && hidden === 0 && inspected?.complete ? "unread" : "not-allowed",
         status,
       }),
     });

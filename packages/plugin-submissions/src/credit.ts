@@ -21,10 +21,12 @@
  * can fail. So credit owns the rule: every run also takes back each undone save whose reversal isn't recorded
  * (`submissions_credits.reversed`), whatever its state, and records it once auth's ledger holds it. Both sides write
  * first and check second: credit checks for the marker again as it records a settlement, and a revert reads the
- * earnings only after storing its marker. No order leaves points.
+ * earnings only after storing its marker. No order leaves points. The marker is also stored with the revert's commit
+ * before the branch moves to it (`submissions_reverting`), and each run starts by honouring those whose commit the
+ * mirror holds, so a revert that landed takes its points back even when every write after it failed.
  */
 import { postReputation, reverseReputation, type ReputationEvent, type Reversal } from "@svartz/auth/server";
-import type { Mirror } from "./mirror";
+import { honourReverts, type Mirror } from "./mirror";
 import { integer, inVault, object, text } from "./records";
 
 /** Saves settled per run, at most; the rest wait for the next. */
@@ -32,6 +34,9 @@ const CREDIT_BATCH = 50;
 
 /** Settled saves whose reversal a revert couldn't write, taken back per run besides, at most. */
 const REVERSAL_BATCH = 10;
+
+/** Saves a revert takes back at once, at most; credit takes back the rest, a run at a time. */
+const TAKE_BACK_BATCH = 100;
 
 interface Owed {
   id: string;
@@ -81,10 +86,12 @@ function settle(row: Owed, repo: string): Settlement {
 
 /**
  * Post what the mirror shows landed or was declined, and take back what undone saves earned, then mark each save
- * settled. `env` holds auth's `SVARTZ_DB`. One query reads both kinds, and one more per save records it.
+ * settled. `env` holds auth's `SVARTZ_DB`. One call honours landed reverts, one query reads both kinds, and one more
+ * per save records it.
  */
 export async function credit(mirror: Mirror, repo: string, env: Readonly<Record<string, unknown>>): Promise<void> {
   const { db, scope } = mirror;
+  await honourReverts(mirror);
   const { results } = await db.prepare(`WITH picked (id) AS (
       SELECT edit_id FROM (SELECT k.edit_id FROM submissions_credits k JOIN submissions_edits e ON e.id = k.edit_id
           LEFT JOIN submissions_commits c ON e.kind = 'commit' AND c.scope = e.scope AND c.sha = e.commit_sha
@@ -130,11 +137,11 @@ export async function credit(mirror: Mirror, repo: string, env: Readonly<Record<
 
 /**
  * Take back what landing `commits` earned (see {@link earnings}), then record each reversal so {@link credit} needn't
- * write it again. Throws when either write fails; credit then takes those saves back on its next run, as long as
+ * write it again: at most {@link TAKE_BACK_BATCH}, leaving more to credit. Throws when either write fails; credit then takes those saves back on its next run, as long as
  * `commits` are stored as undone. Two D1 calls besides auth's.
  */
 export async function takeBack(mirror: Mirror, repo: string, env: Readonly<Record<string, unknown>>, commits: readonly string[]): Promise<void> {
-  const earned = await earnings(mirror, repo, commits);
+  const earned = (await earnings(mirror, repo, commits)).slice(0, TAKE_BACK_BATCH);
   if (earned.length === 0) return;
   await reverseReputation(env, earned.map(({ account, ref }) => ({ account, ref })));
   await mirror.db.prepare("UPDATE submissions_credits SET reversed = 1 WHERE edit_id IN (SELECT value FROM json_each(?))")

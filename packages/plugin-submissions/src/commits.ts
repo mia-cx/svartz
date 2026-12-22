@@ -8,7 +8,9 @@
  * {@link commitReader} reads the mirror and asks GitHub for what it can't answer: a file's history in the branch's
  * order, commits it doesn't hold, and file content at a commit. Every GitHub request goes through the submissions
  * plugin's credentials and honours the pause it shares with the reconcile poll, so reads never spend the requests the
- * poll keeps for saves; each reader makes at most {@link MAX_GITHUB_READS} of them.
+ * poll keeps for saves; each reader makes at most {@link MAX_GITHUB_READS} of them, unless its maker allows another
+ * number. A page's list of changes is kept with GitHub's ETag, so reading one that hasn't changed costs a 304, which
+ * GitHub doesn't count against the hourly allowance.
  *
  * Paths are vault paths, such as `guides/setup.md`; the mirror's repository paths stay inside this module. Text from
  * a commit (messages, names) is as GitHub sent it, for whoever shows it to escape.
@@ -28,6 +30,7 @@ import { isDatabase, migrate, readBranch, scopeOf, type Mirror } from "./mirror"
 import { hasNextPage, pause, readPause, reconcile, resumeAt } from "./reconcile";
 import { inVault, list, listedCommit, object, text, type CommitRecord } from "./records";
 import type { RouteClaims } from "./claims";
+import type { RateLimitOptions } from "./guard";
 import type { BuildData, Credentials, ServerOptions } from "./server";
 
 /** What reading a vault's commits takes: JSON, for the reader's server data. Holds no secret, only where they are. */
@@ -43,6 +46,8 @@ export interface CommitSource {
   readonly database: { readonly env: string };
   /** The deployment environment that means live, which the reconcile poll lists deployments of. */
   readonly environment?: string;
+  /** How many saves, and apart from them reverts, one account may make in each period. */
+  readonly rateLimit: RateLimitOptions;
 }
 
 /** A commit on the content branch. */
@@ -82,6 +87,17 @@ export type FileAt =
   /** Larger than {@link MAX_FILE_BYTES}. */
   | { readonly kind: "too-large" };
 
+/** Where a revision is among a page's changes, as {@link CommitReader.since} finds it. */
+export type Since =
+  /** `newer` are the SHAs of the page's changes after it, newest first: none when it is the latest. */
+  | { readonly kind: "found"; readonly committedAt: string; readonly newer: readonly string[] }
+  /** The page's latest change isn't the one asked for. */
+  | { readonly kind: "moved" }
+  /** GitHub listed every change to the page, and it isn't one. */
+  | { readonly kind: "absent" }
+  /** Not among the changes searched, and there are older ones. */
+  | { readonly kind: "older" };
+
 /** GitHub can't be asked right now: the shared pause holds, this reader's requests are spent, or GitHub failed. */
 export class CommitsUnavailable extends Error {
   constructor(message = "GitHub can't be asked right now") {
@@ -99,6 +115,12 @@ export interface CommitReader {
    * whether GitHub may hold older ones. Renames aren't followed: the history of a moved file starts at the move.
    */
   history(path: string, page: number): Promise<{ readonly commits: readonly Commit[]; readonly more: boolean }>;
+  /**
+   * The changes to `path` since `revision`, searching the newest `pages` pages of its history, one request each.
+   * `head`, when given, must still be its latest change. Pages after the first are listed from that latest change, so
+   * an edit landing meanwhile can't shift them. Throws {@link CommitsUnavailable} rather than answer from a part.
+   */
+  since(path: string, revision: string, options: { readonly pages: number; readonly head?: string }): Promise<Since>;
   /**
    * The commits that changed a vault file, newest commit time first, from the mirror only: those whose files it
    * knows. `before` is the sha of the last commit of the previous page; `next` is this page's, when there may be more.
@@ -131,6 +153,11 @@ export interface CommitReader {
    * which needn't be on the content branch. The caller vouches for `sha`: never pass one a reader sent.
    */
   headFile(path: string, sha: string): Promise<FileAt>;
+  /**
+   * {@link headFile} for each of `paths`, by path, in one request however many there are, plus one for each file
+   * GitHub gives only in part that way. Paths GitHub couldn't be asked for right now are absent.
+   */
+  headFiles(paths: readonly string[], sha: string): Promise<ReadonlyMap<string, FileAt>>;
   /** Have the reconcile poll read GitHub after the answer, when the mirror is stale; it backfills on its first run. */
   refresh(): void;
 }
@@ -151,6 +178,10 @@ export const MAX_FILE_BYTES = MAX_MARKDOWN_BYTES * 2;
 const CACHED_FILES = 64;
 /** Commits a worker remembers as on the content branch. */
 const CACHED_BRANCH_COMMITS = 1024;
+/** Files one GraphQL request reads. */
+const FILES_PER_REQUEST = 20;
+/** The longest list of a page's changes kept, in characters: D1 takes no value over 2 MB. */
+const MAX_STORED_LIST = 500_000;
 const SHA = /^[0-9a-f]{40}$/;
 
 /** The submissions plugin among `plugins` that keeps the mirror: enabled, with a server, and `sync` set. */
@@ -181,6 +212,7 @@ export function commitSource(ctx: PluginContext): CommitSource | undefined {
     credentials,
     database: options.sync.database,
     ...(environment ? { environment } : {}),
+    rateLimit: options.guard.rateLimit,
   };
 }
 
@@ -256,9 +288,10 @@ export function sourceToken({ repo, credentials }: CommitSource): (env: ServerCo
 
 /**
  * Reads commits for one vault. The answer makes a {@link CommitReader} per request; installation tokens and file
- * contents are kept across requests in this worker. Pass `token` to share one {@link sourceToken} with a writer.
+ * contents are kept across requests in this worker. Pass `token` to share one {@link sourceToken} with a writer. `reads`
+ * is how many GitHub requests that reader may make, {@link MAX_GITHUB_READS} by default.
  */
-export function commitReader(source: CommitSource, token = sourceToken(source)): (context: ServerContext) => CommitReader {
+export function commitReader(source: CommitSource, token = sourceToken(source)): (context: ServerContext, reads?: number) => CommitReader {
   const { repo, root } = source;
   const files = new Map<string, FileAt>();
   /** Commits known to be on the content branch. One that is stays on it; one that isn't may land, so it is asked again. */
@@ -271,7 +304,7 @@ export function commitReader(source: CommitSource, token = sourceToken(source)):
   const vaultPath = (path: string) => (root ? path.slice(root.length + 1) : path);
   const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 
-  return (context) => {
+  return (context, allowed = MAX_GITHUB_READS) => {
     let reads = 0;
     let mirror: Promise<Mirror> | undefined;
     let branchName: Promise<string> | undefined;
@@ -288,24 +321,28 @@ export function commitReader(source: CommitSource, token = sourceToken(source)):
 
     /** Spend one of this reader's requests, unless they're spent or the scope is paused. */
     async function spend(): Promise<void> {
-      if (reads >= MAX_GITHUB_READS || await readPause(await mirrorFor()) > Date.now()) throw new CommitsUnavailable();
+      if (reads >= allowed || await readPause(await mirrorFor()) > Date.now()) throw new CommitsUnavailable();
       reads++;
     }
 
-    /** GET `path` below the repository, as the poll does: a request that says to wait pauses the poll too. */
-    async function get(path: string, accept?: string): Promise<Response> {
+    /** One request to GitHub's API, as the poll makes them: an answer that says to wait pauses the poll too. */
+    async function ask(...request: [method: string, path: string, body?: unknown, accept?: string, headers?: Readonly<Record<string, string>>]): Promise<Response> {
       await spend();
       let response: Response;
       try {
-        response = await requestGitHub(await token(context.env), "GET", `/repos/${repo}${path}`, undefined, accept);
+        response = await requestGitHub(await token(context.env), ...request);
       } catch (cause) {
         throw new CommitsUnavailable(cause instanceof Error ? cause.message : String(cause));
       }
       const resume = await resumeAt(response, Date.now());
       if (resume) await pause(await mirrorFor(), resume);
-      if (!response.ok && response.status !== 404) throw new CommitsUnavailable(`GitHub answered ${response.status}`);
+      if (!response.ok && response.status !== 404 && response.status !== 304) throw new CommitsUnavailable(`GitHub answered ${response.status}`);
       return response;
     }
+
+    /** GET `path` below the repository; with `etag`, a 304 when it hasn't changed since. */
+    const get = (path: string, accept?: string, etag?: string) =>
+      ask("GET", `/repos/${repo}${path}`, undefined, accept, etag ? { "if-none-match": etag } : {});
 
     /** The content branch: configured, or the default branch's name as the mirror or, once per reader, GitHub says. */
     function branch(): Promise<string> {
@@ -351,12 +388,11 @@ export function commitReader(source: CommitSource, token = sourceToken(source)):
     }
 
     /** Commits GitHub listed, with what the mirror knows of each: its files, and the site's record of it. */
-    async function listed(values: readonly unknown[]): Promise<Commit[]> {
-      const records = values.flatMap((value) => listedCommit(value) ?? []);
+    async function listed(records: readonly CommitRecord[]): Promise<Commit[]> {
       if (records.length === 0) return [];
       const known = new Map((await rows("c.sha IN (SELECT value FROM json_each(?))", JSON.stringify(records.map(({ sha }) => sha))))
         .map((row) => [row.sha, row]));
-      return toCommits(records.map((record: CommitRecord) => known.get(record.sha) ?? {
+      return toCommits(records.map((record) => known.get(record.sha) ?? {
         sha: record.sha,
         message: record.message,
         author_name: record.authorName,
@@ -370,22 +406,94 @@ export function commitReader(source: CommitSource, token = sourceToken(source)):
 
     const newestFirst = "ORDER BY c.committed_at DESC, c.sha DESC";
 
+    /** A page of GitHub's list of a file's commits; `full` when it holds as many as were asked for, so there may be more. */
+    interface PathList {
+      readonly commits: readonly CommitRecord[];
+      readonly full: boolean;
+    }
+
     /**
      * A page of GitHub's list of the commits that changed `path`, from `from` back: the branch, or a commit known to
-     * be on it. Every commit listed is an ancestor of `from`, so on the branch too.
+     * be on it. Every commit listed is an ancestor of `from`, so on the branch too. With `keep`, the list is stored
+     * with its ETag, in one row so that a 304 always means the list beside it.
      */
-    async function githubList(path: string, from: string, page: number, size = GITHUB_PAGE_SIZE): Promise<Commit[]> {
-      const query = new URLSearchParams({ sha: from, path: repoPath(path), per_page: String(size), page: String(page) });
-      const response = await get(`/commits?${query}`);
-      const commits = response.status === 404 ? [] : await listed(list(await response.json()));
-      for (const { sha } of commits) hold(sha);
-      return commits;
+    async function pathList(path: string, from: string, page: number, { size = GITHUB_PAGE_SIZE, keep = false } = {}): Promise<PathList> {
+      const request = `/commits?${new URLSearchParams({ sha: from, path: repoPath(path), per_page: String(size), page: String(page) })}`;
+      const { db, scope } = await mirrorFor();
+      const stored = keep
+        ? (await db.prepare("SELECT etag, list FROM submissions_lists WHERE scope = ? AND path = ?").bind(scope, request).all<{ etag: string; list: string }>()).results[0]
+        : undefined;
+      const response = await get(request, undefined, stored?.etag);
+      let answer: PathList;
+      if (stored && response.status === 304) {
+        answer = JSON.parse(stored.list) as PathList;
+      } else {
+        const values = response.ok ? list(await response.json()) : [];
+        answer = { commits: values.flatMap((value) => listedCommit(value) ?? []), full: values.length === size };
+        const etag = response.headers.get("etag");
+        const text = JSON.stringify(answer);
+        if (keep && response.ok && etag && text.length <= MAX_STORED_LIST) {
+          await db.prepare(`INSERT INTO submissions_lists (scope, path, etag, list) VALUES (?1, ?2, ?3, ?4)
+            ON CONFLICT (scope, path) DO UPDATE SET etag = excluded.etag, list = excluded.list`).bind(scope, request, etag, text).run();
+        }
+      }
+      for (const { sha } of answer.commits) hold(sha);
+      return answer;
+    }
+
+    /** Keep `answer` as `path`'s content at `sha`, which never changes. */
+    function keepFile(path: string, sha: string, answer: FileAt): FileAt {
+      files.set(`${sha}:${path}`, answer);
+      // Oldest out first: a Map iterates in insertion order.
+      if (files.size > CACHED_FILES) files.delete(files.keys().next().value!);
+      return answer;
+    }
+
+    /**
+     * `paths` at commit `sha` through GitHub's GraphQL API, which reads many files in one request. Absent: a file it
+     * gives no whole text of, being too long for it or not UTF-8.
+     */
+    async function readTogether(paths: readonly string[], sha: string): Promise<Map<string, FileAt>> {
+      const [owner, name] = repo.split("/");
+      const variables = Object.fromEntries(paths.map((path, index) => [`f${index}`, `${sha}:${repoPath(path)}`]));
+      const names = Object.keys(variables);
+      const query = `query($owner: String!, $name: String!, ${names.map((key) => `$${key}: String!`).join(", ")}) {
+        repository(owner: $owner, name: $name) {
+          ${names.map((key) => `${key}: object(expression: $${key}) { ... on Blob { text byteSize isTruncated } }`).join("\n")}
+        }
+      }`;
+      const answer = object(await (await ask("POST", "/graphql", { query, variables: { owner, name, ...variables } })).json().catch(() => undefined));
+      const blobs = object(object(answer?.data)?.repository);
+      // An error leaves its file `null`, as a missing file is: no telling them apart.
+      if (!blobs || list(answer?.errors).length > 0) throw new CommitsUnavailable("GitHub couldn't read the files");
+      return new Map(paths.flatMap((path, index): [string, FileAt][] => {
+        const blob = object(blobs[`f${index}`]);
+        if (!blob) return [[path, { kind: "missing" }]];
+        if (Number(blob.byteSize) > MAX_FILE_BYTES) return [[path, { kind: "too-large" }]];
+        const markdown = text(blob.text);
+        return markdown === undefined || blob.isTruncated !== false ? [] : [[path, { kind: "file", markdown }]];
+      }));
     }
 
     const reader: CommitReader = {
       async history(path, page) {
-        const commits = await githubList(path, await branch(), page);
-        return { commits, more: commits.length === GITHUB_PAGE_SIZE };
+        const { commits, full } = await pathList(path, await branch(), page, { keep: true });
+        return { commits: await listed(commits), more: full };
+      },
+
+      async since(path, revision, { pages, head: expected }) {
+        const newer: string[] = [];
+        let head: string | undefined;
+        for (let page = 1; page <= pages; page++) {
+          const { commits, full } = await pathList(path, head ?? await branch(), page, { keep: page === 1 });
+          head ??= commits[0]?.sha;
+          if (expected !== undefined && head !== expected) return { kind: "moved" };
+          const at = commits.findIndex(({ sha }) => sha === revision);
+          if (at >= 0) return { kind: "found", committedAt: commits[at]!.committedAt, newer: [...newer, ...commits.slice(0, at).map(({ sha }) => sha)] };
+          if (!full) return { kind: "absent" };
+          newer.push(...commits.map(({ sha }) => sha));
+        }
+        return { kind: "older" };
       },
 
       async recent(before) {
@@ -439,7 +547,8 @@ export function commitReader(source: CommitSource, token = sourceToken(source)):
         const response = await get(`/commits/${sha}`);
         if (!response.ok) return undefined;
         const body = await response.json();
-        const [commit] = await listed([body]);
+        const record = listedCommit(body);
+        const [commit] = record ? await listed([record]) : [];
         if (!commit) return undefined;
         // A rename changed its old path too, as the mirror records it.
         const changed = list(object(body)?.files).flatMap((file) =>
@@ -451,7 +560,7 @@ export function commitReader(source: CommitSource, token = sourceToken(source)):
       async previous(path, sha) {
         if (!await reader.onBranch(sha)) return undefined;
         // GitHub lists `sha` itself first when it changed the file, then the one before.
-        const [first, second] = await githubList(path, sha, 1, 2);
+        const [first, second] = await listed((await pathList(path, sha, 1, { size: 2 })).commits);
         return first?.sha === sha ? second : first;
       },
 
@@ -461,23 +570,33 @@ export function commitReader(source: CommitSource, token = sourceToken(source)):
       },
 
       async headFile(path, sha) {
-        const key = `${sha}:${path}`;
-        const cached = files.get(key);
+        const cached = files.get(`${sha}:${path}`);
         if (cached) return cached;
         const response = await get(`/contents/${encodePath(repoPath(path))}?ref=${sha}`, "application/vnd.github.raw");
-        let answer: FileAt;
-        if (response.status === 404) {
-          answer = { kind: "missing" };
-        } else {
-          const bytes = new Uint8Array(await response.arrayBuffer());
-          answer = bytes.byteLength > MAX_FILE_BYTES
-            ? { kind: "too-large" }
-            : { kind: "file", markdown: new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes) };
+        if (response.status === 404) return keepFile(path, sha, { kind: "missing" });
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        return keepFile(path, sha, bytes.byteLength > MAX_FILE_BYTES
+          ? { kind: "too-large" }
+          : { kind: "file", markdown: new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes) });
+      },
+
+      async headFiles(paths, sha) {
+        const found = new Map<string, FileAt>();
+        const wanted = [...new Set(paths)].filter((path) => {
+          const cached = files.get(`${sha}:${path}`);
+          if (cached) found.set(path, cached);
+          return !cached;
+        });
+        try {
+          // One file costs a request either way, and REST gives it whole.
+          for (let from = 0; wanted.length > 1 && from < wanted.length; from += FILES_PER_REQUEST) {
+            for (const [path, answer] of await readTogether(wanted.slice(from, from + FILES_PER_REQUEST), sha)) found.set(path, keepFile(path, sha, answer));
+          }
+          for (const path of wanted) if (!found.has(path)) found.set(path, await reader.headFile(path, sha));
+        } catch (error) {
+          if (!(error instanceof CommitsUnavailable)) throw error;
         }
-        files.set(key, answer);
-        // Oldest out first: a Map iterates in insertion order.
-        if (files.size > CACHED_FILES) files.delete(files.keys().next().value!);
-        return answer;
+        return found;
       },
 
       refresh() {

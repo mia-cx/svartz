@@ -148,10 +148,11 @@ export async function createEditsSite(env: Readonly<Record<string, unknown>> = {
   /**
    * What the fake GitHub answers and has been asked. `down` makes every request fail, as when GitHub is unreachable;
    * `user` is who signs in next; `committed` is the SHA the next commit gets; `opened` the number of the next pull
-   * request a save opens. `pulls` are pull requests GitHub has, and `files` file contents by `<path>@<ref>`.
+   * request a save opens. `pulls` are pull requests GitHub has, and `files` file contents by `<path>@<ref>`; `long`
+   * names those of them GraphQL gives only the start of.
    */
   const github: FakeGitHub = {
-    compare: new Map(), requests: [], down: false, user: "ada", committed: "", opened: 42, pulls: new Map(), files: new Map(),
+    compare: new Map(), requests: [], down: false, user: "ada", committed: "", opened: 42, pulls: new Map(), files: new Map(), long: new Set(),
   };
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (input, init = {}) => {
@@ -160,6 +161,7 @@ export async function createEditsSite(env: Readonly<Record<string, unknown>> = {
     const method = init.method ?? "GET";
     github.requests.push(`${method} ${url.pathname}${url.search}`);
     if (github.down) throw new TypeError("fetch failed");
+    if (url.pathname === "/graphql") return readBlobs(JSON.parse(String(init.body)), github);
     return fakeGitHub(method, url, github);
   };
 
@@ -434,6 +436,19 @@ export interface FakeGitHub {
   opened: number;
   readonly pulls: Map<number, FakePull>;
   readonly files: Map<string, string>;
+  readonly long: Set<string>;
+}
+
+/** GitHub's GraphQL answer to a query naming files as `<sha>:<path>` in its variables `f0`, `f1`…: each blob, or `null`. */
+function readBlobs({ variables }: { variables: Record<string, string> }, github: FakeGitHub): Response {
+  const blobs = Object.entries(variables).filter(([name]) => /^f\d+$/.test(name)).map(([name, expression]) => {
+    const [ref, path] = expression.split(/:(.*)/s);
+    const file = `${path}@${ref}`;
+    const text = github.files.get(file);
+    const cut = github.long.has(file);
+    return [name, text === undefined ? null : { text: cut ? text.slice(0, 5) : text, byteSize: text.length, isTruncated: cut }];
+  });
+  return Response.json({ data: { repository: Object.fromEntries(blobs) } });
 }
 
 /** GitHub, as far as these tests reach it. */

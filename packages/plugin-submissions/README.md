@@ -272,7 +272,7 @@ With sync, each save an account makes earns that account [reputation](../../docs
 
 Only the site's own record of a save names who earns: the commit the site made for it, or the pull request it opened. A commit's trailer, author and committer are whatever its maker wrote, so they count for nothing, and a commit or pull request the site has no save for earns nobody anything, whoever it claims to be from. A save that found its content already on the branch made no commit, so it is not recorded and earns nothing. Saves made before reputation existed, and guests' saves, earn nothing.
 
-A moderator who [reverts a page](../../docs/history.md#reverting-a-page) takes back what the saves since the restored revision earned, and the revert, recorded as their save through `@svartz/plugin-submissions/restore`, earns nothing itself.
+A moderator who [reverts a page](../../docs/history.md#reverting-a-page) takes back what the saves since the restored revision earned, and the revert, recorded as their save through `@svartz/plugin-submissions/restore`, earns nothing itself. What a revert undoes is stored before the branch moves to its commit, and counts once the mirror holds that commit. So the points are taken back even when the site couldn't write anything after the commit landed.
 
 ### My submissions
 
@@ -304,7 +304,8 @@ With `sync`, viewers holding `submissions:reviews:write` on the vault get a **Su
 Opening one shows what My submissions shows, its status and its conversation, and its changes, read from GitHub as the page loads:
 
 - For each file the reviewer may review, GitHub's diff of it, and, while the pull request is open, a preview of a page as the pull request leaves it, rendered with the build's own Markdown steps and sanitizer.
-- A file the reviewer may not review is counted ("1 file you can't review") and never named, nor is any diff thread on it (on either side of a move), nor the pull request's title, nor the page the site saved. A reviewer may review a file when they hold `submissions:reviews:write` on the page it publishes as now, or would publish as; a file outside the vault's folder needs the permission on the whole site. While the pull request is open, a page also needs the permission on every address its frontmatter asks for, and on every page holding one, as a [save that commits](#how-a-commit-lands) does, so merging it can't hand over a page the reviewer may not review. Pages are read for that within the requests the site keeps for saves; a page that can't be read counts as one the reviewer may not review.
+- A file the reviewer may not review is counted ("1 file you can't review") and never named, nor is any diff thread on it (on either side of a move), nor the pull request's title, nor the page the site saved. A reviewer may review a file when they hold `submissions:reviews:write` on the page it publishes as now, or would publish as; a file outside the vault's folder needs the permission on the whole site. While the pull request is open, a page also needs the permission on every address its frontmatter asks for, and on every page holding one, as a [save that commits](#how-a-commit-lands) does, so merging it can't hand over a page the reviewer may not review. The pages are read for that together, in one request to GitHub's GraphQL API, plus one for each page too long for it, within the requests the site keeps for saves.
+- A page GitHub couldn't be asked for just now is counted apart ("1 file couldn't be read from GitHub right now"). Nothing can be decided until it is read, and reloading in a few minutes reads it.
 - When GitHub can't be asked, or the site is [waiting out GitHub's rate limit](#github-sync), the page says so and still shows the conversation.
 
 A reviewer who may review every file can then act, each action through the App:
@@ -367,6 +368,8 @@ On Cloudflare Workers, bind a [rate limiter](https://developers.cloudflare.com/w
 ```
 
 When the binding fails, the edit answers 503 `rate_limit_unavailable`.
+
+The same `limit` and `period` hold each account's reviews, its replies and follow-ups, and its [page reverts](../../docs/history.md#reverting-a-page), each counted on its own. On a wiki whose moderators clean up after vandals, 10 reverts an hour may be too few: raise `guard.rateLimit`.
 
 ## Server API
 

@@ -156,6 +156,58 @@ describe("the Submissions panel", () => {
     expect(await site.rows("SELECT paused_until FROM submissions_sync")).toEqual([{ paused_until: Math.floor(later / 1000) * 1000 }]);
   });
 
+  /** Submission 43 changing `count` new pages, `content/files/page-<n>.md`, each at its head. */
+  function changing(site: EditsSite, count: number): string[] {
+    const paths = Array.from({ length: count }, (_, n) => `content/files/page-${n}.md`);
+    const pull = site.github.pulls.get(guide.number)!;
+    site.github.pulls.set(guide.number, { ...pull, files: paths.map((filename) => ({ filename, status: "added", patch: "@@ -0,0 +1 @@\n+# Page" })) });
+    for (const [n, path] of paths.entries()) site.github.files.set(`${path}@${guide.head}`, `# Page ${n}\n`);
+    return paths;
+  }
+  const reads = (site: EditsSite, since: number) => site.github.requests.slice(since).filter((request) => /\/graphql|\/contents\//.test(request));
+
+  // Proves a submission changing as many pages as a request may check shows every one on the first look, and can be
+  // decided, for one request to GitHub's files and within a free Worker's 50 D1 queries. One GitHub cuts short that
+  // way is still read whole.
+  it("shows a submission of twenty pages whole, reading them together", async () => {
+    const site = await seeded();
+    const paths = changing(site, 20);
+    site.github.long.add(`${paths[3]}@${guide.head}`);
+    const asked = site.github.requests.length;
+    site.d1.count = 0;
+
+    const view = await site.page("mod", `${REVIEW_PANEL}${guide.number}/`);
+    const cost = site.d1.count;
+
+    for (let n = 0; n < 20; n++) expect(html(view)).toContain(`>Page ${n}<`);
+    expect(text(view)).not.toMatch(/can't review|couldn't be read/);
+    expect(text(view)).toContain("Approve");
+    expect(reads(site, asked)).toEqual(["POST /graphql", `GET /repos/${REPO}/contents/${paths[3]}?ref=${guide.head}`]);
+    expect(cost).toBeLessThan(50);
+  });
+
+  // Proves a passing limit doesn't read as a refusal: files GitHub couldn't be asked for are counted as such, not as
+  // ones the reviewer may not review, and they show once it answers.
+  it("says when files couldn't be read, apart from ones the reviewer may not review", async () => {
+    const site = await seeded();
+    const paths = changing(site, 3);
+    const real = globalThis.fetch;
+    globalThis.fetch = async (input, init) => (String(input).endsWith("/graphql")
+      ? Response.json({ data: null, errors: [{ type: "RATE_LIMITED", message: "API rate limit exceeded" }] })
+      : real(input, init));
+
+    const view = text(await site.page("mod", `${REVIEW_PANEL}${guide.number}/`));
+    const merge = await post(site, "mod", "merge", { pull: "43", head: guide.head });
+    globalThis.fetch = real;
+
+    expect(view).toContain("3 files couldn't be read from GitHub right now. Reload the page in a few minutes.");
+    expect(view).toContain("Some of these changes couldn't be read from GitHub right now.");
+    expect(view).not.toMatch(/can't review|page-0/);
+    expect(merge.headers.get("location")).toBe(`${REVIEW_PANEL}43/?review=github#svartz-review`);
+    expect(await audited(site)).toEqual([]);
+    expect(text(await site.page("mod", `${REVIEW_PANEL}${guide.number}/`))).toContain(paths[0]!.replace("content/", ""));
+  });
+
   // Proves a page a reviewer may not review is never named: not in the list, not as the submission's title or link,
   // even when it is the page the site saved.
   it("names a saved page only to whoever may review it", async () => {
