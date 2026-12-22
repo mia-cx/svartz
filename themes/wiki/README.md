@@ -19,7 +19,7 @@ vaults: [{ id: "wiki", path: "vault", target: { type: "static" }, theme: { base:
 
 The rail also has a Random page button. Page actions (Copy page, View as Markdown, and a plugin's Edit) sit beside the article title like Wikipedia's tabs, and a plugin's site actions (New page) follow Random page in the rail. On narrow screens the rail becomes a menu drawer and the infobox leads the article.
 
-The wiki extends `@svartz/theme-minimal`, which supplies search, the drawer, contents, and the footer. A note with a page type, an `infobox` or a `hatnote` renders as a wiki article in any site that composes the wiki, and `theme: wiki` in a note's frontmatter picks it explicitly.
+The wiki extends `@svartz/theme-minimal`, which supplies search, the drawer, contents, and the footer. A note with a page type, an `infobox`, a `hatnote` or `notices` renders as a wiki article in any site that composes the wiki, and `theme: wiki` in a note's frontmatter picks it explicitly.
 
 ## Section bar
 
@@ -105,6 +105,30 @@ fields:
 A mistake shows as plain text and prints a build warning. Only types that extend each other in a circle fail the build. The type's own page lists its fields below its body. The [wiki theme docs](https://svartz.dev/themes/wiki/) cover each kind and rule.
 
 `@svartz/theme-wiki/page-types` exports the reader and the kinds. It imports nothing from Svelte or Node, so an editor in the browser can use it.
+
+## Notices
+
+`notices: [stub, outdated]` in a page's frontmatter shows a compact row above the article for each, and `> [!stub]` flags one section. Every wiki has five:
+
+| Name | Tone | Tells readers |
+| --- | --- | --- |
+| `stub` | info | There's more to say about {page}. |
+| `outdated` | caution | {page} has changed since this was written. |
+| `disputed` | critical | Editors disagree about whether this is accurate. |
+| `needs-sources` | caution | Some of this doesn't say where it comes from. |
+| `ongoing` | info | {page} is still in progress, so this may change. |
+
+A note in the vault's `notices/` folder adds a notice named by its file, or replaces one of the five:
+
+```yaml
+# notices/Ongoing war.md, for `notices: [ongoing-war]` and `> [!ongoing-war]`
+title: Ongoing war
+icon: swords
+tone: caution
+text: "{page} is still being fought, so this may change from day to day."
+```
+
+`/notices/<name>/` lists the pages that carry each one, and `@svartz/plugin-moderation` links the lists from its dashboard. The [wiki theme docs](https://svartz.dev/themes/wiki/) cover the icons, the tones and every rule.
 
 ## Callouts
 

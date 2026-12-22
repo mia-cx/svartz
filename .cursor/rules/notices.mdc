@@ -1,0 +1,15 @@
+---
+description: How the wiki theme's notices are defined, listed and shown, and how content components learn their page
+globs: themes/wiki/src/lib/notices/**, themes/wiki/src/lib/callouts/Callout.svelte, packages/ui/src/lib/content-page.ts, packages/plugin-moderation/src/notices-panel.ts, vaults/showcase-wiki/notices/**
+alwaysApply: false
+---
+
+# Notices
+
+- `notices/notices.ts` runs in the build and the browser. Import nothing from Svelte, Node or `@svartz/ui` there. Only `plugin.ts` is Node code.
+- A notice's id is its file's name in `notices/`, spelled as the pipeline spells a callout type (`noticeId`). So a vault's `notices/stub.md` sits at the address of the shipped stub's list, and replaces it by the rule that a note beats a theme route.
+- Never put build findings in a note's frontmatter: its public Markdown copy prints the frontmatter. `plugin.ts` adds a page's section notices to its index entry, after `core:index`, and to the sealed entry of a protected note.
+- Read section notices after `core:transform-ofm`, where code and comments have no callout markers, and before embeds, which copy another page's callouts in.
+- A content component reads its site and page's title with `getContentPage()`. The editor's preview gives it the edited page's title, which isn't the page the editor is open on.
+- `{page}` is replaced after the text's links are read (`noticeText`), so a title never becomes a link or code.
+- Moderation knows nothing about the wiki: it links whatever a theme leaves in `ctx.meta`'s `svartz:noticeLists`.

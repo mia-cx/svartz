@@ -15,12 +15,14 @@ import {
 	type Problem
 } from './page-types.js';
 
-const NOTE = /\.(?:md|mdx|svx)$/i;
+/** A note's file, as opposed to an attachment's. */
+export const NOTE = /\.(?:md|mdx|svx)$/i;
 
-const warn = ({ path, field, message }: Problem) =>
+/** Prints what is wrong with a note's frontmatter, naming the note and the field. */
+export const warn = ({ path, field, message }: Problem) =>
 	console.warn(`[svartz:theme-wiki] ${path}: ${field === undefined ? '' : `field "${field}" `}${message}`);
 
-const sourceOf = ({ path, frontmatter }: ProcessedFile): PageSource => ({ path, properties: frontmatter ?? {} });
+export const sourceOf = ({ path, frontmatter }: ProcessedFile): PageSource => ({ path, properties: frontmatter ?? {} });
 
 /** The typed notes' types, by the note's path, from {@link readNotes} to {@link fileIntoCategories}. */
 const TYPED_NOTES = 'theme-wiki:typedNotes';

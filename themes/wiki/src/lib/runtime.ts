@@ -5,11 +5,13 @@ import Callout from './callouts/Callout.svelte';
 import Image from './callouts/Image.svelte';
 import Article from './components/Article.svelte';
 import { wikiIdentity, type WikiThemeConfig } from './manifest.js';
+import { noticeRoutes } from './notices/notices.js';
 import AllPagesPage from './pages/AllPagesPage.svelte';
 import CategoryIndexPage from './pages/CategoryIndexPage.svelte';
 import CategoryPage from './pages/CategoryPage.svelte';
 import FolderPage from './pages/FolderPage.svelte';
 import MainPage from './pages/MainPage.svelte';
+import NoticePage from './pages/NoticePage.svelte';
 import RecentChangesPage from './pages/RecentChangesPage.svelte';
 import ArticleFoot from './shell/ArticleFoot.svelte';
 import PageHead from './shell/PageHead.svelte';
@@ -18,7 +20,7 @@ import WikiFrame from './shell/WikiFrame.svelte';
 import WikiHeader from './shell/WikiHeader.svelte';
 import { pageRole, readArticle } from './wiki.js';
 
-/** A note with a page type, an `infobox` or a `hatnote` renders as a wiki article, in any composed site. */
+/** A note with a page type, an `infobox`, a `hatnote` or `notices` renders as a wiki article, in any composed site. */
 const infobox = definePageRenderer({
 	id: 'infobox',
 	detect: (properties, entry, site) => readArticle(properties, pageRole({ path: entry.path, properties }, site)),
@@ -40,6 +42,7 @@ export const extensions: readonly ThemeExtension[] = [
 			folders: AllPagesPage,
 			folder: FolderPage
 		},
+		routes: noticeRoutes({ default: NoticePage }),
 		components: { callout: Callout as Component, image: Image as Component },
 		// The rail's contents and the article foot's "What links here" stand in for these.
 		chrome: { breadcrumbs: false, graph: false, backlinks: false, dates: false, readerMode: false, pageNav: false }

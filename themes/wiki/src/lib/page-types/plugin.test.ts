@@ -1,53 +1,18 @@
 /** Typed pages through the real pipeline, from parsing frontmatter to the index. */
-import { runStages, type PluginContext, type ProcessedFile } from '@svartz/core';
+import { runStages, type ProcessedFile } from '@svartz/core';
 import { createCorePlugins } from '@svartz/plugins';
 import { afterEach, expect, it, vi } from 'vitest';
 import { extensions } from '../index.js';
-
-const note = (path: string, frontmatter: string, body = ''): ProcessedFile => ({
-	path,
-	slug: path.replace(/\.md$/, '').toLowerCase(),
-	extension: '.md',
-	content: `---\n${frontmatter}\n---\n${body}`
-});
+import { contextOf, note, type BuildOptions } from '../pipeline.test.harness.js';
 
 /** Afresh for each build, which parses the file in place. */
 const placeType = () =>
 	note('types/Place.md', 'defines: place\nfields:\n  ruler: { kind: link }\n  allies: { kind: links }\n  size: { kind: number }\n  flag: { kind: media }\n  image: { kind: media }');
 
 /** Builds the index of `files` and answers it with every warning printed. */
-async function build(files: ProcessedFile[], { theme = {}, frontmatter = {}, passwordGroups = {}, meta = {} }: { theme?: object; frontmatter?: object; passwordGroups?: object; meta?: object } = {}) {
+async function build(files: ProcessedFile[], options?: BuildOptions) {
 	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-	const ctx = {
-		config: {
-			id: 'wiki',
-			path: '/vault',
-			include: [],
-			exclude: [],
-			publicationMode: 'exclusion',
-			linkResolution: 'closest',
-			theme: { base: '@svartz/theme-wiki', ...theme },
-			frontmatter: {
-				titleField: 'title',
-				descriptionField: 'description',
-				tagsField: 'tags',
-				aliasesField: 'aliases',
-				createdAtField: 'created_at',
-				updatedAtField: 'updated_at',
-				publishedField: 'published_at',
-				...frontmatter
-			},
-			mountPath: '',
-			site: { title: 'Wiki' },
-			discovery: { socialImages: { enabled: false }, favicon: { enabled: false } },
-			target: { type: 'static' },
-			passwordGroups,
-			plugins: []
-		},
-		files,
-		artifacts: new Map(),
-		meta: new Map<string, unknown>([['svartz:theme', { routes: [] }], ...Object.entries(meta)])
-	} as unknown as PluginContext;
+	const ctx = contextOf(files, options);
 	const plugins = [...createCorePlugins(), ...extensions.flatMap((extension) => extension.plugins ?? [])];
 	await runStages(plugins, ctx, ['parseFrontmatter', 'filterUnpublished', 'allocateRoutes', 'resolveLinks', 'indexContent']);
 	// Of the emitters, only this one reads a page's image; the others write to disk.
