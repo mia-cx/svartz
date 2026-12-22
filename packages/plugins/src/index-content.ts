@@ -8,7 +8,7 @@
  * Postcondition: ctx.index is populated with the canonical Index artifact.
  */
 
-import { definePlugin, matchThemeRoute } from "@svartz/core";
+import { definePlugin, matchThemeRoute, pageAccess } from "@svartz/core";
 import type {
   DateSource,
   FolderIndexEntry,
@@ -238,13 +238,8 @@ export const indexContent = definePlugin(() => ({
 
         let publishedAt: Date | undefined;
         if (fm.publishedField) {
-          const pubVal = publicationOverride(frontmatter, fm.publishedField);
-          if (pubVal === true) {
-            publishedAt = createdAt;
-          } else if (pubVal && pubVal !== false && pubVal !== "") {
-            publishedAt =
-              normalizeDateTime(pubVal, fm.dateFormat) ?? undefined;
-          }
+          const { date } = publicationOverride(frontmatter, fm);
+          publishedAt = date === true ? createdAt : date;
         }
 
         const wc = countWords(file.content);
@@ -272,7 +267,7 @@ export const indexContent = definePlugin(() => ({
           ...(isDescriptionGenerated && { isDescriptionGenerated }),
           // Protected notes never get a plain-text copy; emit-discovery writes one for each href set here.
           // The encrypted and hidden properties match what the feed and sitemap leave out, and a host route keeps its URL.
-          ...(ctx.config.discovery?.llms?.enabled && !file.protection && !frontmatter.encrypted && !frontmatter.hidden &&
+          ...(ctx.config.discovery?.llms?.enabled && !file.protection && !pageAccess(frontmatter).unlisted &&
             !reservedPaths.has(markdownHref(file.slug).slice(1))
             ? { markdownHref: markdownHref(file.slug, mountPath) }
             : {}),

@@ -1,4 +1,4 @@
-import type { Index, ResolvedSiteConfig } from "@svartz/core";
+import { pageAccess, type Index, type ResolvedSiteConfig } from "@svartz/core";
 
 /** Published vault data used by an opt-in host feed or sitemap. */
 export interface HostDiscoveryVault {
@@ -51,7 +51,7 @@ export function renderHostRss(
   }
   const selected = selectVaults(vaults, selectedIds);
   const entries = selected.flatMap((vault) => vault.artifacts.index.entries
-    .filter((entry) => !entry.locked && !entry.properties.encrypted && !entry.properties.hidden && !entry.path.toLowerCase().endsWith(".svx"))
+    .filter((entry) => !entry.locked && !pageAccess(entry.properties).unlisted && !entry.path.toLowerCase().endsWith(".svx"))
     .map((entry) => ({ entry, url: noteUrl(vault, entry.href) })));
   const date = (item: typeof entries[number]): Date | undefined => options.sort === "modified"
     ? item.entry.modifiedAt : item.entry.publishedAt ?? item.entry.createdAt;
@@ -91,7 +91,7 @@ export function renderHostSitemap(
   for (const vault of selected) {
     const { index } = vault.artifacts;
     for (const entry of index.entries) {
-      if (!entry.properties.encrypted && !entry.properties.hidden) pages.set(noteUrl(vault, entry.href), entry.modifiedAt);
+      if (!pageAccess(entry.properties).unlisted) pages.set(noteUrl(vault, entry.href), entry.modifiedAt);
     }
     const home = `${index.routes.mountPath}/`;
     const homeUrl = noteUrl(vault, home);

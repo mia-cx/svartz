@@ -44,6 +44,7 @@ export {
   type ProtectedEnvelope,
 } from "./protection";
 export { attachmentPath } from "./attachment-path";
+export { isAccessKey, pageAccess, yesOrNo, type PageAccess, type UnclearAccess } from "./page-access";
 export { ProtectedSession, encodeProtectedPayload, mergeProtectedIndex, resolveProtectedBridgeImports, type ProtectedGroupPayload } from "./protected-session";
 
 // Plugin contract — types

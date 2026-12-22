@@ -105,6 +105,13 @@ describe('readPageTypes', () => {
 		expect(types.get('artwork')!.fields.map(({ name }) => name)).toEqual(['image']);
 	});
 
+	it('takes who may see a page for metadata, however it is spelled', () => {
+		const { types, problems } = readPageTypes([define({ fields: { Hidden: { kind: 'text' }, 'Password-Group': { kind: 'text' }, motto: { kind: 'text' } } }), define({ defines: 'locked', 'Password-Group': 'staff' }, 'types/Locked.md')]);
+		expect(problems.map(({ field }) => field)).toEqual(['Hidden', 'Password-Group']);
+		expect([...types.keys()]).toEqual(['artwork']);
+		expect(readFields(types.get('artwork')!, { Private: 'no', motto: 'x' }).map(({ name }) => name)).toEqual(['motto']);
+	});
+
 	it("leaves out a password-protected definition, so unlocking it can't change public pages", () => {
 		const { types } = readPageTypes([
 			define({ label: 'Locked', password_group: 'staff' }, 'types/A.md'),

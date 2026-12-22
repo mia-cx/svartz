@@ -1,4 +1,5 @@
 /** The notes an import writes: what's in one, and how a later import knows them again. */
+import { pageAccess } from "@svartz/plugins/routes";
 import { Effect } from "effect";
 import { articleAddress, readRevisionAddress, type Wiki, type WikiPage } from "./client";
 import type { Fields } from "./fields";
@@ -98,5 +99,8 @@ export function findImported(wiki: Wiki, notes: Iterable<readonly [file: string,
  */
 export const tagsOf = (wiki: Wiki, notes: Iterable<readonly [file: string, content: string]>): Set<string> =>
   new Set([...notes].map(([, content]) => readFrontmatter(content))
-    .filter((note) => readRevisionAddress(wiki, String(note[ORIGIN_FIELD])) !== undefined && note.private !== true && note.draft !== true && note.password_group === undefined)
+    .filter((note) => {
+      const access = pageAccess(note);
+      return readRevisionAddress(wiki, String(note[ORIGIN_FIELD])) !== undefined && !access.private && !access.draft && !access.protected;
+    })
     .flatMap(({ tags }) => strings(tags)).map((tag) => tag.trim().replace(/^#/, "").toLowerCase()));

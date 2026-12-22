@@ -2,7 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { extname, resolve } from "node:path";
 import { extractLargestImageAsPng } from "@humanwhocodes/ico-to-png";
-import { definePlugin, type Artifact, type IndexEntry, type PluginContext, type SvartzTheme } from "@svartz/core";
+import { definePlugin, pageAccess, type Artifact, type IndexEntry, type PluginContext, type SvartzTheme } from "@svartz/core";
 import sharp from "sharp";
 import { createAssetResolver } from "./internal/asset-references";
 import { mediaUrl, parseMediaReference } from "./media";
@@ -67,7 +67,7 @@ async function emitSocialImages(ctx: PluginContext, theme: SvartzTheme): Promise
   }
   const enabled = ctx.config.discovery.socialImages.enabled && Boolean(theme.socialImage);
   const renderEntry = async (entry: IndexEntry) => {
-    if (entry.locked === true || entry.properties.encrypted === true || entry.properties.hidden === true) {
+    if (entry.locked === true || pageAccess(entry.properties).unlisted) {
       return { ...entry, socialImage: ctx.config.site.image };
     }
 

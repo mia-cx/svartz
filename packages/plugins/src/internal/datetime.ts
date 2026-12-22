@@ -2,14 +2,32 @@
  * Datetime normalization — ported from @svartz/vault datetime.ts.
  */
 
+import { yesOrNo, type ResolvedFrontmatterConfig } from "@svartz/core";
 import moment from "moment";
 import { hasImpossibleDay } from "./calendar";
 
-/** Pick the first nonblank publication override, with false meaning absent. */
-export function publicationOverride(frontmatter: Record<string, unknown> | undefined, field: string): unknown {
-  return [frontmatter?.published_at, frontmatter?.[field]].find((value) =>
-    value !== undefined && value !== null && value !== false &&
-    (typeof value !== "string" || value.trim().length > 0));
+/** How a date somebody means as one starts. `Date` also finds one in "maybe 2027". */
+const DATE_START = /^(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+)?(?:\d|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b)/i;
+
+/**
+ * What publishes a note its `draft` or the vault's patterns would hold back: `true`, or the date it gives. The first of
+ * `published_at` and the vault's own field that isn't blank or a no decides. Anything that is neither a yes nor a date
+ * publishes nothing, and is what this answers as `unclear`.
+ */
+export function publicationOverride(
+  frontmatter: Readonly<Record<string, unknown>> | undefined,
+  { publishedField, dateFormat }: Pick<ResolvedFrontmatterConfig, "publishedField" | "dateFormat">,
+): { readonly date?: true | Date; readonly unclear?: { readonly field: string; readonly value: unknown } } {
+  for (const field of ["published_at", publishedField]) {
+    const value = frontmatter?.[field];
+    const answer = value instanceof Date ? "unclear" : yesOrNo(value);
+    if (answer === undefined || answer === false) continue;
+    if (answer === true) return { date: true };
+    const meant = typeof value !== "string" || DATE_START.test(value.trim()) || (dateFormat !== undefined && moment.utc(value, dateFormat, true).isValid());
+    const date = meant ? normalizeDateTime(value, dateFormat) : null;
+    return date && !Number.isNaN(date.getTime()) ? { date } : { unclear: { field, value } };
+  }
+  return {};
 }
 
 export const normalizeDateTime = (

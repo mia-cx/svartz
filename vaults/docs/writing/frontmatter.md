@@ -21,7 +21,7 @@ created_at: 2026-04-01
 | `tags` | List of strings for tag listings and search. |
 | `created_at`, `updated_at` | Note dates. The build skips a day the calendar doesn't have, such as `2026-02-30`, and names the note and the field. See [[writing/discovery\|Feeds, sitemaps, and llms.txt]]. |
 | `published_at` | Publication override and feed date. It does not schedule publication. |
-| `draft`, `private` | Boolean [[writing/publication\|publication switches]]. |
+| `draft`, `private`, `publish`, `hidden` | Yes or no: [[writing/publication\|who sees the note]]. |
 | `slug` | Final segment of the canonical URL. |
 | `aliases`, `alias`, `permalink` | Alternate names or URLs. See [[writing/links-and-routes\|Links and routes]]. |
 | `socialImage`, `image`, `cover` | Preview image fields, in priority order. |

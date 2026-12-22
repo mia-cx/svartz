@@ -8,7 +8,7 @@ import type { ElementContent, Root, RootContent } from "hast";
 import { fromHtml } from "hast-util-from-html";
 import { isUnsafeElement, safeAttributes, VOID_TAGS } from "@svartz/plugins/content";
 import { renderPreview, type PreviewOptions } from "@svartz/plugins/preview";
-import { extractFrontmatter } from "@svartz/plugins/routes";
+import { extractFrontmatter, pageAccess } from "@svartz/plugins/routes";
 
 const escape = (text: string): string => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 
@@ -49,8 +49,8 @@ export async function renderRevision(markdown: string, options: PreviewOptions):
  */
 export function wasPublic(markdown: string): boolean {
   try {
-    const { frontmatter = {} } = extractFrontmatter(markdown);
-    return frontmatter.draft !== true && frontmatter.private !== true && frontmatter.password_group === undefined;
+    const access = pageAccess(extractFrontmatter(markdown).frontmatter);
+    return !access.draft && !access.private && !access.protected;
   } catch {
     return false;
   }
