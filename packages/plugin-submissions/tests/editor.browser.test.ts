@@ -1726,6 +1726,50 @@ describe("Rich text", () => {
   });
 
   it.each([
+    ["", 1, "Zero\nOne\nTwo\n", "Zero\n> [!spoiler]\n> One\n\nTwo\n"],
+    [", then the inner one", 2, "Zero\nOne\nTwo\n", "Zero\nOne\nTwo\n"],
+    ["", 1, "> > Zero\n> One\n> Two\n", "> > Zero\n>\n> > [!spoiler]\n> > One\n>\n> Two\n"],
+    [", then the inner one", 2, "> > Zero\n> One\n> Two\n", "> > Zero\n> One\n> Two\n"],
+  ])("takes the outer of two callouts apart%s, and lets no other line into the inner one (%#)", async (_, times, markdown, expected) => {
+    await openRich(markdown, 2);
+    const callout = toolbar().getByRole("button", { name: "Callout", exact: true });
+    await callout.click();
+    await expect.poll(() => lineWith("Note")).toBeDefined();
+    await userEvent.click(lineWith("One")!);
+    await userEvent.keyboard("{Home}{Shift>}{End}{/Shift}");
+    await insertCallout("Spoiler");
+    await expect.poll(() => lineWith("Spoiler")).toBeDefined();
+    await userEvent.click(lineWith("Note")!);
+    await callout.click();
+    await expect.poll(() => lineWith("Note")).toBeUndefined();
+    if (times === 2) {
+      await userEvent.click(lineWith("One")!);
+      await expect.element(callout).toHaveAttribute("aria-pressed", "true");
+      await callout.click();
+    }
+
+    expect(await sendFromSource()).toBe(expected);
+  });
+
+  it("leaves the author's blank line where its own was deleted in Source", async () => {
+    await openRich("One\nTwo\n\n    Code\n", 1);
+    const callout = toolbar().getByRole("button", { name: "Callout", exact: true });
+    await callout.click();
+    await expect.poll(() => lineWith("Note")).toBeDefined();
+    await page.getByRole("radio", { name: "Source" }).click();
+    // From the blank line above Two, down to the author's below it.
+    await userEvent.click(lineWith("Two")!);
+    await userEvent.keyboard("{Home}{ArrowUp}{Shift>}{ArrowDown}{ArrowDown}{/Shift}{Delete}");
+    await page.getByRole("radio", { name: "Rich text" }).click();
+    await expect.element(toolbar()).toBeVisible();
+    await userEvent.click(lineWith("One")!);
+    await expect.element(callout).toHaveAttribute("aria-pressed", "true");
+    await callout.click();
+
+    expect(await sendFromSource()).toBe("One\n\n    Code\n");
+  });
+
+  it.each([
     ["Source and back", async () => {
       await page.getByRole("radio", { name: "Source" }).click();
       await page.getByRole("radio", { name: "Rich text" }).click();

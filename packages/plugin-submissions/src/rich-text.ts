@@ -410,6 +410,17 @@ function wrapInCallout(view: EditorView, type: string) {
   view.dispatch({ changes, effects: separatorsAdded.of(added), userEvent: "input.format" });
 }
 
+/** Whether a callout inside `callout` starts right under its type, or ends where it does. */
+function holdsCallout(state: EditorState, callout: SyntaxNode, edge: "start" | "end"): boolean {
+  const first = state.doc.lineAt(callout.from).number;
+  const last = state.doc.lineAt(callout.to).number;
+  for (let node = callout.lastChild; node; node = edge === "end" ? node.lastChild : node.prevSibling) {
+    if (node.name !== "Blockquote" || !CALLOUT.test(state.sliceDoc(node.from, state.doc.lineAt(node.from).to))) continue;
+    if (edge === "end" ? state.doc.lineAt(node.to).number === last : state.doc.lineAt(node.from).number === first + 1) return true;
+  }
+  return false;
+}
+
 /** Take `callout` apart into the lines it holds, in the quotes around it: the inverse of {@link wrapInCallout}. */
 function unwrapCallout(view: EditorView, callout: SyntaxNode) {
   const { state } = view;
@@ -435,11 +446,12 @@ function unwrapCallout(view: EditorView, callout: SyntaxNode) {
   // its own, quoted otherwise.
   const isSeparator = (line: Line, side: Separator["side"]) =>
     isBlank(line) && quoteDepth(state, line) === outer && state.field(separators).some((added) => added.side === side && line.from <= added.pos && added.pos <= line.to);
-  if (first.number > 1) {
+  // A callout inside that is left at an edge needs the blank line there now, and takes it along when it goes.
+  if (first.number > 1 && !(wholeLine && holdsCallout(state, callout, "start"))) {
     const above = doc.line(first.number - 1);
     if (isSeparator(above, "above")) changes.push({ from: above.from, to: above.to + 1 });
   }
-  if (last.number < doc.lines) {
+  if (last.number < doc.lines && !holdsCallout(state, callout, "end")) {
     const below = doc.line(last.number + 1);
     if (isSeparator(below, "below")) changes.push({ from: below.from - 1, to: below.to });
   }
