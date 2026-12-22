@@ -1,7 +1,7 @@
 /** Compile one password group's note graph without writing plaintext artifacts. */
 import { realpath } from "node:fs/promises";
 import { builtinModules, createRequire } from "node:module";
-import { resolve } from "node:path";
+import { extname, resolve } from "node:path";
 import { svelte, vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 import type { PluginContext, ProcessedFile } from "@svartz/core";
 import { compileProtectedNoteSource } from "@svartz/plugins";
@@ -127,7 +127,7 @@ export async function compileProtectedGraph(ctx: PluginContext, group: string, r
     logLevel: "silent",
     plugins: [
       protectedSourcePlugin(ctx, group, files, entryId),
-      svelte({ configFile: false, extensions: [".svelte", ".svx", ".md", ".mdx"], preprocess: vitePreprocess() }),
+      svelte({ configFile: false, extensions: [".svelte", ...new Set(files.map(({ path }) => extname(path)))], preprocess: vitePreprocess() }),
     ],
     build: {
       write: false,

@@ -27,14 +27,14 @@ function note(root: string, name: string, content: string, group: string): Proce
     path: name,
     sourcePath: join(root, "vault", name),
     slug: name.replace(/\.\w+$/, ""),
-    extension: name.slice(name.lastIndexOf(".")),
+    extension: name.slice(name.lastIndexOf(".")).toLowerCase(),
     content,
     frontmatter: { title: name },
     protection: { group, hidden: false },
   };
 }
 
-it.each(["Note.md", "Note.mdx"])("bundles %s as the page the build made of it", async (name) => {
+it.each(["Note.md", "Note.mdx", "Note.MD"])("bundles %s as the page the build made of it", async (name) => {
   const root = await mkdtemp(join(process.cwd(), ".tmp-protected-markdown-"));
   try {
     await mkdir(join(root, "vault"));

@@ -570,6 +570,28 @@ describe("a commit's claim on routes", () => {
     expect(replay.pending).toEqual([]);
   });
 
+  // Proves an edit whose `slug` may lose, which leaves the page the address of its file name, can't take that address
+  // from a page the editor may not change, and asks for nothing more where nobody holds it.
+  it.each([
+    ["another page's redirect", { aliases: { "users/hopper": holder("users/ada") } }, "pull-request"],
+    ["another page", { routes: { "users/hopper": holder("users/ada") } }, "pull-request"],
+    ["nobody", {}, "commit"],
+    ["the page's own redirect", { aliases: { "users/hopper": holder("users/grace") } }, "commit"],
+  ])("minds that %s holds the address of a page's file name when its frontmatter gives a slug", async (_, held: Partial<Pick<BuildData, "routes" | "aliases">>, kind) => {
+    const site = await createSite({ build: {
+      ...BUILD,
+      links: NOTES.map((note) => (note.slug === "users/grace" ? { ...note, path: "users/Hopper.md" } : note)),
+      routes: { ...BUILD.routes, ...held.routes },
+      aliases: { ...BUILD.aliases, ...held.aliases },
+    } });
+    const grace = await signIn(site, GRACE);
+    const markdown = "---\nslug: grace\n---\nGrace.\n";
+    const replay = github(kind === "commit" ? await graceCommit(site, markdown) : gracePullRequest(markdown));
+
+    expect(await save(site, { page: GRACE_PAGE, sha: GUIDE_SHA, markdown }, grace)).toMatchObject({ status: 201, body: { kind } });
+    expect(replay.pending).toEqual([]);
+  });
+
   it("commits a claim on another page's route for an account that may commit to that page too", async () => {
     const site = await createSite();
     const grace = await signIn(site, GRACE);
