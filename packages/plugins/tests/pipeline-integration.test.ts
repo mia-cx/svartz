@@ -35,6 +35,20 @@ const makeCtx = (files: ProcessedFile[]): PluginContext =>
   }) as PluginContext;
 
 describe("pipeline integration: parse -> filter -> resolve -> transform -> index", () => {
+  // Proves the published index, which backlinks and the graph are made from, counts a link whose label is formatted.
+  it("counts a wikilink with a formatted label as a link, under its plain words", () => {
+    const file = (path: string, content: string): ProcessedFile => ({ path, slug: path.replace(".md", ""), extension: ".md", content });
+    const ctx = makeCtx([file("hub.md", "Before [[dawn|the *raid*]] and [[dusk|the `raid`]]."), file("dawn.md", "Won."), file("dusk.md", "Lost.")]);
+    parseFrontmatter().parseFrontmatter!.run(ctx);
+    resolveLinks().resolveLinks!.run(ctx);
+    transformDescription().transformDescription!.run(ctx);
+    indexContent().indexContent!.run(ctx);
+
+    expect(ctx.index!.graph.hub).toEqual(["dawn", "dusk"]);
+    expect([ctx.index!.backlinks.dawn, ctx.index!.backlinks.dusk]).toEqual([["hub"], ["hub"]]);
+    expect(ctx.index!.entries.find(({ slug }) => slug === "hub")!.links.map(({ label }) => label)).toEqual(["the raid", "the raid"]);
+  });
+
   it("runs a full pipeline on two linked files", () => {
     const files: ProcessedFile[] = [
       {

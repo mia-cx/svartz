@@ -2,9 +2,9 @@ import type { ProcessedFile } from "@svartz/core";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { visit } from "unist-util-visit";
-import { attachmentResolver } from "./attachments";
+import { attachmentResolver, splitEmbedInner } from "./attachments";
+import { extractRawLinks, findEmbeds } from "./link-spans";
 
-const WIKILINK = /!?\[\[([^\]]+)\]\]/g;
 const HTML_TAG = /<(?:a|audio|iframe|img|link|source|video)\b[^>]*>/gi;
 const HTML_ASSET = /\b(?:href|src|poster|srcset)\s*=\s*(["'])(.*?)\1/gi;
 const ROAM_MEDIA = /\{\{\[\[(?:audio|video|pdf)\]\]:\s*([^}\r\n]+)\}\}/gi;
@@ -122,7 +122,7 @@ export function createAssetResolver(assets: readonly ProcessedFile[]) {
   return (note: ProcessedFile, raw: string): string | undefined => resolve(note.path, raw);
 }
 
-/** Collect vault attachments named by public note content, excluding code spans and fences. */
+/** Collect vault attachments that notes show or link to, as their pages read links and embeds: never in code or comments. */
 export function referencedAssets(
   notes: readonly ProcessedFile[],
   assets: readonly ProcessedFile[],
@@ -149,13 +149,12 @@ export function referencedAssets(
 
     for (const reference of referenceDefinitionSpans(note.content)) resolve(reference.target);
 
-    visit(markdown.parse(maskHiddenComments(note.content)), (node) => {
+    const visible = maskHiddenComments(note.content);
+    for (const { target } of extractRawLinks(visible, roamMedia)) resolve(target);
+    for (const { inner } of findEmbeds(visible)) resolve(splitEmbedInner(inner).target);
+    visit(markdown.parse(visible), (node) => {
       if (node.type === "link" || node.type === "image") {
         resolve(node.url);
-      } else if (node.type === "text") {
-        for (const match of node.value.matchAll(WIKILINK)) {
-          resolve(match[1]!.split("|", 1)[0]!.split("#", 1)[0]!);
-        }
       } else if (node.type === "html") {
         for (const span of htmlAssetSpans(node.value)) resolve(span.target);
       }

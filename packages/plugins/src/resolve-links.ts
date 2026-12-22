@@ -11,7 +11,7 @@ import GithubSlugger from "github-slugger";
 import { posix } from "node:path";
 import { definePlugin, type PluginContext } from "@svartz/core";
 import { createAssetResolver, referenceDefinitionSpans, roamMediaReferences } from "./internal/asset-references";
-import { replaceHtmlNoteLinks } from "./internal/link-spans";
+import { linkLabelHtml, replaceHtmlNoteLinks } from "./internal/link-spans";
 import { findRawLinkSpans } from "./internal/parse";
 import { resolveLink, buildSlugMap } from "./internal/resolve";
 import { alternateNames, routeHref } from "./internal/routes";
@@ -58,6 +58,7 @@ function preserveAssetSuffix(href: string, authoredTarget: string): string {
   return href + (/[?#].*$/.exec(authoredTarget)?.[0] ?? "");
 }
 
+/** Puts a link to `href` that shows `label`, which is HTML, in place of each `raw`. */
 function replaceLinkMarkup(
   markdown: string,
   raw: string,
@@ -66,7 +67,7 @@ function replaceLinkMarkup(
   type: "wikilink" | "markdown",
   roamReserved: boolean,
 ): string {
-  return replaceAuthoredLinkMarkup(markdown, raw, type, `<a href="${escapeHtml(href)}">${escapeHtml(label)}</a>`, roamReserved);
+  return replaceAuthoredLinkMarkup(markdown, raw, type, `<a href="${escapeHtml(href)}">${label}</a>`, roamReserved);
 }
 
 function replaceAuthoredLinkMarkup(markdown: string, raw: string, type: "wikilink" | "markdown", html: string, roamReserved: boolean): string {
@@ -85,7 +86,7 @@ function escapeHtml(value: string): string {
 
 function replaceMissingWikilink(markdown: string, raw: string, label: string, roamReserved: boolean): string {
   return replaceAuthoredLinkMarkup(markdown, raw, "wikilink",
-    `<span class="svartz-unresolved-link" role="link" aria-disabled="true">${escapeHtml(label)}</span>`, roamReserved);
+    `<span class="svartz-unresolved-link" role="link" aria-disabled="true">${label}</span>`, roamReserved);
 }
 
 /**
@@ -173,7 +174,7 @@ export const resolveLinks = definePlugin(() => ({
 
         for (const rawLink of file.rawLinks ?? []) {
           const assetPath = resolveAsset(file, rawLink.target);
-          const label = rawLink.label ?? rawLink.target;
+          const label = linkLabelHtml(rawLink);
 
           if (assetPath) {
             rewrittenContent = replaceLinkMarkup(

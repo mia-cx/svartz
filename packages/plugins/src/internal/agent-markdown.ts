@@ -14,14 +14,13 @@ import { visit } from "unist-util-visit";
 import { hiddenCommentSpans, htmlAssetSpans, maskHiddenComments, referenceDefinitionSpans } from "./asset-references";
 import { parseMediaReference, type MediaReference } from "../media";
 import remarkGfm from "./gfm";
-import { findHtmlNoteLinks, htmlAddress, linkDestination } from "./link-spans";
+import { escapeOutsideCode, findHtmlNoteLinks, findProseEmbeds, htmlAddress, linkDestination, wikilinkLabel } from "./link-spans";
 import { findLinkSpans } from "./parse";
 import { mapSrcset } from "./srcset";
 import { IMAGE_EXTENSIONS, splitEmbedInner } from "./attachments";
 import type { NoteLink } from "./resolve";
 
 const markdownParser = unified().use(remarkParse);
-const EMBED = /!\[\[([^\]]+)\]\]/g;
 const SVX_BLOCK = /<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi;
 // `![[photo.png|300]]` sizes an image; it is not alt text.
 const IMAGE_SIZE = /^\d+(?:x\d+)?$/;
@@ -45,7 +44,7 @@ interface Replacement {
 const anchor = (section: string | undefined): string =>
   section ? `#${new GithubSlugger().slug(section)}` : "";
 
-const escapeLabel = (label: string): string => label.replace(/[[\]]/g, "\\$&");
+const escapeLabel = (label: string): string => escapeOutsideCode(label, /[[\]]/g, (bracket) => `\\${bracket}`);
 
 /** An attachment keeps its authored `?query#fragment` verbatim, such as `manual.pdf#page=3`. Only note sections are heading slugs. */
 const assetUrl = (links: AgentMarkdownLinks, target: string): string | undefined => {
@@ -148,21 +147,18 @@ function embedReplacements(source: string, links: AgentMarkdownLinks): Replaceme
       }
       return;
     }
-    if (node.type !== "text") return;
-    for (const match of node.value.matchAll(EMBED)) {
-      const offset = start + match.index!;
-      if (source.slice(offset, offset + match[0].length) !== match[0]) continue;
-      const { target, section, alias } = splitEmbedInner(match[1]!);
-      const label = alias && !IMAGE_SIZE.test(alias) ? alias : undefined;
-      const asset = assetUrl(links, section ? `${target}#${section}` : target);
-      const text = asset
-        ? IMAGE_EXTENSIONS.has(posix.extname(target).toLowerCase())
-          ? `![${escapeLabel(label ?? "")}](${asset})`
-          : `[${escapeLabel(label ?? posix.basename(target))}](${asset})`
-        : noteLink(links.note({ target, section, type: "wikilink" }), label ?? target);
-      replacements.push({ start: offset, end: offset + match[0].length, text });
-    }
   });
+  for (const { start, end, inner } of findProseEmbeds(source)) {
+    const { target, section, alias } = splitEmbedInner(inner);
+    const label = alias && !IMAGE_SIZE.test(alias) ? alias : undefined;
+    const asset = assetUrl(links, section ? `${target}#${section}` : target);
+    const text = asset
+      ? IMAGE_EXTENSIONS.has(posix.extname(target).toLowerCase())
+        ? `![${escapeLabel(label ?? "")}](${asset})`
+        : `[${escapeLabel(label ?? posix.basename(target))}](${asset})`
+      : noteLink(links.note({ target, section, type: "wikilink" }), label ?? target);
+    replacements.push({ start, end, text });
+  }
   return replacements;
 }
 
@@ -195,7 +191,7 @@ export function portableMarkdown(file: ProcessedFile, source: string, links: Age
     // Comments go entirely, so text after one stays where it was instead of behind a run of spaces.
     ...hiddenCommentSpans(shown, executable).map(({ start, end }) => ({ start, end, text: "" })),
     ...findLinkSpans(visible).flatMap((link): Replacement[] => {
-      const label = link.label ?? link.target;
+      const label = link.type === "wikilink" ? wikilinkLabel(link) : link.label ?? link.target;
       const asset = assetUrl(links, link.section ? `${link.target}#${link.section}` : link.target);
       const note = asset ? undefined : links.note(link);
       const url = asset ?? (note && `${note}${anchor(link.section)}`);
