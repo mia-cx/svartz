@@ -19,7 +19,7 @@ created_at: 2026-04-01
 | `title` | Page title. Defaults to the filename, or the folder name for a folder note. |
 | `description` | Summary in metadata and listings. |
 | `tags` | List of strings for tag listings and search. |
-| `created_at`, `updated_at` | Note dates. See [[writing/discovery\|Feeds, sitemaps, and llms.txt]]. |
+| `created_at`, `updated_at` | Note dates. The build skips a day the calendar doesn't have, such as `2026-02-30`, and names the note and the field. See [[writing/discovery\|Feeds, sitemaps, and llms.txt]]. |
 | `published_at` | Publication override and feed date. It does not schedule publication. |
 | `draft`, `private` | Boolean [[writing/publication\|publication switches]]. |
 | `slug` | Final segment of the canonical URL. |

@@ -383,6 +383,7 @@ describe("svartz CLI", () => {
       await writeFile(resolve(vault, "Nación Polarix.md"), "---\naliases: [Nacion Polarix]\n---\nPolarix article.\n");
       await writeFile(resolve(vault, "ANONYMOUS.md"), "---\naliases: [ANØNYMØUS]\n---\nAnonymous article.\n");
       await writeFile(resolve(vault, "常青笔记.md"), "---\naliases: ['+-∑ 笔记']\n---\n可视化（http://localhost:9090），然后\n");
+      await writeFile(resolve(vault, "Probe.svx"), "http://example.com:9090，然后 {1 + 1}\n");
       await writeFile(resolve(vault, "Sum.md"), "---\naliases: [Total]\nslug: '+-∑, sum'\n---\nSum article.\n");
       await build();
 
@@ -398,6 +399,7 @@ describe("svartz CLI", () => {
       }
       expect((await readdir(resolve(DIST_ROOT, "wiki"))).filter((name) => name.includes("%"))).toEqual([]);
       expect(await page("常青笔记")).toContain('<a href="http://localhost:9090" ');
+      expect(await page("probe")).toMatch(/<a href="http:\/\/example\.com:9090"[^>]*>http:\/\/example\.com:9090<\/a>，然后 2/);
 
       await writeFile(resolve(vault, "Broken.md"), "[Broken](http://localhost:port/)\n");
       await expect(build()).rejects.toThrow(/http:\/\/localhost:port\//);

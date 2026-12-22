@@ -41,6 +41,8 @@ export interface FileOutcome {
   readonly staying: readonly FileProblem[];
   /** Files that notes name and the site doesn't show. */
   readonly missing: readonly FileProblem[];
+  /** Files with a new version that only a person can tell where it goes. */
+  readonly unclear: readonly FileProblem[];
 }
 
 export interface FileProblem {
@@ -113,6 +115,7 @@ export function writeReport({ wiki, plan, date, written, existing, nameTaken, ch
   section("Files still on the wiki", "These didn't come over, so notes show them from the wiki's address, and lose them when it closes.",
     (files?.staying ?? []).map(problem));
   section("Files missing here", "Notes name these, and the site has nothing to show for them.", (files?.missing ?? []).map(problem));
+  section("Files to compare with the wiki", "Notes only say which content they show, so nothing tells whether these got the new version there. Put it in by hand where they did.", (files?.unclear ?? []).map(problem));
   // A partial import may link to something held that it didn't ask for.
   const heldTitles = [...new Set([...plan.held, ...findings.flatMap(({ finding }) => (finding.kind === "held" ? [finding.name] : []))])];
   // Which notes a held article or file was linked from says where the text may still mention it.

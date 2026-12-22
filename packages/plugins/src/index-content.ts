@@ -22,6 +22,7 @@ import type {
   TagIndexEntry,
 } from "@svartz/core";
 import { countWords, extractDescription, stripMarkdownToText } from "./internal/parse";
+import { hasImpossibleDay } from "./internal/calendar";
 import { normalizeDateTime, publicationOverride } from "./internal/datetime";
 import { allocateRedirects, alternateNames, hiddenSlugs, markdownHref, routeHref } from "./internal/routes";
 import { folderNoteRank, isFolderNote, normalizeSlugSegment, tagFromTitle } from "./internal/slug";
@@ -225,6 +226,12 @@ export const indexContent = definePlugin(() => ({
         const isDescriptionGenerated = !(typeof writtenDescription === "string" && writtenDescription.length > 0);
         const plainTextContent = stripMarkdownToText(file.content);
 
+        for (const field of new Set([fm.createdAtField, fm.updatedAtField, "published_at", fm.publishedField])) {
+          const value = frontmatter[field];
+          // `dateFormat` may put the day before the month, as in 2026-30-02.
+          if (typeof value !== "string" || !hasImpossibleDay(value) || normalizeDateTime(value, fm.dateFormat)) continue;
+          console.warn(`[svartz:index] ${file.path}: field "${field}" names a day the calendar doesn't have, so it gives the note no date`);
+        }
         const sources = ctx.config.discovery?.dateSources ?? ["frontmatter", "git", "filesystem"];
         const createdAt = chooseDate(sources, frontmatter[fm.createdAtField], file.gitCreatedAt, file.createdAt, fm.dateFormat);
         const modifiedAt = chooseDate(sources, frontmatter[fm.updatedAtField], file.gitModifiedAt, file.modifiedAt, fm.dateFormat);
