@@ -56,7 +56,7 @@ Body content here.`;
     ["a literal null", "null", {}],
     ["only an end marker", "...", {}],
     ["an end marker after the fields", "title: Hello\n...", { title: "Hello" }],
-    ["a line of more than three dashes, which ends it", "title: Hello\n----\nnot: [yaml", { title: "Hello" }],
+    ["a field whose name starts with three dashes", "title: Hello\n---note: x\nprivate: true", { title: "Hello", "---note": "x", private: true }],
     ["a folded title", "title: >-\n  Hello\n  there", { title: "Hello there" }],
   ])("reads %s, with either line ending", (_case, source, expected) => {
     for (const lineEnd of ["\n", "\r\n"]) {
@@ -65,7 +65,8 @@ Body content here.`;
     }
   });
 
-  it.each(["false", "- a", "just text"])("drops frontmatter that is no set of fields: %s", (source) => {
+  // Reading only the fields above such a line would publish a note marked private below it.
+  it.each(["false", "- a", "just text", "title: Hello\n----\nprivate: true", "title: Hello\n...\nprivate: true"])("drops frontmatter that is no set of fields: %j", (source) => {
     expect(extractFrontmatter(`---\n${source}\n---\nBody.`)).toEqual({ frontmatter: undefined, bodyMarkdown: "Body." });
   });
 

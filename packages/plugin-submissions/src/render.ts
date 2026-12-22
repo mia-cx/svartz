@@ -49,7 +49,9 @@ export async function renderRevision(markdown: string, options: PreviewOptions):
  */
 export function wasPublic(markdown: string): boolean {
   try {
-    const { frontmatter = {} } = extractFrontmatter(markdown);
+    const { frontmatter, bodyMarkdown } = extractFrontmatter(markdown);
+    // Without fields, it's public only when it has no block at all, rather than one that couldn't be read.
+    if (frontmatter === undefined) return bodyMarkdown === markdown;
     return frontmatter.draft !== true && frontmatter.private !== true && frontmatter.password_group === undefined;
   } catch {
     return false;

@@ -83,6 +83,13 @@ describe("createCorePlugins", () => {
     expect(file).toMatchObject({ frontmatter: {}, content: "Body." });
   });
 
+  it("stops the build when a stray line of dashes hides a note's private flag", async () => {
+    const parseFrontmatter = createCorePlugins().find((plugin) => plugin.id === "core:parse-frontmatter");
+    const file = { path: "secret.md", slug: "secret", extension: ".md", content: "---\ntitle: Plans\n----\nprivate: true\n---\nBody." };
+
+    await expect(async () => parseFrontmatter?.parseFrontmatter?.run({ files: [file], meta: new Map() } as never)).rejects.toThrow("Invalid frontmatter in secret.md");
+  });
+
   it("clears parse caches when markdown changes are handled", () => {
     const plugins = createCorePlugins();
     const parseFrontmatter = plugins.find((plugin) => plugin.id === "core:parse-frontmatter");

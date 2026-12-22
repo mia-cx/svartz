@@ -42,8 +42,8 @@ export const extractFrontmatter = (
   try {
     const parsed: unknown = frontmatterMatch[1] === "+++"
       ? parseToml(frontmatterSource)
-      // A line that starts with three dashes ends the fields, even one that is no closing line, such as `----`.
-      : yaml.safeLoad(`\n${sanitizeFrontmatterSource(frontmatterSource)}`.split("\n---", 1)[0]!);
+      // The whole block: a stray line such as `----` is an error, never the end, or a `private: true` below it is lost.
+      : yaml.safeLoad(sanitizeFrontmatterSource(frontmatterSource));
     // Blank, only comments or `null`, it sets nothing.
     if (parsed === undefined || parsed === null) return { frontmatter: {}, bodyMarkdown };
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid frontmatter object");
