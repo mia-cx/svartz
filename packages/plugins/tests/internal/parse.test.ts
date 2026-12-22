@@ -157,6 +157,7 @@ describe("extractDescription", () => {
     { name: "gives a note that is only an embed none", markdown: "![[diagram.png]]", description: "" },
     { name: "leaves out footnote marks", markdown: "It opened[^1] in May.[^note]\n\n[^1]: A leaflet.\n[^note]: Another.", description: "It opened in May." },
     { name: "leaves out footnote marks without a footnote, but not in code", markdown: "It opened[^1] in May. Write `[^1]` for a note.", description: "It opened in May. Write [^1] for a note." },
+    { name: "keeps a mark that's escaped, which is text", markdown: "The markup \\[^1] adds a note.", description: "The markup [^1] adds a note." },
     { name: "skips tables", markdown: "| Tide | |\n| - | - |\n| Size | 4[^1] |\n\nFour teams, one arena.\n\n[^1]: Why.", description: "Four teams, one arena." },
     { name: "gives a note that is only a table its words", markdown: "| Tide | |\n| :- | -: |\n| Size | well-known[^1] |\n\n[^1]: Why.", description: "Tide Size well-known" },
     { name: "falls back to a list when there is no paragraph", markdown: "- Only a list item.\n- Another.", description: "Only a list item." },

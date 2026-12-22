@@ -76,13 +76,15 @@ const WIKI_EMBED = /!\[\[[^\]]*\]\]/g;
 /** The first paragraph's text: top-level prose first, else one in a list or callout, else a table's cells. */
 function firstParagraph(markdown: string): string {
   // GFM, so tables and footnotes are what they are instead of prose with marks in it.
-  const tree = gfmParser.parse(markdown.replace(/<!--[\s\S]*?-->|%%[\s\S]*?%%/g, " "));
+  const source = markdown.replace(/<!--[\s\S]*?-->|%%[\s\S]*?%%/g, " ");
+  const tree = gfmParser.parse(source);
   // `toString` drops a hard break, which would join the sentences on either side of it.
   visit(tree, "break", (_node, index, parent) => {
     if (parent && index !== undefined) parent.children[index] = { type: "text", value: " " };
   });
-  // A mark whose footnote is missing is no footnote to the parser, and still no word.
+  // A mark whose footnote is missing is no footnote to the parser, and still no word. An escaped one is text.
   visit(tree, "text", (node) => {
+    if (source.slice(node.position?.start.offset, node.position?.end.offset).includes("\\[^")) return;
     node.value = node.value.replace(/\[\^[^\]\s]+\]/g, "");
   });
   const text = (node: Parameters<typeof toString>[0]) => toString(node, { includeHtml: false, includeImageAlt: false })
