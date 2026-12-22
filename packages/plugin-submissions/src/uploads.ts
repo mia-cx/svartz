@@ -88,6 +88,9 @@ class Upload {
   }
 }
 
+/** Keeps a file waiting when the frontmatter it goes in isn't YAML at that moment. */
+export const UNREADABLE = "The page's properties can't be read. Check the lines between the two ---, then try again.";
+
 /** A form field that a file goes in. */
 export interface FieldPlace {
   /** Where the field is in the frontmatter now, or `undefined` once the entry it was in is gone. */
@@ -272,7 +275,7 @@ export function pendingUpload(view: EditorView): { readonly message: string; foc
 const NAMELESS = /^(?:(?:images?|img|dscn?|dscf|pxl|mvimg|photos?|pictures?|screen ?shots?|screen recording|clipboard|pasted|unnamed|untitled|download|file|whatsapp image|signal)(?=\W|\d|$).*|[\W\d]*|[\da-f\W]{12,})$/i;
 
 /** What a file's name says it shows, as text inside `![…]`. */
-export function describe(name: string, kind: MediaKind): string {
+export function altFor(name: string, kind: MediaKind): string {
   const said = (kind === "file" ? name : name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ")).replace(/[[\]\\|`*<>\s]+/g, " ").trim();
   return kind !== "file" && NAMELESS.test(said) ? "" : said;
 }
@@ -295,7 +298,7 @@ function written(state: EditorState, pos: number, media: Media, fileName: string
     return { from: pos, insert: `${/\s$/.test(before) ? "" : " "}${media.reference}` };
   }
   const kind = parseMediaReference(media.reference)?.kind ?? "file";
-  const text = `![${describe(fileName, kind)}](${media.reference})`;
+  const text = `![${altFor(fileName, kind)}](${media.reference})`;
   if (end && pos <= end) {
     // Never between the frontmatter's `---` lines, nor on the last of them: a paragraph of its own under them.
     const start = bodyStart(doc);
@@ -311,13 +314,15 @@ function written(state: EditorState, pos: number, media: Media, fileName: string
   return { from: pos, insert: `${UPLOAD_BEFORE.test(before) ? apart : ""}${text}${UPLOAD_AFTER.test(line.text.slice(pos - line.from)) ? apart : ""}` };
 }
 
+/** The files a drop brings. Text files stay text: the editor reads what is in them. */
+export const droppedFiles = (transfer: DataTransfer | null): File[] => [...(transfer?.files ?? [])].filter(({ type }) => !type.startsWith("text/"));
+
 /**
- * The files a paste or a drop brings. A paste from a document or a sheet brings its text with a picture of it, and the
- * text is what was meant. A copied file brings its own name as text.
+ * The files a paste brings. One from a document or a sheet brings its text with a picture of it, and the text is what
+ * was meant. A copied file brings its own name as text.
  */
-export function filesIn(transfer: DataTransfer | null): File[] {
-  // Text files stay text: the editor reads what is in them.
-  const files = [...(transfer?.files ?? [])].filter(({ type }) => !type.startsWith("text/"));
+export function pastedFiles(transfer: DataTransfer | null): File[] {
+  const files = droppedFiles(transfer);
   const text = transfer?.getData("text/plain").trim() ?? "";
   const names = new Set(files.map(({ name }) => name));
   return !text || text.split(/\r?\n/).every((line) => names.has(line.split(/[\\/]/).at(-1)!)) ? files : [];
@@ -386,7 +391,7 @@ export const takeUploads = (uploads: Uploads): Extension => [
   dropCursor(),
   EditorView.domEventHandlers({
     paste(event, view) {
-      const files = filesIn(event.clipboardData);
+      const files = pastedFiles(event.clipboardData);
       if (files.length === 0 || !view.state.facet(EditorView.editable)) return false;
       view.plugin(uploadTray)!.add(files, view.state.selection.main.to);
       return true;
@@ -396,7 +401,7 @@ export const takeUploads = (uploads: Uploads): Extension => [
       return Boolean(event.dataTransfer?.types.includes("Files")) && view.state.facet(EditorView.editable);
     },
     drop(event, view) {
-      const files = filesIn(event.dataTransfer);
+      const files = droppedFiles(event.dataTransfer);
       if (files.length === 0 || !view.state.facet(EditorView.editable)) return false;
       view.focus();
       view.plugin(uploadTray)!.add(files, view.posAtCoords({ x: event.clientX, y: event.clientY }, false));
@@ -410,7 +415,7 @@ export function refuseStrayFiles(dialog: HTMLElement) {
   const refuse = (event: DragEvent) => {
     if (event.defaultPrevented || !event.dataTransfer?.types.includes("Files")) return;
     const target = event.target as Element;
-    if (target.closest(".cm-content") && !target.closest(".svartz-submissions-properties")) return;
+    if (target.closest('.cm-content[contenteditable="true"]') && !target.closest(".svartz-submissions-properties")) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "none";
   };

@@ -5,7 +5,7 @@ import { page, userEvent } from "vitest/browser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../src/browser.css";
 import { mount } from "../src/browser";
-import { describe as altFor } from "../src/uploads";
+import { altFor } from "../src/uploads";
 
 const OPTIONS = { endpoint: "/wiki/_svartz/submissions", pages: ["/wiki/tide/"], folders: ["", "Artworks"] };
 const reference = (digit: string, extension = "png") => `media:${digit.repeat(64)}.${extension}#40x30`;
@@ -105,11 +105,11 @@ const carrying = (files: readonly File[], text = "") => {
 const paste = (target: Element, files: readonly File[], text?: string) =>
   target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: carrying(files, text), bubbles: true, cancelable: true }));
 /** Drop `files` on `target`, at its end. Answers whether the page kept the browser from opening them. */
-const drop = (target: Element, files: readonly File[]) => {
+const drop = (target: Element, files: readonly File[], text?: string) => {
   const { right, top, height } = target.getBoundingClientRect();
-  const at = { clientX: right - 1, clientY: top + height / 2, bubbles: true, cancelable: true, dataTransfer: carrying(files) };
-  target.dispatchEvent(new DragEvent("dragover", at));
-  return !target.dispatchEvent(new DragEvent("drop", at));
+  const at = { clientX: right - 1, clientY: top + height / 2, bubbles: true, cancelable: true, dataTransfer: carrying(files, text) };
+  // A browser opens the file itself, and sends no drop, unless the page said it takes the drag.
+  return !target.dispatchEvent(new DragEvent("dragover", at)) && !target.dispatchEvent(new DragEvent("drop", at));
 };
 /** Pick `files` with `button`, and answer the types it asks for. The system's own dialog, which a test can't use, stays shut. */
 const pick = async (button: string | RegExp, files: File[]) => {
@@ -199,6 +199,27 @@ describe("files", () => {
     expect(sendings).toEqual([]);
     paste(editor().element(), [picture()], "sunset.png");
     await expect.element(row("sunset.png")).toBeVisible();
+  });
+
+  it("dropped with their path as text, as Linux file managers do, count as the file", async () => {
+    await edit(NOTE, "Source");
+    drop(line("A wave."), [picture("my sunset.png")], "file:///home/ada/my%20sunset.png");
+    await expect.element(row("my sunset.png")).toBeVisible();
+  });
+
+  it("dropped while the page is being saved don't open in its place", async () => {
+    await edit(NOTE, "Source");
+    await cursorAfter("A wave.");
+    await userEvent.keyboard("!");
+    const answered = fetch;
+    let answer = () => {};
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => new Promise((resolve) => (answer = () => resolve(answered(url, init)))));
+    await publish();
+    await expect.element(page.getByRole("button", { name: "Publishing…" })).toBeVisible();
+    expect(drop(line("A wave."), [picture()])).toBe(true);
+    answer();
+    await expect.element(page.getByRole("link", { name: "View commit" })).toBeVisible();
+    expect(sendings).toEqual([]);
   });
 
   it("dropped beside the page's text don't open in place of the editor", async () => {
@@ -385,6 +406,20 @@ describe("the form's picture", () => {
     arrive(reference("a"));
     await expect.element(row("sunset.png")).not.toBeInTheDocument();
     expect(await saved()).toBe(`---\r\ntype: war\r\nsides:\r\n  - side: Green\r\n  - side: Blue\r\n    flag: ${reference("a")}\r\n---\r\nText\r\n`);
+  });
+
+  it("waits when the page's properties can't be read as it arrives", async () => {
+    await open("---\r\ntype: artwork\r\nmood: { calm: 1 }\r\n---\r\nText\r\n");
+    paste(page.getByRole("textbox", { name: /^Image/ }).element(), [picture()]);
+    const { arrive } = await sending("sunset.png");
+    await page.getByRole("textbox", { name: "mood" }).fill("{ calm: ");
+    arrive(reference("a"));
+    await expect.element(row("sunset.png")).toHaveTextContent("The page's properties can't be read.");
+    await page.getByRole("textbox", { name: "mood" }).fill("{ wild: 1 }");
+    await row("sunset.png").getByRole("button", { name: "Try again" }).click();
+    (await sending("sunset.png")).arrive(reference("a"));
+    await expect.element(row("sunset.png")).not.toBeInTheDocument();
+    expect(await saved()).toBe(`---\r\ntype: artwork\r\nimage: ${reference("a")}\r\nmood: { wild: 1 }\r\n---\r\nText\r\n`);
   });
 
   it("goes with the entry it was for", async () => {

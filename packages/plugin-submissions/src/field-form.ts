@@ -13,7 +13,7 @@ import { mediaRoot } from "./live-preview";
 import { entryName, mistakesOf, PAGE_LINK } from "./page-form";
 import { linkTo, nameOf, pageCalled, pagePicker, type PagePicker } from "./page-picker";
 import { ASK, type SiteForms } from "./site-forms";
-import { filesIn, pickFiles, siteUploads, uploadTray, type FieldPlace } from "./uploads";
+import { droppedFiles, pastedFiles, pickFiles, siteUploads, UNREADABLE, uploadTray, type FieldPlace } from "./uploads";
 import { loadLinks } from "./wikilinks";
 
 /** One field where it is now. */
@@ -333,7 +333,11 @@ export class FieldForm {
     const place: FieldPlace = {
       shown: true,
       path: slot.path,
-      write: (reference) => void this.#type(slot, reference),
+      write: (reference) => {
+        if (!this.#read()) return UNREADABLE;
+        this.#type(slot, reference);
+        return undefined;
+      },
       settled: () => {
         const focused = row?.contains(document.activeElement);
         row?.remove();
@@ -363,7 +367,7 @@ export class FieldForm {
       };
       choose.addEventListener("click", () => pickFiles(element, uploads.types.image!, false, take));
       element.addEventListener("paste", (event) => {
-        const files = filesIn(event.clipboardData);
+        const files = pastedFiles(event.clipboardData);
         if (files.length === 0) return;
         event.preventDefault();
         take(files);
@@ -378,9 +382,10 @@ export class FieldForm {
       });
       element.addEventListener("drop", (event) => {
         element.toggleAttribute("data-dropping", false);
-        if (!event.dataTransfer?.files.length) return;
+        const files = droppedFiles(event.dataTransfer);
+        if (files.length === 0) return;
         event.preventDefault();
-        take([...event.dataTransfer.files]);
+        take(files);
       });
       // One that was on its way when the form was last drawn.
       wait(tray.claim(slot.path(), place));
@@ -409,7 +414,7 @@ export class FieldForm {
       write(reference) {
         const { doc, lineBreak } = view.state;
         const frontmatter = Frontmatter.read(doc, lineBreak);
-        if (!frontmatter) return "The page's properties can't be read. Check the lines between the two ---, then try again.";
+        if (!frontmatter) return UNREADABLE;
         const target = path();
         if (!target) return undefined;
         const source = (flow: boolean) => encode(reference, "", { flow });
