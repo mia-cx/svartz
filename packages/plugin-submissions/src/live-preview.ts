@@ -57,6 +57,15 @@ export function frontmatterEnd(doc: Text): number {
   }
   return 0;
 }
+
+/** Where the note's body starts: after its frontmatter's line, or at 0. */
+export function bodyStart(doc: Text): number {
+  const end = frontmatterEnd(doc);
+  if (!end) return 0;
+  const close = doc.lineAt(end);
+  return close.number < doc.lines ? doc.line(close.number + 1).from : end;
+}
+
 /** A callout's first line, from its own quote mark: `> [!note] Title`. */
 export const CALLOUT = /^\s*>\s*\[!([\w-]+)\][+-]?/;
 

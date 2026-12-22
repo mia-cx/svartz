@@ -19,13 +19,13 @@ import {
   type ChangeSpec,
   type Extension,
   type Line,
-  type Text,
 } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, keymap, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
-import { CALLOUT, frontmatterEnd, markdown, syntaxDecorations } from "./live-preview";
+import { bodyStart, CALLOUT, frontmatterEnd, markdown, syntaxDecorations } from "./live-preview";
 import { closeProperties, fromPanel, propertiesPanel, updateProperties } from "./properties";
 import { separators, separatorsAdded, type Separator } from "./separators";
+import { addFiles, addLabel, siteUploads } from "./uploads";
 
 // --- Raw blocks ---------------------------------------------------------------------------------------------------
 
@@ -67,14 +67,6 @@ function hidden(view: EditorView): DecorationSet {
 }
 
 // --- Frontmatter --------------------------------------------------------------------------------------------------
-
-/** Where the note's body starts: after its frontmatter's line, or at 0. */
-function bodyStart(doc: Text): number {
-  const end = frontmatterEnd(doc);
-  if (!end) return 0;
-  const close = doc.lineAt(end);
-  return close.number < doc.lines ? doc.line(close.number + 1).from : end;
-}
 
 /**
  * A note that is only frontmatter, ending at its closing `---`, has no body line: the panel shows that `---` line
@@ -605,6 +597,8 @@ const ICONS = {
   ordered: svg('<path d="M10 12h11"/><path d="M10 18h11"/><path d="M10 6h11"/><path d="M4 10h2"/><path d="M4 6h1v4"/><path d="M6 18H4c0-1 2-2 2-3s-1-1.5-2-1"/>'),
   link: svg('<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>'),
   wikilink: svg('<path d="M7 4H3v16h4"/><path d="M11 4H7v16h4"/><path d="M13 4h4v16h-4"/><path d="M17 4h4v16h-4"/>'),
+  // Lucide "image-plus".
+  upload: svg('<path d="M16 5h6"/><path d="M19 2v6"/><path d="M21 11.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7.5"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/><circle cx="9" cy="9" r="2"/>'),
   callout: svg('<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>'),
   callouts: svg('<circle cx="12" cy="12" r="10"/><path d="M8 12h8"/><path d="M12 8v8"/>'),
 } as const;
@@ -619,7 +613,7 @@ interface Tool {
   /** A toggle reports whether it is on where the cursor is. */
   readonly pressed?: (state: EditorState) => boolean;
   readonly run: (view: EditorView, chrome: Chrome) => void;
-  /** It opens a row below the toolbar, which takes focus. */
+  /** It opens something that takes focus: a row below the toolbar, or the system's file picker. */
   readonly opens?: true;
   /** It starts a group, set apart from the tools before it. */
   readonly group?: true;
@@ -643,6 +637,7 @@ const TOOLS: readonly Tool[] = [
   },
   { id: "link", label: "Link", key: "k", group: true, opens: true, run: (_, chrome) => chrome.openLink() },
   { id: "wikilink", label: "Link to a page", run: insertWikilink },
+  { id: "upload", label: "Add images", opens: true, run: addFiles },
   { id: "callout", label: "Callout", pressed: (state) => !!calloutAt(state), run: toggleCallout },
   { id: "callouts", label: "More callouts", opens: true, run: (_, chrome) => chrome.toggleCallouts() },
 ];
@@ -658,6 +653,8 @@ class Chrome {
   readonly linkForm: HTMLElement;
   readonly linkInput: HTMLInputElement;
   readonly callouts: HTMLElement;
+  /** Adds the button that adds files, once the reader may add any. */
+  readonly offerUploads: () => void;
   editable = true;
   destroyed = false;
 
@@ -675,13 +672,14 @@ class Chrome {
       </div>
       <div class="svartz-submissions-link" id="${id}-callouts" role="group" aria-label="More callouts" hidden></div>`;
     const toolbar = this.root.querySelector<HTMLElement>('[role="toolbar"]')!;
-    this.buttons = TOOLS.map((tool, index) => {
+    const make = (tool: Tool) => {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "sv-icon-button";
       button.innerHTML = ICONS[tool.id];
-      button.setAttribute("aria-label", tool.label);
-      button.title = tool.key ? `${tool.label} (${shortcut(tool.key).label})` : tool.label;
+      const label = tool.id === "upload" ? addLabel(view.state.facet(siteUploads)!) : tool.label;
+      button.setAttribute("aria-label", label);
+      button.title = tool.key ? `${label} (${shortcut(tool.key).label})` : label;
       if (tool.key) button.setAttribute("aria-keyshortcuts", shortcut(tool.key).aria);
       if (tool.pressed) button.setAttribute("aria-pressed", "false");
       if (tool.id === "callouts") {
@@ -689,13 +687,22 @@ class Chrome {
         button.setAttribute("aria-controls", `${id}-callouts`);
       }
       if (tool.group) button.dataset.group = "";
-      button.tabIndex = index === 0 ? 0 : -1;
+      button.tabIndex = -1;
       // The editor keeps its selection and focus through a click.
       button.addEventListener("mousedown", (event) => event.preventDefault());
       button.addEventListener("click", () => this.run(tool));
-      toolbar.append(button);
       return { tool, button };
-    });
+    };
+    this.buttons = TOOLS.filter(({ id }) => id !== "upload").map(make);
+    toolbar.append(...this.buttons.map(({ button }) => button));
+    this.buttons[0]!.button.tabIndex = 0;
+    this.offerUploads = () => {
+      const at = TOOLS.findIndex(({ id }) => id === "upload");
+      if (this.buttons[at]?.tool.id === "upload" || !view.state.facet(siteUploads)) return;
+      const added = make(TOOLS[at]!);
+      this.buttons[at]!.button.before(added.button);
+      this.buttons.splice(at, 0, added);
+    };
     // One stop in the tab order; arrow keys, Home and End move along the toolbar.
     toolbar.addEventListener("keydown", (event) => {
       const current = this.buttons.findIndex(({ button }) => button === document.activeElement);
@@ -806,6 +813,7 @@ class Chrome {
   /** Bring the toolbar's pressed and disabled states up to date. */
   sync() {
     const { state } = this.view;
+    this.offerUploads();
     this.editable = state.facet(EditorView.editable);
     for (const { tool, button } of this.buttons) {
       button.disabled = !this.editable;
@@ -820,7 +828,8 @@ class Chrome {
   update(update: ViewUpdate) {
     if (
       update.docChanged || update.selectionSet || syntaxTree(update.startState) !== syntaxTree(update.state) ||
-      update.startState.facet(EditorView.editable) !== update.state.facet(EditorView.editable)
+      update.startState.facet(EditorView.editable) !== update.state.facet(EditorView.editable) ||
+      update.startState.facet(siteUploads) !== update.state.facet(siteUploads)
     ) this.sync();
     updateProperties(update, this.editable);
   }

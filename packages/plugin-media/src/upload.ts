@@ -2,9 +2,10 @@
  * Storing an upload: check what the file is, hand its bytes to R2 under their own hash, then record it in D1. The
  * upload route and scripts, such as a wiki importer, both store files with {@link storeUpload}.
  */
-import { MEDIA_TYPES, mediaReference, type MediaKind } from "@svartz/plugins/media";
+import { MEDIA_TYPES, mediaReference } from "@svartz/plugins/media";
 import { identify } from "./identify";
-import { MEGABYTE, type KindLimits } from "./limits";
+import type { KindLimits } from "./limits";
+import { limitedAs, MEGABYTE, notAllowed, tooLarge, UNSUPPORTED } from "./refusals";
 import { abandonCopy, claimCopy, findFile, forgetDeletions, migrate, reserveCopy, type Copy, type Database, type StoredFile } from "./store";
 
 /** The slice of Cloudflare's `R2Bucket` the plugin uses. */
@@ -112,8 +113,6 @@ const HEAD_BYTES = 512 * 1024;
 /** How much of an image the account may upload is read to find its size, when that isn't in {@link HEAD_BYTES}. */
 const MEASURED_BYTES = 16 * MEGABYTE;
 
-const PLURALS = { image: "images", video: "videos", file: "PDFs" } as const satisfies Record<MediaKind, string>;
-
 export const fileName = ({ hash, extension }: Pick<StoredFile, "hash" | "extension">): string => `${hash}.${extension}`;
 
 function mediaOf(file: Omit<StoredFile, "removed" | "copies">): Media {
@@ -189,12 +188,13 @@ export async function storeUpload({ database, bucket }: MediaStorage, upload: Up
 
     let { bytes: head, ended } = await readUpTo(reader, HEAD_BYTES);
     let identified = identify(head);
-    const unsupported = () => refuse("unsupported_type", "Upload a PNG, JPEG, GIF, WebP or AVIF image, an MP4 or WebM video, or a PDF.");
+    const unsupported = () => refuse("unsupported_type", UNSUPPORTED);
     if (!identified) return unsupported();
     const { type, kind } = MEDIA_TYPES[identified.extension];
-    const limit = limits[kind];
-    if (!limit) return refuse("type_not_allowed", `Your account can't upload ${PLURALS[kind]}.`);
-    if (bytes > limit * MEGABYTE) return refuse("too_large", `Your account can upload ${PLURALS[kind]} of up to ${limit} MB.`);
+    const what = limitedAs(identified.extension);
+    const limit = limits[what];
+    if (!limit) return refuse("type_not_allowed", notAllowed(what));
+    if (bytes > limit * MEGABYTE) return refuse("too_large", tooLarge(what, limit));
     if (kind === "image" && !identified.size && !ended) {
       const more = await readUpTo(reader, Math.min(bytes, MEASURED_BYTES) - head.byteLength);
       head = concat([head, more.bytes]);
