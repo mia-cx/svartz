@@ -305,11 +305,21 @@ export function escapeOutsideCode(label: string, special: RegExp, escape: (chara
 
 const HTML_ENTITIES: Readonly<Record<string, string>> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
-/** A wikilink's label as it is written, formatting included: its target when it has none. */
-export const wikilinkLabel = ({ raw, target }: Pick<RawLink, "raw" | "target">): string => splitAlias(raw.slice(2, -2))[1] ?? target;
+/** A wikilink's label as it is written, formatting included. Without one, its target, or the heading it names on its own page. */
+export const wikilinkLabel = ({ raw, target, section = "" }: Pick<RawLink, "raw" | "target" | "section">): string => splitAlias(raw.slice(2, -2))[1] ?? (target || section);
+
+/** Whether `link` names a heading on the page it is on, as `[[#Costs]]` does. */
+export const isOwnSection = ({ type, target, section }: { readonly type: string; readonly target: string; readonly section?: string }): boolean =>
+  type === "wikilink" && !target.trim() && section !== undefined;
+
+/** What Markdown lets a backslash make text. The rest of what a note reads as syntax needs a reference. */
+const BACKSLASHED = /[\\`*_~[\]#|]/;
+/** Plain words as Markdown that shows them, whatever they hold. */
+export const literalMarkdown = (words: string): string =>
+  words.replace(/[&<>"'\\`*_~[\]#|=%$^]/g, (character) => HTML_ENTITIES[character] ?? (BACKSLASHED.test(character) ? `\\${character}` : `&#${character.charCodeAt(0)};`));
 
 /** What a link shows, to stand between HTML tags in the note's Markdown, which still formats a wikilink's label. */
-export function linkLabelHtml(link: Pick<RawLink, "raw" | "target" | "label" | "type">): string {
+export function linkLabelHtml(link: Pick<RawLink, "raw" | "target" | "section" | "label" | "type">): string {
   const escape = (character: string) => HTML_ENTITIES[character]!;
   if (link.type === "wikilink") return escapeOutsideCode(wikilinkLabel(link), /[&<>"']/g, escape);
   return (link.label ?? link.target).replace(/[&<>"']/g, escape);

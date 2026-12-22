@@ -3,6 +3,7 @@ import type { Element, ElementContent } from "hast";
 import { visit } from "unist-util-visit";
 import { expect, it } from "vitest";
 import { createCorePlugins } from "../src/index";
+import { targetFinder } from "../src/internal/embeds";
 import { renderMarkdownTree } from "../src/internal/render-markdown";
 
 const toText = (node: ElementContent): string => (node.type === "text" ? node.value : "children" in node ? node.children.map(toText).join("") : "");
@@ -97,4 +98,100 @@ it.each([
   const headings = (await elements("Report.md")).filter(({ tagName }) => tagName === "h2");
   expect(headings.map(({ properties }) => properties.id)).toContain(id);
   expect(headings.findIndex(({ properties }) => properties.id === id)).toBe(2);
+});
+
+/** Where the links on the built page of `path` lead, as `<words>: <page it is on> <the heading's words>`. */
+async function destinations(files: ProcessedFile[], path: string) {
+  const { ctx, elements } = await build(files);
+  const pages = new Map<string, Element[]>();
+  for (const file of ctx.files) if (file.extension === ".md") pages.set(`/${file.slug}/`, await elements(file.path));
+  const own = `/${ctx.files.find((file) => file.path === path)!.slug}/`;
+  return pages.get(own)!.flatMap((element) => {
+    const { href, className } = element.properties;
+    if (element.tagName !== "a" || String(className).includes("heading-anchor")) return [];
+    const { pathname, hash } = new URL(String(href), `https://svartz.invalid${own}`);
+    const target = pages.get(pathname)?.find(({ properties }) => hash && properties.id === decodeURIComponent(hash.slice(1)));
+    return [`${toText(element)}: ${pathname} ${hash ? (target ? toText(target).trim() : "nowhere") : ""}`.trim()];
+  });
+}
+
+const REPORT = [
+  "## Gains", "## Costs ![[chart.svg]]", "## ![A plan](plan.svg) Crew", "## ==Marked== `x_y` & [[Dawn|the *raid*]] %%later%%", "%%\n## Hidden\n%%",
+  "## Gains", "Told below.",
+].join("\n\n");
+const REPORT_FILES = () => [note("Report.md", REPORT), note("Dawn.md", "Won."), asset("chart.svg"), asset("plan.svg")];
+
+// Proves every way to name a heading finds it as an embedded section does: by its source's words, its id or its own words.
+it("leads a link to the heading it names, from another page and from an embedded note", async () => {
+  const links = [
+    "[[Report#Costs]]", "[[Report#Costs|what it *cost*]]", "[[Report#Crew]]", "[[Report#A plan Crew]]", "[[Report#Marked x_y & the raid]]", "[[Report#Gains-1|later gains]]",
+    "[the costs](Report.md#Costs)", '<a href="Report.md#Costs">in HTML</a>',
+  ].join("\n\n");
+  const expected = [
+    "Report: /report/ Costs", "what it cost: /report/ Costs", "Report: /report/ Crew", "Report: /report/ Crew", "Report: /report/ Marked x_y & the raid", "later gains: /report/ Gains",
+    "the costs: /report/ Costs", "in HTML: /report/ Costs",
+  ];
+  expect(await destinations([...REPORT_FILES(), note("Home.md", links)], "Home.md")).toEqual(expected);
+  expect(await destinations([...REPORT_FILES(), note("Home.md", "![[Links]]"), note("Links.md", links)], "Home.md")).toEqual(["Links: /links/", ...expected]);
+  // A page can name itself.
+  expect(await destinations([note("Report.md", `${REPORT}\n\n[[Report#Costs]]`), ...REPORT_FILES().slice(1)], "Report.md")).toContain("Report: /report/ Costs");
+});
+
+it("links a heading on the same page, by the heading's words unless it has a label", async () => {
+  const files = [note("Report.md", `[[#Costs]] [[#costs-|the *costs*]] [[#Marked x_y & the raid]] [[#Nope]] [[#Nope|gone]]\n\n${REPORT}`), ...REPORT_FILES().slice(1), note("Home.md", "![[Report]]")];
+  expect(await destinations(files, "Report.md")).toEqual([
+    "Costs: /report/ Costs", "the costs: /report/ Costs", "Marked x_y & the raid: /report/ Marked x_y & the raid", "the raid: /dawn/",
+  ]);
+});
+
+it("shows the words of a link to a heading the page doesn't have, and counts no page's link to itself", async () => {
+  const { ctx, elements } = await build([note("Report.md", "[[#Nope]] [[#Nope|gone]] [[#Gains]]\n\n## Gains")]);
+  const report = await elements("Report.md");
+  expect(report.filter(({ properties }) => String(properties.className).includes("svartz-unresolved-link")).map(toText)).toEqual(["Nope", "gone"]);
+  expect([ctx.files[0]!.links, Object.values(ctx.files[0]!.linkTargets!)]).toEqual([[], ["/report/"]]);
+});
+
+it("finds a heading beside one whose place an embedded note takes", async () => {
+  const { elements } = await build([
+    note("Report.md", "![[Other]] Campaign\n===\n\nOpening.\n\n## Costs ![[chart.svg]]\n\nFour ships.\n\n## Gains"), note("Other.md", "Other."),
+    note("Home.md", "![[Report#Costs]]"), asset("chart.svg"),
+  ]);
+  const home = await elements("Home.md");
+  expect(home.find(({ tagName }) => tagName === "a")!.properties.href).toBe("../report/#costs-");
+  expect((await elements("Report.md")).filter(({ tagName }) => /^h\d$/.test(tagName)).map(({ properties }) => properties.id)).toEqual(["costs-", "gains"]);
+  expect([toText(home[0]!).includes("Four ships."), toText(home[0]!).includes("Opening.")]).toEqual([true, false]);
+});
+
+// Proves the ids read from a note's source, which every link relies on, are the ones its page has, however a heading is written.
+it.each([1, 2, 3])("reads the ids and words the page gives its headings from the source alone (seed %i)", async (seed) => {
+  let state = seed;
+  const random = () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+  };
+  const pick = <T,>(items: readonly T[]) => items[Math.floor(random() * items.length)]!;
+  const PARTS = [
+    "Costs", "Costs", "Gains", "1", "*raid*", "**bold**", "`a_b`", "==Marked==", "[[Dawn]]", "[[Dawn|the *raid*]]", "[[Nowhere]]", "[a link](https://e.com)", "![A plan](plan.svg)",
+    "![[chart.svg]]", "![[chart.svg|Chart]]", "![[brief.zip]]", "![[brief.zip|Brief]]", "![[lost.zip]]", "![[Dawn]]", "%%note%%", "<!-- note -->", "<em>html</em>", "#tag", "&amp;", "Ümlaut", "it's", "a/b", "~~old~~", "$x$ ",
+  ];
+  const heading = () => {
+    const words = Array.from({ length: 1 + Math.floor(random() * 4) }, () => pick(PARTS)).join(pick([" ", " ", ""]));
+    return random() < 0.2 ? `${words}\n${pick(["===", "---"])}` : `${pick(["#", "##", "###"])} ${words}${pick(["", "", " ##"])}`;
+  };
+  const between = ["Text.", "%%\n## Hidden\n%%", "```\n## Code\n```", "> ## Quoted", "- ## Listed", "<div>\n\n## Inside\n\n</div>"];
+  const files = Array.from({ length: 60 }, (_, index) => note(`Page ${index}.md`, Array.from({ length: 6 }, () => `${heading()}\n\n${pick(between)}`).join("\n\n")));
+  const others = [note("Dawn.md", "Won."), asset("chart.svg"), asset("plan.svg"), asset("files/brief.zip")];
+  const written = new Map(files.map(({ path, content }) => [path, content]));
+  const { ctx, elements } = await build([...files, ...others]);
+  const find = targetFinder(ctx);
+  for (const file of ctx.files.filter(({ path }) => written.has(path))) {
+    const page = (await elements(file.path)).filter(({ tagName }) => /^h\d$/.test(tagName)).map((element) => ({ id: element.properties.id || undefined, text: toText(element).trim() }));
+    // Math is typeset on the page, where its text is there three times.
+    const words = (text: string) => text.replace(/\s+/g, " ").replaceAll("$x$", "xxx");
+    const context = written.get(file.path);
+    expect(find.headings(file.slug).map(({ id, text }) => ({ id, text: words(text) })), context).toEqual(page.map(({ id, text }) => ({ id: text ? id : undefined, text: words(text) })));
+    expect(file.toc!.map(({ slug }) => slug || undefined), context).toEqual(page.filter(({ text }) => text).map(({ id }) => id));
+  }
 });

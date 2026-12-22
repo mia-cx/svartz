@@ -4,9 +4,10 @@ import { definePlugin, type Artifact, type Index, type IndexEntry, type PluginCo
 import { compareExplorerNodes, orderOf, type ExplorerSortable } from "./explorer";
 import { agentMarkdown, rebaseLinks, selfContained } from "./internal/agent-markdown";
 import { createAssetResolver } from "./internal/asset-references";
+import { targetFinder } from "./internal/embeds";
+import { isOwnSection } from "./internal/link-spans";
 import { renderMarkdown } from "./internal/render-markdown";
-import { buildSlugMap, resolveLink } from "./internal/resolve";
-import { alternateNames, markdownHref } from "./internal/routes";
+import { markdownHref } from "./internal/routes";
 import { mediaUrl } from "./media";
 
 const NOTE_EXTENSIONS = new Set([".md", ".mdx", ".svx"]);
@@ -133,12 +134,7 @@ function emitLlms(ctx: PluginContext, base: string | undefined): void {
   const bySlug = new Map(entries.map((entry) => [entry.slug, entry]));
   const sources = (ctx.meta.get("sourceBodies") as ReadonlyMap<string, string> | undefined) ?? new Map<string, string>();
   const notes = ctx.files.filter((file) => NOTE_EXTENSIONS.has(file.extension ?? ""));
-  const slugMap = buildSlugMap(notes.map((file) => ({
-    slug: file.slug,
-    path: file.path,
-    aliases: alternateNames(file.frontmatter, ctx.config.frontmatter.aliasesField),
-  })));
-  const allSlugs = notes.map((file) => file.slug);
+  const find = targetFinder(ctx);
   const publicAssets = ctx.meta.get("svartz:publicAssetPaths") as ReadonlySet<string> | undefined;
   const resolveAsset = createAssetResolver(ctx.files.filter((file) =>
     !NOTE_EXTENSIONS.has(file.extension ?? "") && (!publicAssets || publicAssets.has(file.path))));
@@ -153,10 +149,12 @@ function emitLlms(ctx: PluginContext, base: string | undefined): void {
     const url = linkFrom(base, copyHref);
     return agentMarkdown(file, source, { title: entry.title, properties: withProperties ? file.frontmatter ?? {} : {} }, {
       note(link) {
-        const slug = resolveLink({ raw: "", label: undefined, ...link }, slugMap, allSlugs, ctx.config.linkResolution, file.slug, notes);
+        const slug = isOwnSection(link) ? find.heading(file.slug, link.section!, file) && file.slug : find.note({ raw: "", ...link }, file);
+        const anchor = slug ? find.anchor(slug, link.section, file) : undefined;
         const target = slug ? bySlug.get(slug) : undefined;
-        return target && url(target.markdownHref ?? target.href);
+        return target && url(target.markdownHref ?? target.href) + (anchor ? `#${anchor}` : "");
       },
+      label: (link) => find.words(link, file),
       asset(target) {
         const path = resolveAsset(file, target);
         return path && url(`${mountPath}/${path.split("/").map(encodeURIComponent).join("/")}`);

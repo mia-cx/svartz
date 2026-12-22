@@ -6,7 +6,7 @@
  */
 
 import { definePlugin } from "@svartz/core";
-import { embedStart, isNote, targetFinder } from "./internal/embeds";
+import { embedStandIn, isNote, targetFinder } from "./internal/embeds";
 import { extractHeadings } from "./internal/parse";
 
 export const transformToc = definePlugin(() => ({
@@ -18,7 +18,7 @@ export const transformToc = definePlugin(() => ({
       for (const file of ctx.files) {
         if (!isNote(file)) continue;
 
-        file.toc = extractHeadings(file.content, (inner) => embedStart(find.embed(inner, file)));
+        file.toc = extractHeadings(file.content, (inner) => embedStandIn(find.embed(inner, file)));
       }
     },
     options: { fatal: true },

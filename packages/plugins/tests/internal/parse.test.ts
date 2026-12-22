@@ -5,7 +5,9 @@ import {
   extractDescription,
   countWords,
   extractHeadings,
-  extractSectionMarkdown,
+  findHeading,
+  noteHeadings,
+  sectionMarkdown,
 } from "../../src/internal/parse";
 
 describe("extractFrontmatter", () => {
@@ -217,6 +219,13 @@ describe("wikilinks with formatting in their label", () => {
 });
 
 describe("heading extraction", () => {
+  /** The section an embed of `#name` shows. */
+  const section = (markdown: string, name: string) => {
+    const headings = noteHeadings(markdown, () => "![]()");
+    const heading = findHeading(headings, name);
+    return heading && sectionMarkdown(markdown, headings, heading);
+  };
+
   it("uses Setext headings and stable duplicate IDs while ignoring code", () => {
     const markdown = ["# Hello *world*", "Hello world", "===========", "```md", "# Fake", "```", "## Hello world"].join("\n");
     expect(extractHeadings(markdown, () => "![]()")).toEqual([
@@ -224,17 +233,17 @@ describe("heading extraction", () => {
       { depth: 1, text: "Hello world", slug: "hello-world-1" },
       { depth: 2, text: "Hello world", slug: "hello-world-2" },
     ]);
-    expect(extractSectionMarkdown(markdown, "hello-world-1")?.markdown).toBe("Hello world\n===========\n```md\n# Fake\n```\n## Hello world");
+    expect(section(markdown, "hello-world-1")).toBe("Hello world\n===========\n```md\n# Fake\n```\n## Hello world");
   });
 
   it("ends a section at a heading that holds only an image, which the contents list leaves out", () => {
     for (const image of ["![Timeline](timeline.svg)", "![[timeline.svg]]"]) {
       const markdown = `## Summary\n\nShort.\n\n## ${image}\n\nLong.\n\n## Costs`;
-      expect(extractSectionMarkdown(markdown, "summary")?.markdown).toBe("## Summary\n\nShort.");
+      expect(section(markdown, "summary")).toBe("## Summary\n\nShort.");
       expect(extractHeadings(markdown, () => "![]()").map(({ text }) => text)).toEqual(["Summary", "Costs"]);
     }
     // Nothing names a heading without any text, so no section starts there.
-    expect(extractSectionMarkdown("## ![](timeline.svg)\n\nLong.", "")).toBeUndefined();
+    expect(section("## ![](timeline.svg)\n\nLong.", "")).toBeUndefined();
   });
 
   // Proves an embed that names a section still finds it: readers write what the heading's source says, alt text included.
@@ -246,7 +255,7 @@ describe("heading extraction", () => {
     ["<em>Costs</em> in full", "costs-in-full"],
     ["<em>Costs</em> in full", "emcostsem-in-full"],
   ])("finds the section under %s", (heading, slug) => {
-    expect(extractSectionMarkdown(`Before.\n\n## ${heading}\n\nIts text.\n\n## Next`, slug)?.markdown).toBe(`## ${heading}\n\nIts text.`);
+    expect(section(`Before.\n\n## ${heading}\n\nIts text.\n\n## Next`, slug)).toBe(`## ${heading}\n\nIts text.`);
   });
 });
 

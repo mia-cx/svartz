@@ -9,7 +9,7 @@ Write ordinary Markdown in `.md` or `.mdx` files. Svartz renders these as conten
 | Feature | Write |
 | --- | --- |
 | Wikilink | `[[Setup]]` or `[[Setup\|Install the sensor]]` |
-| Heading link | `[[Setup#Wiring]]` |
+| Heading link | `[[Setup#Wiring]]`, or `[[#Wiring]]` on the same page |
 | Embed | `![[Setup]]` for a note, `![[photo.png]]` for an image |
 | Highlight | `==check the battery==` |
 | Inline tag | `#hardware/sensors` |

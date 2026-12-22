@@ -12,10 +12,10 @@ import remarkParse from "remark-parse";
 import { parse as parseToml } from "smol-toml";
 import { unified } from "unified";
 import { SKIP, visit } from "unist-util-visit";
-import { maskHiddenComments } from "./asset-references";
+import { hiddenCommentSpans, maskHiddenComments } from "./asset-references";
 import { hasImpossibleDay } from "./calendar";
 import remarkGfm from "./gfm";
-import { findWikilinkSpans, replaceEmbeds, wikilinkLabel } from "./link-spans";
+import { findEmbeds, findWikilinkSpans, linkLabelHtml, replaceEmbeds, wikilinkLabel } from "./link-spans";
 
 const FRONTMATTER_OPEN_REGEX = /^(---|\+\+\+)\s*\r?\n/;
 const FRONTMATTER_BLOCK_REGEX = /^(---|\+\+\+)\s*\r?\n([\s\S]*?)\r?\n\1\s*(?:\r?\n|$)/;
@@ -169,60 +169,89 @@ export const countWords = (markdown: string): number => {
   return stripped.split(/\s+/).filter((w) => w.length > 0).length;
 };
 
+/** A heading of a note, read from its source. */
+export interface NoteHeading {
+  readonly depth: number;
+  /** Its line in the source, from 0. */
+  readonly line: number;
+  /** The words the page shows for it, and its id there. One without letters or digits, such as a picture's, has none to link to. */
+  readonly text: string;
+  readonly id: string | undefined;
+  /** The slugs a link may name it by, the surest first: what its source says, its id, its words. */
+  readonly names: readonly (string | undefined)[];
+}
+
+const lineCount = (text: string): number => text.split("\n").length;
+/** `words` as people read them, whatever stood between two. */
+const oneSpaced = (words: string): string => words.replace(/\s+/g, " ").trim();
+
+/** The words of a parsed heading as the page shows them, and the id `rehype-slug` gives it from those words. */
+function headingWords(node: Heading, slugger: GithubSlugger): { text: string; id: string } {
+  const text = toString(node, { includeHtml: false, includeImageAlt: false });
+  // This parser leaves the marks of struck and highlighted text, which the page doesn't show. An id never has any.
+  return { text: text.replace(/(==|~~)(?!\s)([^=~\n]+)\1/g, "$2").trim(), id: slugger.slug(text) };
+}
+
 /**
- * The headings on the page of a note whose links are resolved: the words each shows, and the id `rehype-slug` gives it
- * from those words. A heading that shows only a picture has neither. Links are HTML already, while embeds are still to
- * be filled in: `embed` gives the start of what the page shows for one, on one line.
+ * The headings of a note whose links are resolved that show words, for its contents list. Links are HTML already, while
+ * embeds are still to be filled in: `embed` gives what stands in for one.
  */
-export const pageHeadings = (markdown: string, embed: (inner: string) => string): TocEntry[] => {
+export const extractHeadings = (markdown: string, embed: (inner: string) => string): TocEntry[] => {
   const slugger = new GithubSlugger();
   const headings: TocEntry[] = [];
   visit(markdownParser.parse(replaceEmbeds(markdown, (_raw, inner) => embed(inner))), "heading", (node) => {
-    const text = toString(node, { includeHtml: false, includeImageAlt: false });
-    headings.push({ depth: node.depth, text: text.trim(), slug: slugger.slug(text) });
+    const { text, id } = headingWords(node, slugger);
+    if (text) headings.push({ depth: node.depth, text, slug: id });
   });
   return headings;
 };
 
-/** The headings of {@link pageHeadings} that show words, for a contents list. */
-export const extractHeadings = (markdown: string, embed: (inner: string) => string): TocEntry[] =>
-  pageHeadings(markdown, embed).filter(({ text }) => text);
-
 /**
- * The section of a note's source under the heading that `headingSlug` names, up to the next heading as high or higher,
- * and that heading's id on the page. An embed names a heading by what its source says, an image's alt text and a link's
- * label included, or else by its id on the page, or else by the words it shows. `page` has the note's headings as the
- * page shows them. An `executable` note is `.svx`, whose HTML may hold what is a comment elsewhere.
+ * The headings a note's page shows, read from its source, so that a link or an embed can find one before the page is
+ * made. `embed` gives what stands in for an embed, as in {@link extractHeadings}. An `executable` note is `.svx`,
+ * whose HTML may hold what is a comment elsewhere.
  */
-export const extractSectionMarkdown = (
-  markdown: string,
-  headingSlug: string,
-  page: readonly TocEntry[] = [],
-  executable = false,
-): { readonly markdown: string; readonly id: string | undefined } | undefined => {
-  const nodes: Heading[] = [];
-  // The page shows no comment, nor a heading in one.
-  visit(markdownParser.parse(maskHiddenComments(markdown, executable)), "heading", (node) => void nodes.push(node));
-  const [sources, ids] = [new GithubSlugger(), new GithubSlugger()];
-  const labelled = (text: string) => text.replace(/!?\[\[([^\]|]*?)(?:\|([^\]]*))?\]\]/g, (_m, target, label) => label ?? target);
-  // One without a name still ends the section before it.
-  const headings = nodes.map((node, index) => {
-    const source = labelled(toString(node)).trim();
-    const shown = labelled(toString(node, { includeHtml: false, includeImageAlt: false }));
-    const slugged = ids.slug(shown);
-    // Where the source and the page don't have the same headings, the source is the best there is.
-    const { text, slug: id } = page.length === nodes.length ? page[index]! : { text: shown.trim(), slug: slugged };
-    return {
-      depth: node.depth,
-      line: node.position!.start.line - 1,
-      id: text ? id : undefined,
-      names: [source ? sources.slug(source) : undefined, ...(text ? [id, slug(text)] : [])],
-    };
+export function noteHeadings(markdown: string, embed: (inner: string) => string, executable = false): NoteHeading[] {
+  // What the source says, an image's alt text and an embed's label included, by the line each heading is on.
+  const sources = new Map<number, string>();
+  const [named, ids] = [new GithubSlugger(), new GithubSlugger()];
+  visit(markdownParser.parse(maskHiddenComments(markdown, executable)), "heading", (node) => {
+    const words = oneSpaced(toString(node).replace(/!?\[\[([^\]|]*?)(?:\|([^\]]*))?\]\]/g, (_match, target: string, label?: string) => label ?? target));
+    if (words) sources.set(node.position!.start.line, named.slug(words));
   });
-  const lines = markdown.split("\n");
-  const start = [0, 1, 2].map((rank) => headings.findIndex(({ names }) => names[rank] === headingSlug)).find((index) => index >= 0);
-  if (start === undefined) return undefined;
-  const { depth, line, id } = headings[start]!;
-  const end = headings.slice(start + 1).find((next) => next.depth <= depth)?.line ?? lines.length;
-  return { markdown: lines.slice(line, end).join("\n").trim(), id };
-};
+  // Comments and links become what the page has for them, on as many lines, so that a comment leaves its place.
+  const visible = hiddenCommentSpans(markdown, executable).reduceRight((text, { start, end }) =>
+    `${text.slice(0, start)}<!--${text.slice(start, end).replace(/[^\n]/g, "")}-->${text.slice(end)}`, markdown);
+  const linked = findWikilinkSpans(visible).reduceRight((text, link) => text.slice(0, link.start) + `<a>${linkLabelHtml(link)}</a>` + text.slice(link.end), visible);
+  // An embed may take more lines than its source: which line each one is on, and how many it adds.
+  const added: { readonly line: number; readonly lines: number }[] = [];
+  let shown = "";
+  let cursor = 0;
+  for (const { start, end, inner } of findEmbeds(linked)) {
+    const standIn = embed(inner);
+    shown += linked.slice(cursor, start);
+    added.push({ line: lineCount(shown), lines: lineCount(standIn) - lineCount(linked.slice(start, end)) });
+    shown += standIn;
+    cursor = end;
+  }
+  const headings: NoteHeading[] = [];
+  visit(markdownParser.parse(shown + linked.slice(cursor)), "heading", (node) => {
+    const at = node.position!.start.line;
+    const line = added.reduce((source, embedded) => (embedded.line < at ? source - embedded.lines : source), at);
+    const words = headingWords(node, ids);
+    const text = oneSpaced(words.text);
+    const id = text && words.id ? words.id : undefined;
+    headings.push({ depth: node.depth, line: line - 1, text, id, names: [sources.get(line), id, text ? slug(text) : undefined] });
+  });
+  return headings;
+}
+
+/** The heading that `name`, a link's or an embed's own words as a slug, stands for: by its source first, then by its id, then by its words. */
+export const findHeading = (headings: readonly NoteHeading[], name: string): NoteHeading | undefined =>
+  [0, 1, 2].map((rank) => headings.find(({ names }) => names[rank] === name)).find(Boolean);
+
+/** The section of a note's source under `heading`, one of its `headings`, up to the next heading as high or higher. */
+export function sectionMarkdown(markdown: string, headings: readonly NoteHeading[], heading: NoteHeading): string {
+  const end = headings.find(({ line, depth }) => line > heading.line && depth <= heading.depth)?.line;
+  return markdown.split("\n").slice(heading.line, end).join("\n").trim();
+}

@@ -7,21 +7,17 @@
  * Postcondition: every ProcessedFile has `links` containing resolved slug strings.
  */
 
-import GithubSlugger from "github-slugger";
 import { posix } from "node:path";
 import { definePlugin, type PluginContext } from "@svartz/core";
-import { createAssetResolver, referenceDefinitionSpans, roamMediaReferences } from "./internal/asset-references";
-import { linkLabelHtml, replaceHtmlNoteLinks } from "./internal/link-spans";
+import { referenceDefinitionSpans, roamMediaReferences } from "./internal/asset-references";
+import { isNote, targetFinder } from "./internal/embeds";
+import { isOwnSection, replaceHtmlNoteLinks } from "./internal/link-spans";
 import { findRawLinkSpans } from "./internal/parse";
 import { resolveLink, buildSlugMap } from "./internal/resolve";
 import { alternateNames, routeHref } from "./internal/routes";
 
 const MARKDOWN_ASSET = /(!?\[[^\]]*\]\()([^\s)]+)(\))/g;
 const HTML_ASSET = /(<(?:a|audio|iframe|img|source|video)\b[^>]*\b(?:href|src)\s*=\s*["'])([^"']+)(["'][^>]*>)/gi;
-
-function isMarkdownFile(extension: string | undefined): boolean {
-  return extension !== undefined && [".md", ".mdx", ".svx"].includes(extension);
-}
 
 function slugToRouteDirectory(slug: string): string {
   return slug === "index" ? "/" : `/${slug}/`;
@@ -30,7 +26,7 @@ function slugToRouteDirectory(slug: string): string {
 function toRelativeNoteHref(
   sourceSlug: string,
   targetSlug: string,
-  section?: string,
+  heading?: string,
 ): string {
   const relative = posix.relative(
     slugToRouteDirectory(sourceSlug),
@@ -39,9 +35,7 @@ function toRelativeNoteHref(
   const baseHref =
     relative.length === 0 ? "./" : relative.endsWith("/") ? relative : `${relative}/`;
 
-  if (!section) return baseHref;
-  const slugger = new GithubSlugger();
-  return `${baseHref}#${slugger.slug(section)}`;
+  return heading ? `${baseHref}#${heading}` : baseHref;
 }
 
 function toRelativeAssetHref(sourceSlug: string, assetPath: string): string {
@@ -94,7 +88,7 @@ function replaceMissingWikilink(markdown: string, raw: string, label: string, ro
  * target that `closest` would settle by the linking note's folder names no note here.
  */
 export function wikilinkResolver(ctx: PluginContext): (target: string) => string | null {
-  const notes = ctx.files.filter((file) => isMarkdownFile(file.extension));
+  const notes = ctx.files.filter(isNote);
   const slugMap = buildSlugMap(notes.map((file) => ({
     slug: file.slug,
     path: file.path,
@@ -109,22 +103,11 @@ export const resolveLinks = definePlugin(() => ({
 
   resolveLinks: {
     run(ctx) {
-      const strategy = ctx.config.linkResolution;
-      const noteFiles = ctx.files.filter((file) => isMarkdownFile(file.extension));
-      const allSlugs = noteFiles.map((f) => f.slug);
-      const assetFiles = ctx.files.filter((file) => !isMarkdownFile(file.extension));
-
-      const slugSources = noteFiles.map((file) => {
-        const aliases = alternateNames(file.frontmatter, ctx.config.frontmatter.aliasesField);
-        return { slug: file.slug, path: file.path, aliases };
-      });
-
-      const slugMap = buildSlugMap(slugSources);
-      const resolveAsset = createAssetResolver(assetFiles);
+      const find = targetFinder(ctx);
       const roamMedia = ctx.meta.get("svartz:roamMedia") === true;
 
       for (const file of ctx.files) {
-        if (!isMarkdownFile(file.extension)) {
+        if (!isNote(file)) {
           file.links = [];
           continue;
         }
@@ -134,7 +117,7 @@ export const resolveLinks = definePlugin(() => ({
         let rewrittenContent = file.content;
         if (roamMedia) {
           for (const reference of roamMediaReferences(file.content).reverse()) {
-            const assetPath = resolveAsset(file, reference.target);
+            const assetPath = find.asset(file, reference.target);
             if (!assetPath) continue;
             rewrittenContent = rewrittenContent.slice(0, reference.start) +
               preserveAssetSuffix(toRelativeAssetHref(file.slug, assetPath), reference.target) +
@@ -142,7 +125,7 @@ export const resolveLinks = definePlugin(() => ({
           }
         }
         for (const reference of referenceDefinitionSpans(rewrittenContent).reverse()) {
-          const assetPath = resolveAsset(file, reference.target);
+          const assetPath = find.asset(file, reference.target);
           if (!assetPath) continue;
           rewrittenContent = rewrittenContent.slice(0, reference.start) +
             preserveAssetSuffix(toRelativeAssetHref(file.slug, assetPath), reference.target) +
@@ -151,7 +134,7 @@ export const resolveLinks = definePlugin(() => ({
         rewrittenContent = rewrittenContent.replace(
           MARKDOWN_ASSET,
           (raw, start: string, target: string, end: string) => {
-            const assetPath = resolveAsset(file, target);
+            const assetPath = find.asset(file, target);
             return assetPath
               ? `${start}${preserveAssetSuffix(toRelativeAssetHref(file.slug, assetPath), target)}${end}`
               : raw;
@@ -160,7 +143,7 @@ export const resolveLinks = definePlugin(() => ({
         rewrittenContent = rewrittenContent.replace(
           HTML_ASSET,
           (raw, start: string, target: string, end: string) => {
-            const assetPath = resolveAsset(file, target);
+            const assetPath = find.asset(file, target);
             return assetPath
               ? `${start}${preserveAssetSuffix(toRelativeAssetHref(file.slug, assetPath), target)}${end}`
               : raw;
@@ -168,13 +151,13 @@ export const resolveLinks = definePlugin(() => ({
         );
 
         rewrittenContent = replaceHtmlNoteLinks(rewrittenContent, ({ target, section }) => {
-          const slug = resolveLink({ raw: "", target, type: "html" }, slugMap, allSlugs, strategy, file.slug, noteFiles);
-          return slug === null ? undefined : toRelativeNoteHref(file.slug, slug, section);
+          const slug = find.note({ raw: "", target, type: "html" }, file);
+          return slug === null ? undefined : toRelativeNoteHref(file.slug, slug, find.anchor(slug, section, file));
         });
 
         for (const rawLink of file.rawLinks ?? []) {
-          const assetPath = resolveAsset(file, rawLink.target);
-          const label = linkLabelHtml(rawLink);
+          const assetPath = find.asset(file, rawLink.target);
+          const label = find.label(rawLink, file);
 
           if (assetPath) {
             rewrittenContent = replaceLinkMarkup(
@@ -189,21 +172,21 @@ export const resolveLinks = definePlugin(() => ({
             continue;
           }
 
-          const target = resolveLink(
-            rawLink,
-            slugMap,
-            allSlugs,
-            strategy,
-            file.slug,
-            noteFiles,
-          );
+          if (isOwnSection(rawLink) && find.heading(file.slug, rawLink.section!, file)) {
+            // The page doesn't count as one that links to itself.
+            linkTargets[rawLink.raw] = routeHref(file.slug, ctx.config.mountPath);
+            rewrittenContent = replaceLinkMarkup(rewrittenContent, rawLink.raw, `#${find.anchor(file.slug, rawLink.section, file) ?? ""}`, label, rawLink.type, roamMedia);
+            continue;
+          }
+
+          const target = find.note(rawLink, file);
           if (target !== null) {
             resolved.add(target);
             linkTargets[rawLink.raw] = routeHref(target, ctx.config.mountPath);
             rewrittenContent = replaceLinkMarkup(
               rewrittenContent,
               rawLink.raw,
-              toRelativeNoteHref(file.slug, target, rawLink.section),
+              toRelativeNoteHref(file.slug, target, find.anchor(target, rawLink.section, file)),
               label,
               rawLink.type,
               roamMedia,

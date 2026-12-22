@@ -7,16 +7,17 @@
  * Browser-safe: nothing here reads files or imports Node built-ins.
  */
 import type { LinkResolutionStrategy } from "@svartz/core";
-import GithubSlugger from "github-slugger";
+import { slug as slugOf } from "github-slugger";
 import type { Root } from "hast";
 import { toHtml } from "hast-util-to-html";
 import { visit } from "unist-util-visit";
 import { attachmentResolver, encodeAttachmentPath, renderAssetEmbed, splitEmbedInner, urlSuffix } from "./internal/attachments";
 import remarkGfm from "./internal/gfm";
-import { findLinkSpans, linkLabelHtml, mediaEmbeds, replaceEmbeds, replaceHtmlNoteLinks, type PositionedLink } from "./internal/link-spans";
+import { findLinkSpans, isOwnSection, linkLabelHtml, literalMarkdown, mediaEmbeds, replaceEmbeds, replaceHtmlNoteLinks } from "./internal/link-spans";
 import { markdownProcessor } from "./internal/markdown-processor";
+import { NOTE_BLOCK } from "./internal/embeds";
 import { buildSlugMap, resolveLink, type NoteLink } from "./internal/resolve";
-import { extractFrontmatter } from "./internal/parse";
+import { extractFrontmatter, findHeading, noteHeadings } from "./internal/parse";
 import { pathRoute, routeHref } from "./internal/routes";
 import { transformMarkdown } from "./internal/ofm";
 import { rehypeMedia } from "./media";
@@ -85,20 +86,32 @@ function prepare(
   const hrefs = new Map(notes.map((note) => [note.slug, note.href]));
   const resolve = (link: Pick<NoteLink, "target" | "type">) =>
     resolveLink({ raw: "", ...link }, slugMap, slugs, linkResolution, from.slug, from.sources);
+  const source = mediaEmbeds(markdown.replace(FRONTMATTER, ""));
+  // The note's own headings, as the build finds them. Another note's source isn't here, so its id is the words' own.
+  const headings = noteHeadings(source, (inner) => {
+    const { target, alias } = splitEmbedInner(inner);
+    const asset = attachment(target);
+    if (asset !== undefined) return renderAssetEmbed("", asset.path, alias);
+    return resolve({ target, type: "wikilink" }) === null ? `<p>${alias ?? target}</p>` : NOTE_BLOCK;
+  });
+  const ownHeading = (section: string) => findHeading(headings, slugOf(section));
   const url = (slug: string, section?: string) => {
-    const href = `${base}${hrefs.get(slug)}${section ? `#${new GithubSlugger().slug(section)}` : ""}`;
+    const own = section && slug === sourceSlug ? ownHeading(section) : undefined;
+    const href = `${base}${hrefs.get(slug)}${section ? `#${own ? own.id ?? "" : slugOf(section)}` : ""}`;
     generated.add(href);
     return href;
   };
 
   // core:parse-frontmatter, then core:resolve-links: attachments and published notes link, other wikilinks show
   // unresolved. Markdown links to attachments resolve with the page's other URLs, in renderPreview.
-  const body = replaceHtmlNoteLinks(mediaEmbeds(markdown.replace(FRONTMATTER, "")), ({ target, section }) => {
+  const body = replaceHtmlNoteLinks(source, ({ target, section }) => {
     const slug = resolve({ target, type: "html" });
     return slug === null || slug === NEW_NOTE ? undefined : url(slug, section);
   });
   const linked = findLinkSpans(body).reduceRight((content, link) => {
-    const label = linkLabelHtml(link);
+    const own = isOwnSection(link) ? ownHeading(link.section!) : undefined;
+    const label = own && link.label === undefined ? literalMarkdown(own.text) : linkLabelHtml(link);
+    if (own) return `${content.slice(0, link.start)}<a href="#${own.id ?? ""}">${label}</a>${content.slice(link.end)}`;
     const asset = link.type === "wikilink" ? attachment(link.section ? `${link.target}#${link.section}` : link.target)?.href : undefined;
     const slug = asset === undefined ? resolve(link) : null;
     // A link to the new note itself, wikilink or Markdown, shows unresolved: the build settles its URL only once it
