@@ -48,6 +48,8 @@ interface PluginContext {
    * holds only the config's.
    */
   readonly plugins?: readonly NormalizedSvartzPlugin[];
+  /** The field kinds those plugins register, for the theme that reads page types. */
+  readonly fieldKinds?: readonly RegisteredFieldKind[];
   files: ProcessedFile[];
   artifacts: ArtifactBag;
   index?: Index;
@@ -112,6 +114,30 @@ interface PermissionDeclaration {
   readonly administrative?: boolean;
 }
 
+// --- Field kinds (used by `@svartz/theme-wiki`'s page types) ---
+
+/**
+ * A kind of field a plugin adds to the wiki's page types: the files that hold its parts, each an absolute path or a
+ * `file:` URL, such as `new URL("./location.ts", import.meta.url).href`. Both run in the browser, so neither may import
+ * the plugin's server or build code.
+ */
+interface FieldKindFiles {
+  /** Default-exports the kind, a `FieldKind` from `@svartz/theme-wiki/page-types`. The build runs it too. */
+  readonly kind: string;
+  /** The Svelte component that shows a value; its props are `FieldKindProps` from `@svartz/theme-wiki/page-types`. */
+  readonly component: string;
+}
+
+/** A plugin's field kind once its files are loaded, before the theme checks it. */
+interface RegisteredFieldKind {
+  /** The id of the plugin that registers it. */
+  readonly plugin: string;
+  /** What the `kind` file default-exports. */
+  readonly kind: unknown;
+  /** What the `component` file default-exports. Absent in the build, which renders nothing. */
+  readonly component?: unknown;
+}
+
 // --- Plugin interface (author-facing) ---
 
 interface SvartzPlugin {
@@ -125,6 +151,8 @@ interface SvartzPlugin {
   readonly server?: ServerModuleSpec;
   /** The permissions this plugin checks, each in its own namespace (`<id>:feature:action`). `auth` collects them at build time. */
   readonly permissions?: readonly PermissionDeclaration[];
+  /** Kinds of field this plugin adds to the wiki theme's page types. */
+  readonly fieldKinds?: readonly FieldKindFiles[];
   /**
    * For plugins that span vaults: runs once per vault at config resolution, after every vault resolves, and returns
    * the plugin that vault runs. Throw to fail config resolution, naming the vault.
@@ -174,6 +202,7 @@ interface NormalizedSvartzPlugin {
   readonly disabled?: boolean;
   readonly server?: ServerModuleSpec;
   readonly permissions?: SvartzPlugin["permissions"];
+  readonly fieldKinds?: SvartzPlugin["fieldKinds"];
   readonly forVault?: SvartzPlugin["forVault"];
   readonly options?: SvartzPlugin["options"];
   readonly reads?: SvartzPlugin["reads"];
@@ -202,6 +231,8 @@ interface NormalizedSvartzPlugin {
 }
 
 export type {
+  FieldKindFiles,
+  RegisteredFieldKind,
   HookOptions,
   PluginHook,
   PluginChangeHook,

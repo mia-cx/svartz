@@ -1,5 +1,7 @@
 /** How each field kind shows in an infobox, by the kind's name. */
+import type { VaultView } from '@svartz/core';
 import type { Component } from 'svelte';
+import type { FieldKind, FieldKindProps } from '../../page-types/index.js';
 import Choice from './Choice.svelte';
 import Colour from './Colour.svelte';
 import DateValue from './DateValue.svelte';
@@ -26,3 +28,7 @@ const renderers = {
 
 /** Each component takes the value its own kind parses, which a lookup by name can't express. */
 export const fieldRenderers = renderers as unknown as Readonly<Record<string, Component<FieldProps> | undefined>>;
+
+/** The component of a kind one of the vault's plugins registers; the build has checked each. */
+export const pluginRenderer = (name: string, vault: VaultView) =>
+	vault.fieldKinds?.find(({ kind }) => (kind as FieldKind).name === name)?.component as Component<FieldKindProps> | undefined;

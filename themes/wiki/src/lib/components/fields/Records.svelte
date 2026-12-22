@@ -1,7 +1,7 @@
 <!-- Records: a block for each, with its fields as labelled lines of their own kinds. An entry that is no record shows as text. -->
 <script lang="ts">
 	import type { FieldRecord } from '../../page-types/index.js';
-	import { infoboxRow } from '../../wiki.js';
+	import { fieldValues, infoboxRow } from '../../wiki.js';
 	import InfoboxRows from '../InfoboxRows.svelte';
 	import type { FieldProps } from './props.js';
 
@@ -11,7 +11,7 @@
 <!-- Safari drops a list's role along with its markers. -->
 <ul role="list">
 	{#each value as { position, values } (position)}
-		<li>{#if values[0]?.name}<InfoboxRows rows={values.map(infoboxRow)} {entry} {vault} />{:else}{values[0]?.text}{/if}</li>
+		<li>{#if values[0]?.name}<InfoboxRows rows={values.map(infoboxRow)} values={fieldValues(values)} {entry} {vault} />{:else}{values[0]?.text}{/if}</li>
 	{/each}
 </ul>
 

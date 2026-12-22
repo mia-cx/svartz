@@ -1,6 +1,6 @@
 import { existsSync, realpathSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join } from "node:path";
+import { basename, dirname, extname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Effect } from "effect";
 import { lookup } from "mrmime";
@@ -11,12 +11,13 @@ import {
   type BrowserResource,
   type ChangeEvent,
   type PluginContext,
+  type RegisteredFieldKind,
   type ResolvedConfig,
   type RouteIndex,
   type StageName,
   type SvartzTheme,
 } from "@svartz/core";
-import { loadEnv, normalizePath, type Plugin, type Rollup, type ViteDevServer } from "vite";
+import { createIdResolver, loadEnv, normalizePath, type Environment, type Plugin, type Rollup, type ViteDevServer } from "vite";
 import {
   RESOLVED_ARTIFACTS_VIRTUAL_ID,
   RESOLVED_SERVER_VIRTUAL_ID,
@@ -41,6 +42,7 @@ import {
   getGeneratedSearchModulePath,
   getVaultBuildRoot,
 } from "./artifacts";
+import { fieldKindSources, loadFieldKinds } from "./field-kinds";
 import { createSvartzViteContext, type SvartzViteContext } from "./context";
 import { serveDevBindings } from "./dev-bindings";
 import type { SvartzVitePluginOptions } from "./options";
@@ -140,6 +142,10 @@ function svartz(options: SvartzVitePluginOptions): Plugin {
   let themeImport: ThemeImport = typeof base === "string" ? base : { compose: "@svartz/theme-minimal/runtime", themes: base };
   let theme: SvartzTheme | undefined;
   let plugins: ReturnType<typeof resolveRuntimePlugins> = [];
+  /** Each server plugin's id by its module's file, for the browser guard in `load`. */
+  const serverModules = new Map<string, string>();
+  /** The files the vault's field kinds load from. They sit outside the vault, and the index depends on them. */
+  let fieldKindFiles: readonly string[] = [];
   let emittedArtifacts: Artifact[] = [];
   let emittedAssets = new Map<string, Artifact>();
   let markdownRoutes: Record<string, string> = {};
@@ -181,6 +187,24 @@ function svartz(options: SvartzVitePluginOptions): Plugin {
     const file = getGeneratedRuntimeServerModulePath(context.config);
     const target = normalizePath(id.replace(/\?.*$/, ""));
     return target === normalizePath(file) || (existsSync(file) && target === normalizePath(realpathSync(file)));
+  }
+
+  /**
+   * Records which file each server plugin's module is. A package name resolves as `environment` resolves it: a build
+   * runs this for the server and for the browser, whose package `exports` may point at different files.
+   */
+  async function recordServerModules(environment: Environment | undefined): Promise<void> {
+    // `scan` keeps the dev server from bundling the module for the browser just because it was looked up.
+    const resolveId = environment && createIdResolver(environment.getTopLevelConfig(), { scan: true });
+    for (const { id, server } of plugins) {
+      if (!server) continue;
+      const module = server.module.startsWith("file:") ? fileURLToPath(server.module) : server.module;
+      // A package may export the module to servers only. The browser then can't import it by name either.
+      const file = isAbsolute(module)
+        ? module
+        : await resolveId?.(environment!, module, getGeneratedRuntimeServerModulePath(context.config)).catch(() => undefined);
+      if (file && existsSync(file)) serverModules.set(normalizePath(realpathSync(file)), id);
+    }
   }
 
   /**
@@ -236,10 +260,11 @@ function svartz(options: SvartzVitePluginOptions): Plugin {
     });
   }
 
-  function createRunnerContext(): PluginContext {
+  function createRunnerContext(fieldKinds: readonly RegisteredFieldKind[]): PluginContext {
     return {
       config: context.config,
       plugins,
+      fieldKinds,
       files: [],
       artifacts: new Map(),
       meta: runnerMeta,
@@ -282,6 +307,10 @@ function svartz(options: SvartzVitePluginOptions): Plugin {
       (id) => import(id), context.config, projectRoot(), selectedThemeSources(context.config),
     );
     plugins = resolveRuntimePlugins(context.config, theme, hostAdapter);
+    const fieldKinds = fieldKindSources(plugins);
+    const loadedFieldKinds = await loadFieldKinds(fieldKinds, projectRoot());
+    fieldKindFiles = loadedFieldKinds.files;
+    devServer?.watcher.add([...fieldKindFiles]);
     // Host routes take URLs from notes when routes are allocated, so the cache key reads them before the lookup.
     const reservedRoutes = context.config.target.type === "host"
       ? await staticHostRoutes(context.root, context.config.mountPath)
@@ -290,7 +319,7 @@ function svartz(options: SvartzVitePluginOptions): Plugin {
       ? await snapshotKey(context.config, options.snapshot, {
           mode: context.mode, theme, plugins, themeImport, base: deploymentBasePath(context.config, kitBasePath), runtime: serverRuntime(),
           reservedRoutes: reservedRoutes && [...reservedRoutes].sort(),
-        }, plugins.flatMap(({ reads = [] }) => reads))
+        }, [...plugins.flatMap(({ reads = [] }) => reads), ...fieldKindFiles])
       : undefined;
     const cached = snapshot && await readSnapshotBuild(context.config, snapshot);
     if (cached) {
@@ -300,7 +329,7 @@ function svartz(options: SvartzVitePluginOptions): Plugin {
     }
     // Any snapshot pipeline run rewrites the files a cached entry names, cached or not, so the entry goes first.
     if (options.snapshot) await clearSnapshotBuild(context.config);
-    const runnerContext = createRunnerContext();
+    const runnerContext = createRunnerContext(loadedFieldKinds.kinds);
     runnerContext.meta.set("svartz:mode", context.mode);
     runnerContext.meta.set("svartz:theme", theme);
     runnerContext.meta.set("svartz:protectedBridgeImports", new Set<string>());
@@ -360,6 +389,7 @@ function svartz(options: SvartzVitePluginOptions): Plugin {
               context.config.id,
               protectedBridgeModules,
               deploymentBasePath(context.config, kitBasePath),
+              fieldKinds,
             ),
           ),
           writeGeneratedModule(
@@ -486,6 +516,7 @@ function svartz(options: SvartzVitePluginOptions): Plugin {
     },
     async buildStart() {
       await executePipeline();
+      await recordServerModules(this.environment);
     },
     generateBundle(_output, bundle) {
       if (this.environment.name === "ssr") {
@@ -525,6 +556,7 @@ function svartz(options: SvartzVitePluginOptions): Plugin {
         : undefined;
       server.watcher.add(context.config.path);
       if (context.config.site.favicon) server.watcher.add(context.config.site.favicon);
+      server.watcher.add([...fieldKindFiles]);
       if (context.config.target.type === "host") server.watcher.add(join(context.root, "src/routes"));
       server.middlewares.use((request, response, next) => {
         if (request.method !== "GET" && request.method !== "HEAD") return next();
@@ -545,7 +577,7 @@ function svartz(options: SvartzVitePluginOptions): Plugin {
         (file: string) => {
           if (!watcherPrimed) return;
 
-          if (file === context.config.site.favicon) {
+          if (file === context.config.site.favicon || fieldKindFiles.includes(normalizePath(file))) {
             scheduleVaultRebuild({ type, file });
             return;
           }
@@ -600,8 +632,13 @@ function svartz(options: SvartzVitePluginOptions): Plugin {
     load(id) {
       // The registry lives outside the app, where SvelteKit's server-only guard doesn't reach; refuse it in the
       // browser so plugin modules and options never land in client chunks.
-      if (this?.environment?.config.consumer === "client" && isServerRegistry(id)) {
-        this.error(`Browser code imports virtual:svartz/server, which holds vault "${context.config.id}"'s server plugins. Import it only from src/hooks.server.ts.`);
+      if (this?.environment?.config.consumer === "client") {
+        if (isServerRegistry(id)) {
+          this.error(`Browser code imports virtual:svartz/server, which holds vault "${context.config.id}"'s server plugins. Import it only from src/hooks.server.ts.`);
+        }
+        // A plugin's field kinds and browser scripts ship to readers, so an import of its server module would too.
+        const owner = serverModules.get(normalizePath(id.replace(/\?.*$/, "")));
+        if (owner) this.error(`Browser code imports ${id}, the server module of plugin "${owner}". Move what both need into a file of its own.`);
       }
       if (options.exposeVirtualModules === false) return null;
       if (id === RESOLVED_THEME_VIRTUAL_ID) {
@@ -619,6 +656,7 @@ function svartz(options: SvartzVitePluginOptions): Plugin {
           context.config.id,
           protectedBridgeModules,
           deploymentBasePath(context.config, kitBasePath),
+          fieldKindSources(plugins),
         );
       }
 

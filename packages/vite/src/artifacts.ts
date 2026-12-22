@@ -1,6 +1,7 @@
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Artifact, BrowserResource, NormalizedSvartzPlugin, ResolvedConfig } from "@svartz/core";
+import { fieldKindsSource, type FieldKindSource } from "./field-kinds";
 import type { ProtectedBridgeModule } from "./protected-bridge";
 
 const GENERATED_ARTIFACTS_DIRNAME = "artifacts" as const;
@@ -170,6 +171,7 @@ function createArtifactsVirtualModuleSource(
   vaultId = "default",
   protectedBridgeModules: readonly ProtectedBridgeModule[] = [],
   deploymentBasePath = "",
+  fieldKinds: readonly FieldKindSource[] = [],
 ): string {
   const coreModuleId = resolveCoreModuleId();
   const records = artifacts.map((artifact) => ({
@@ -211,6 +213,7 @@ function createArtifactsVirtualModuleSource(
     resourceImports,
     `import { index, graph, backlinks, search, tags, folders, routes, assets } from ${JSON.stringify(indexModulePath)};`,
     `import { searchDocuments, searchIndex } from ${JSON.stringify(searchModulePath)};`,
+    fieldKindsSource(fieldKinds),
     `import { createVaultView, mergeProtectedIndex, mountBrowserScripts, SEARCH_INDEX_OPTIONS } from ${JSON.stringify(coreModuleId)};`,
     "",
     `export const artifacts = new Map(${JSON.stringify(records)}.map((record) => [record.key, record]));`,
@@ -265,10 +268,10 @@ function createArtifactsVirtualModuleSource(
     `export const themeConfig = ${JSON.stringify(themeConfig)};`,
     `export const siteConfig = ${JSON.stringify(publicSiteConfig)};`,
     `export const deploymentBasePath = ${JSON.stringify(deploymentBasePath)};`,
-    `export const vault = createVaultView(index, ${JSON.stringify(vaultId)}, deploymentBasePath);`,
+    `export const vault = createVaultView(index, ${JSON.stringify(vaultId)}, deploymentBasePath, fieldKinds);`,
     `export function createUnlockedVault(groups) {`,
     `  const unlockedIndex = mergeProtectedIndex(index, groups);`,
-    `  return { index: unlockedIndex, vault: createVaultView(unlockedIndex, ${JSON.stringify(vaultId)}, deploymentBasePath), searchDocuments: unlockedIndex.search, searchIndex: groups.length ? undefined : searchIndex };`,
+    `  return { index: unlockedIndex, vault: createVaultView(unlockedIndex, ${JSON.stringify(vaultId)}, deploymentBasePath, fieldKinds), searchDocuments: unlockedIndex.search, searchIndex: groups.length ? undefined : searchIndex };`,
     `}`,
     `export const searchOptions = SEARCH_INDEX_OPTIONS;`,
     "",

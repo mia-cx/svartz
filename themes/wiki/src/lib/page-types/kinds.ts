@@ -46,7 +46,12 @@ export interface FieldKind<Value = unknown, Settings = unknown> {
 	links?(value: Value): readonly PageLink[];
 	/** The vault attachment the value names, if it names one. */
 	attachment?(value: Value): string | undefined;
-	/** The values a field can hold, in order, when they are a fixed set. Lists group and sort pages in that order. */
+	/**
+	 * The value in words, for `{value}` in a category and for lists that group, sort or filter by the field. A value that
+	 * isn't text, a number or a date needs one: without it, those use what the page wrote.
+	 */
+	text?(value: Value): string;
+	/** The values a field can hold, as text and in order, when they are a fixed set. Lists group and sort pages in that order. */
 	options?(settings: Settings): readonly string[];
 	/** For a kind that holds records: the fields each record has. */
 	fields?(settings: Settings): readonly FieldDefinition[];
@@ -79,7 +84,7 @@ export function plainText(raw: unknown): string {
 
 const expected = (what: string, raw: unknown): Parsed<never> => ({ ok: false, problem: `expected ${what}, got "${plainText(raw)}"` });
 
-const isScalar = (raw: unknown) => typeof raw === 'string' || typeof raw === 'number' || typeof raw === 'boolean' || raw instanceof Date;
+export const isScalar = (raw: unknown) => typeof raw === 'string' || typeof raw === 'number' || typeof raw === 'boolean' || raw instanceof Date;
 
 const text: FieldKind<string> = {
 	name: 'text',
@@ -298,8 +303,11 @@ const records: FieldKind<readonly FieldRecord[], RecordSettings> = {
 /** A set of kinds by name. */
 export type FieldKinds = ReadonlyMap<string, FieldKind>;
 
-/** What an unreadable definition falls back to, so its pages still show what they say. */
-export const textKind: FieldKind = text;
+/**
+ * What an unreadable definition falls back to, so its pages still show what they say. A copy of the `text` kind, so a
+ * field read this way can be told from one its type declares as text.
+ */
+export const textKind: FieldKind = { ...text };
 
 /** The kinds every wiki has. */
 export const builtInKinds: FieldKinds = new Map<string, FieldKind>(

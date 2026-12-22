@@ -2,19 +2,21 @@
 <script lang="ts">
 	import type { IndexEntry, VaultView } from '@svartz/core';
 	import type { InfoboxRow } from '../wiki.js';
-	import { fieldRenderers } from './fields/index.js';
+	import FieldValue from './fields/FieldValue.svelte';
 
-	let { rows, entry, vault }: { rows: readonly InfoboxRow[]; entry: IndexEntry; vault: VaultView } = $props();
+	let {
+		rows,
+		values,
+		entry,
+		vault
+	}: { rows: readonly InfoboxRow[]; values: ReadonlyMap<string, unknown>; entry: IndexEntry; vault: VaultView } = $props();
 </script>
 
 <dl>
 	{#each rows as { label, text, kind }, index (index)}
-		{@const Value = kind && fieldRenderers[kind.name]}
 		{@const wide = kind?.name === 'records'}
 		<dt class:wide>{label}</dt>
-		<dd class:wide>
-			{#if kind && Value}<Value value={kind.value} settings={kind.settings} {label} {entry} {vault} />{:else}{text}{/if}
-		</dd>
+		<dd class:wide><FieldValue {kind} {text} {label} {values} {entry} {vault} /></dd>
 	{/each}
 </dl>
 

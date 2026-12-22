@@ -1,10 +1,11 @@
 /** Typed pages through the real pipeline, from parsing frontmatter to the index. */
 import { createVaultView, mergeProtectedIndex, runStages, type Index, type ProcessedFile, type ProtectedGroupPayload } from '@svartz/core';
 import { createCorePlugins } from '@svartz/plugins';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { extensions } from '../index.js';
 import { contextOf, note, type BuildOptions } from '../pipeline.test.harness.js';
 import { articleLists } from '../wiki.js';
+import { fieldKindsWith, readFields, readPageTypes } from './index.js';
 
 /** Afresh for each build, which parses the file in place. */
 const placeType = () =>
@@ -325,4 +326,153 @@ it("gives a notice's page and a page type's page none of a type's lists", async 
 	expect(titles('types/place')).toEqual([]);
 	// A list of its own is the notice's to have.
 	expect(titles('notices/flooded')).toEqual(['Dry places']);
+});
+
+describe('kinds from plugins', () => {
+	const route = {
+		name: 'route',
+		describe: () => 'Where it runs',
+		parse: (raw: unknown) => ({ ok: true, value: new URL(String(raw)) }),
+		links: ({ hash }: URL) => [{ raw: `[[${hash.slice(1)}]]`, target: hash.slice(1) }]
+	};
+	const type = () => note('types/Line.md', 'defines: line\nfields:\n  route: { kind: route }');
+
+	it('counts their links as backlinks, and warns about a value they throw on', async () => {
+		const { index, warnings } = await build(
+			[type(), note('Coast.md', 'type: line\nroute: https://map.example/#Harbour'), note('Night.md', 'type: line\nroute: nowhere'), note('Harbour.md', 'title: Harbour')],
+			{ fieldKinds: [{ plugin: 'transit', kind: route }] }
+		);
+		expect(index.backlinks.harbour).toEqual(['coast']);
+		expect(warnings).toEqual([expect.stringMatching(/^\[svartz:theme-wiki\] Night\.md: field "route" made its kind fail: Invalid URL/)]);
+	});
+
+	it('reads a kind that is a class instance', async () => {
+		class Route {
+			#base = 'https://map.example/';
+			name = 'route';
+			describe() {
+				return `A stop on ${this.#base}`;
+			}
+			parse(raw: unknown) {
+				return { ok: true, value: new URL(String(raw), this.#base) };
+			}
+			links({ hash }: URL) {
+				return [{ raw: `[[${hash.slice(1)}]]`, target: hash.slice(1) }];
+			}
+		}
+		const fieldKinds = [{ plugin: 'transit', kind: new Route() }];
+		const { index, warnings } = await build([type(), note('Coast.md', 'type: line\nroute: "#Harbour"'), note('Harbour.md', 'title: Harbour')], { fieldKinds });
+		expect([index.backlinks.harbour, warnings]).toEqual([['coast'], []]);
+		expect(fieldKindsWith(fieldKinds).get('route')!.describe(undefined)).toBe('A stop on https://map.example/');
+	});
+
+	const fail = () => {
+		throw new Error('Out of service');
+	};
+	it.each([
+		['links', { links: fail }, 'Coast.md'],
+		['attachment', { attachment: fail }, 'Coast.md'],
+		['text', { text: fail }, 'Coast.md'],
+		['records', { records: fail }, 'Coast.md'],
+		['settings', { settings: fail }, 'types/Line.md'],
+		['options', { options: fail }, 'types/Line.md'],
+		['fields', { fields: fail }, 'types/Line.md'],
+		['describe', { describe: fail }, 'types/Line.md']
+	])('warns, and shows the value as text, when a kind throws in %s', async (_, broken, path) => {
+		const fieldKinds = [{ plugin: 'transit', kind: { ...route, ...broken } }];
+		const page = note('Coast.md', 'type: line\nroute: https://map.example/#Harbour');
+		const { index, warnings } = await build([type(), page], { fieldKinds });
+		expect(warnings).toEqual([expect.stringContaining(`${path}: field "route" made its kind fail: Out of service`)]);
+		const { types } = readPageTypes(index.entries, { kinds: fieldKindsWith(fieldKinds) });
+		const line = types.get('line')!;
+		expect(line.fields.map(({ kind, settings }) => kind.describe(settings))).toEqual([path === 'types/Line.md' ? 'Text' : 'Where it runs']);
+		expect(readFields(line, page.frontmatter!)[0]!.text).toBe('https://map.example/#Harbour');
+	});
+
+	it('builds when a method throws only the second time', async () => {
+		const seen = new Set<unknown>();
+		const once = (what: unknown) => (seen.has(what) ? fail() : seen.add(what));
+		const kind = { ...route, describe: () => (once('describe'), 'Where it runs'), links: (value: URL) => (once(value), route.links(value)) };
+		const fieldKinds = [{ plugin: 'transit', kind }];
+		const { index } = await build([type(), note('Coast.md', 'type: line\nroute: https://map.example/#Harbour')], { fieldKinds });
+		seen.clear();
+		const line = readPageTypes(index.entries, { kinds: fieldKindsWith(fieldKinds) }).types.get('line')!;
+		expect(line.fields[0]!.kind.describe(undefined)).toBe('route');
+	});
+
+	describe('whose values only the plugin understands', () => {
+		/** `52.36, 4.88`, with any digits. */
+		const place = {
+			name: 'place',
+			describe: () => 'A place',
+			parse: (raw: unknown) => {
+				const [latitude, longitude] = String(raw).split(',').map(Number);
+				return { ok: true, value: { latitude, longitude } };
+			}
+		};
+		const inWords = { ...place, text: ({ latitude }: { latitude: number }) => (latitude > 50 ? 'North' : 'South') };
+		const shownBy = async (kind: object, navbox: string) => {
+			const fieldKinds = [{ plugin: 'atlas', kind }];
+			const museums = note('types/Museum.md', 'defines: museum\nfields:\n  where: { kind: place, category: "{value} museums" }');
+			const { index, warnings } = await build(
+				[
+					museums,
+					note('Dam.md', 'type: museum\nwhere: 52.36, 4.88'),
+					note('Eye.md', 'type: museum\nwhere: 52.360, 4.88'),
+					note('Fort.md', 'type: museum\nwhere: 12.5, 9'),
+					note('All.md', `navboxes:\n  - { title: Museums, from: museum, ${navbox} }`)
+				],
+				{ fieldKinds }
+			);
+			const vault = createVaultView(index, 'wiki', '', fieldKinds);
+			const [list] = articleLists(vault.note('all')!.entry, vault);
+			return { warnings, tags: index.tags.map(({ title }) => title), groups: list?.groups.map(({ heading, pages }) => [heading, pages.map(({ slug }) => slug)]) };
+		};
+
+		it('files, groups, orders and finds pages by the text the kind gives', async () => {
+			expect(await shownBy({ ...inWords, options: () => ['South', 'North'] }, 'groupBy: where')).toEqual({
+				warnings: [],
+				tags: ['North museums', 'South museums'],
+				groups: [['South', ['fort']], ['North', ['dam', 'eye']]]
+			});
+			expect((await shownBy(inWords, 'sortBy: where, order: descending')).groups).toEqual([[undefined, ['fort', 'dam', 'eye']]]);
+			expect((await shownBy(inWords, 'where: { where: "60, 1" }')).groups).toEqual([[undefined, ['dam', 'eye']]]);
+		});
+
+		it.each([
+			['gives no text', place],
+			['gives blank text', { ...place, text: () => ' ' }],
+			['reads values that are blank as text', { ...place, parse: () => ({ ok: true, value: new Date(Number.NaN) }) }],
+			['reads values without properties', { ...place, parse: (raw: unknown) => ({ ok: true, value: new Map([[raw, raw]]) }) }]
+		])('uses what the page wrote when the kind %s', async (_, kind) => {
+			expect(await shownBy(kind, 'groupBy: where')).toEqual({
+				warnings: [],
+				tags: ['12.5, 9 museums', '52.36, 4.88 museums', '52.360, 4.88 museums'],
+				groups: [['12.5, 9', ['fort']], ['52.36, 4.88', ['dam']], ['52.360, 4.88', ['eye']]]
+			});
+			expect((await shownBy(kind, 'where: { where: "12.5, 9" }')).groups).toEqual([[undefined, ['fort']]]);
+		});
+
+		it('warns when what should be text is something else', async () => {
+			const { warnings, tags } = await shownBy({ ...place, text: () => ({}) }, 'groupBy: where');
+			expect(tags).toEqual([]);
+			expect(warnings).toContainEqual(expect.stringContaining('Dam.md: field "where" made its kind fail: `text` must give a string'));
+		});
+	});
+
+	it('fills a list through their links', async () => {
+		const fieldKinds = [{ plugin: 'transit', kind: route }];
+		const harbour = note('Harbour.md', 'navboxes: [{ title: Lines, from: line, via: route }]');
+		const { index, warnings } = await build([type(), harbour, note('Coast.md', 'type: line\nroute: https://map.example/#Harbour')], { fieldKinds });
+		const vault = createVaultView(index, 'wiki', '', fieldKinds);
+		const [lines] = articleLists(vault.note('harbour')!.entry, vault);
+		expect([lines?.groups[0]!.pages.map(({ slug }) => slug), warnings]).toEqual([['coast'], []]);
+	});
+
+	it.each([
+		['a built-in name', { ...route, name: 'date' }, /Plugin "transit" registers the field kind "date", which the wiki theme already has/],
+		['a file without a kind', undefined, /Plugin "transit" registers a field kind whose file doesn't default-export one/]
+	])('fails the build on %s', async (_, kind, message) => {
+		await expect(build([type()], { fieldKinds: [{ plugin: 'transit', kind }] })).rejects.toThrow(message);
+	});
 });

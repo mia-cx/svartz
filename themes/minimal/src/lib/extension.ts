@@ -1,4 +1,4 @@
-import type { IndexEntry, JsonLdNode, SvartzPlugin, ThemeRenderCapabilities, ThemeRouteDefinition, TocEntry, VaultView } from '@svartz/core';
+import type { IndexEntry, JsonLdNode, RegisteredFieldKind, SvartzPlugin, ThemeRenderCapabilities, ThemeRouteDefinition, TocEntry, VaultView } from '@svartz/core';
 import type { ExplorerItem, ExplorerNode, ThemePageProps } from '@svartz/ui';
 import type { Component, Snippet } from 'svelte';
 
@@ -112,6 +112,8 @@ export interface RendererSite {
 	readonly entries: readonly IndexEntry[];
 	/** The frontmatter keys the vault's metadata is written in, renamed ones included. */
 	readonly metadataFields?: readonly string[];
+	/** The field kinds the vault's plugins register, for a wiki's page types. */
+	readonly fieldKinds?: readonly RegisteredFieldKind[];
 	/** The vault's `theme` settings. */
 	readonly themeConfig: Properties;
 }

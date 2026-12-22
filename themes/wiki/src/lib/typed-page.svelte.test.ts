@@ -1,5 +1,5 @@
 /** Typed pages, page types and one-off infoboxes as readers see them, through the composed wiki layout. */
-import { createVaultView, type Index, type IndexEntry, type ResolvedSiteConfig } from '@svartz/core';
+import { createVaultView, type Index, type IndexEntry, type RegisteredFieldKind, type ResolvedSiteConfig } from '@svartz/core';
 import { composeThemes } from '@svartz/theme-minimal/runtime';
 import type { ThemePageProps } from '@svartz/ui';
 import { createRawSnippet, type Component } from 'svelte';
@@ -7,7 +7,7 @@ import PageLists from './components/PageLists.svelte';
 import type { ArticleList } from './wiki.js';
 import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { extensions } from './runtime.js';
 
 const entry = (path: string, title: string, properties: Record<string, unknown>, links: IndexEntry['links'] = []): IndexEntry => {
@@ -44,7 +44,7 @@ const TYPE = entry('types/Artwork.md', 'Artwork', {
 
 function show(
 	shown: IndexEntry,
-	{ type = TYPE, metadataFields, assets = [], tags = [], others = [] }: { type?: IndexEntry; metadataFields?: string[]; assets?: Index['assets']; tags?: Index['tags']; others?: IndexEntry[] } = {}
+	{ type = TYPE, metadataFields, assets = [], tags = [], others = [], fieldKinds }: { type?: IndexEntry; metadataFields?: string[]; assets?: Index['assets']; tags?: Index['tags']; others?: IndexEntry[]; fieldKinds?: RegisteredFieldKind[] } = {}
 ) {
 	const entries = [type, ...(shown === type ? [] : [shown]), ...others];
 	const hrefs = entries.map(({ href }) => href);
@@ -63,7 +63,7 @@ function show(
 	const theme = composeThemes(extensions, {});
 	const SiteLayout = (theme.layouts.notePage as { default: Component<ThemePageProps> }).default;
 	render(SiteLayout, {
-		vault: createVaultView(index, 'wiki'),
+		vault: createVaultView(index, 'wiki', '', fieldKinds),
 		entry: shown,
 		site: { title: 'Wikiplace' } as ResolvedSiteConfig,
 		match: { route: { id: 'note', pattern: '/:slug' }, pathname: shown.href, params: { slug: shown.slug } },
@@ -277,4 +277,50 @@ it('opens and closes a list for one page at a time', async () => {
 	details().open = false;
 	await rerender({ lists, current: '/b/' });
 	expect(details().open).toBe(true);
+});
+
+describe("a plugin's kind", () => {
+	const type = entry('types/Artwork.md', 'Artwork', { defines: 'artwork', fields: { where: { kind: 'spot' }, pixels: { kind: 'number' }, started: { kind: 'date' }, ended: { kind: 'dates' }, status: { kind: 'choice' }, medium: { kind: 'text' } } });
+	const tide = entry('art/Tide.md', 'Tide', { type: 'artwork', where: ' North ', pixels: 'many', started: '2026-08-01', ended: 'never', status: 'lost', medium: 'Ink', motto: '<b>Mine</b>' });
+
+	it('shows through its component, which gets only what kinds have read', async () => {
+		let received: Record<string, unknown> = {};
+		const Spot = (anchor: Comment, props: Record<string, unknown>) => {
+			received = { ...props };
+			anchor.before('A map');
+		};
+		const spot = { name: 'spot', describe: () => 'A spot', parse: (raw: unknown) => ({ ok: true, value: String(raw).trim() }) };
+		show(tide, { type, fieldKinds: [{ plugin: 'atlas', kind: spot, component: Spot }] });
+		await expect.element(page.getByRole('complementary', { name: 'Summary of Tide' })).toBeVisible();
+		expect(lines().slice(0, 2)).toEqual(['Where', 'A map']);
+		expect(received).toEqual({
+			value: 'North',
+			settings: undefined,
+			label: 'Where',
+			title: 'Tide',
+			fields: new Map([['where', 'North'], ['started', '2026-08-01'], ['medium', 'Ink']])
+		});
+	});
+
+	it("gets a record's own values inside a record", async () => {
+		const received: ReadonlyMap<string, unknown>[] = [];
+		const Spot = (anchor: Comment, { fields }: { fields: ReadonlyMap<string, unknown> }) => {
+			received.push(fields);
+			anchor.before('A map');
+		};
+		const spot = { name: 'spot', describe: () => 'A spot', parse: (raw: unknown) => ({ ok: true, value: raw }) };
+		const moves = { kind: 'records', fields: { to: { kind: 'spot' }, on: { kind: 'date' } } };
+		const moved = entry('types/Artwork.md', 'Artwork', { defines: 'artwork', fields: { on: { kind: 'date' }, moves } });
+		const page1 = entry('art/Tide.md', 'Tide', { type: 'artwork', on: '2026-08-01', moves: [{ to: 'North', on: '2026-09-02' }, { to: 'South' }] });
+		show(page1, { type: moved, fieldKinds: [{ plugin: 'atlas', kind: spot, component: Spot }] });
+		await expect.element(page.getByRole('complementary', { name: 'Summary of Tide' })).toBeVisible();
+		expect([...document.querySelectorAll('.infobox li dd:first-of-type')].map((value) => value.textContent)).toEqual(['A map', 'A map']);
+		expect(received).toEqual([new Map([['to', 'North'], ['on', '2026-09-02']]), new Map([['to', 'South']])]);
+	});
+
+	it('shows its text on a site without the plugin', async () => {
+		show(tide, { type });
+		await expect.element(page.getByRole('complementary', { name: 'Summary of Tide' })).toBeVisible();
+		expect(lines().slice(0, 2)).toEqual(['Where', 'North']);
+	});
 });

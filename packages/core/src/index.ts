@@ -54,6 +54,8 @@ export type {
   PluginHookInput,
   PluginChangeHookInput,
   PermissionAction,
+  FieldKindFiles,
+  RegisteredFieldKind,
   PermissionDeclaration,
   PermissionSlug,
   SiteVaults,

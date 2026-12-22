@@ -1,3 +1,4 @@
+import type { RegisteredFieldKind } from "./plugin/types";
 import type { Index, IndexEntry, RouteIndex, SearchDocument } from "./types";
 
 export interface VaultNoteView {
@@ -18,6 +19,8 @@ export interface VaultView {
   readonly routes: RouteIndex;
   readonly assets: Index["assets"];
   readonly metadataFields?: Index["metadataFields"];
+  /** The field kinds the vault's plugins register. */
+  readonly fieldKinds?: readonly RegisteredFieldKind[];
   /** Find a published note by slug, href, or encoded SvelteKit URL pathname. */
   note(reference: string): VaultNoteView | undefined;
 }
@@ -38,7 +41,7 @@ export function createVaultEntryView(entry: IndexEntry, basePath = ""): IndexEnt
 }
 
 /** Compose SvelteKit's deployment base with the index's vault-mounted URLs once. */
-export function createVaultView(index: Index, id: string, basePath = ""): VaultView {
+export function createVaultView(index: Index, id: string, basePath = "", fieldKinds?: readonly RegisteredFieldKind[]): VaultView {
   const withBase = (href: string) => `${basePath}${href}`;
   const entries = index.entries.map((entry) => createVaultEntryView(entry, basePath));
   const bySlug = new Map(entries.map((entry) => [entry.slug, entry]));
@@ -68,6 +71,7 @@ export function createVaultView(index: Index, id: string, basePath = ""): VaultV
     routes,
     assets: index.assets,
     metadataFields: index.metadataFields,
+    fieldKinds,
     note(reference) {
       const normalized = reference.endsWith("/") || !reference.startsWith("/")
         ? reference
