@@ -27,6 +27,7 @@ import { READ_REPORTS, WRITE_ACCOUNTS } from "./permissions";
 import { findReport, listReports, migrate, type Database, type Report } from "./store";
 import { suspensionPath } from "./suspensions";
 import { publishedPage, uploadedFiles, type BuildData, type UploadedFile } from "./targets";
+import { FILE_LABELS, FILE_STATUSES, fileView, REMOVE_FILES, removedTag, usedOn } from "./uploads";
 
 /** The panel's id below the plugin's, so it lives at `/-/dashboard/moderation/reports/`. */
 export const PANEL = "reports";
@@ -42,10 +43,9 @@ const REPORT_ID = /^[\da-f-]{36}$/;
 const HIDE_COMMENTS = "annotations:comments:delete";
 const CLOSE_SUBMISSIONS = "submissions:reviews:write";
 const REVERT_PAGES = "history:reverts:write";
-const REMOVE_FILES = "media:uploads:delete";
 
 /** What a form's `status` tells the moderator after it redirects back here. A Map: `status` comes from the URL. */
-const STATUSES: ReadonlyMap<string, { text: string; error?: true }> = new Map([
+const STATUSES: ReadonlyMap<string, { text: string; error?: true }> = new Map<string, { text: string; error?: true }>([
   ["resolved", { text: "Report resolved." }],
   ["dismissed", { text: "Report dismissed." }],
   ["already-closed", { text: "Another moderator closed this report first.", error: true }],
@@ -53,18 +53,13 @@ const STATUSES: ReadonlyMap<string, { text: string; error?: true }> = new Map([
   ["unhidden", { text: "Comment unhidden." }],
   ["submission-closed", { text: "Submission closed." }],
   ["submission-gone", { text: "This submission now goes to another branch, or is gone from GitHub, so it can't be closed here.", error: true }],
-  ["file-removed", { text: "File removed from the site." }],
-  ["file-pending", { text: "File removed from the site. Its stored copy couldn't be deleted yet, so the site will keep trying." }],
-  ["file-allowed", { text: "This file can be uploaded again." }],
+  ...FILE_STATUSES,
 ]);
 
 /** The panel's path, which every form here goes back to. */
 export const reportsPath = (context: Pick<PageContext, "base">) => panelPath(context, PANEL);
 
 const KIND_LABELS = { page: "Page", commit: "Commit", submission: "Submission", annotation: "Comment", account: "Account", media: "Upload" } as const;
-
-/** What an uploaded file is called, at the start of a sentence and inside one. */
-const FILE_LABELS = { image: ["Image", "image"], video: ["Video", "video"], file: ["File", "file"] } as const;
 
 const DATE = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC" });
 const time = (iso: string) => `<time datetime="${escape(iso)}">${escape(DATE.format(new Date(iso)))}</time>`;
@@ -247,8 +242,7 @@ function describer(context: PageContext, data: BuildData, known: Known, page: nu
         const uploader = known.uploaders.get(file.uploader);
         const by = uploader ? ` uploaded by @${escape(uploader.handle)} ${reputationBadgeHtml(uploader.reputation)}` : "";
         const links = usedOn(data, file, pageLink);
-        const tag = file.pending ? "Removed, stored copy still being deleted" : "Removed";
-        const about = { what: `${label}${by}${file.removed ? ` <span class="sv-account-tag">${tag}</span>` : ""}`, ...links && { usedOn: links } };
+        const about = { what: `${label}${by}${removedTag(file)}`, ...links && { usedOn: links } };
         const url = `${root}/_svartz/media/${id}/`;
         const actions = known.removes && file.removed
           ? [button(`${url}allow/`, { returnTo: back("file-allowed") }, `Allow ${noun} again`, describedBy)]
@@ -294,10 +288,6 @@ function describer(context: PageContext, data: BuildData, known: Known, page: nu
   };
 }
 
-/** Links to the published pages that show `file`, or `""` when none does. Pages gone since the media plugin's build are left out. */
-const usedOn = (data: BuildData, file: UploadedFile, link: (slug: string) => string): string =>
-  file.pages.filter((slug) => publishedPage(data, slug)).map(link).join(", ");
-
 /**
  * What lets a moderator see a file they may not want to: a link that shows it, at `?look=<report id>`, so a browser is
  * never even told where it is until they ask. A PDF opens outside the page, so it's a download.
@@ -306,9 +296,7 @@ function lookAt(context: PageContext, report: Report, kind: UploadedFile["kind"]
   if (kind === "file") return `<p class="sv-moderation-uses"><a href="${escape(url)}" download>Download file</a></p>`;
   const noun = FILE_LABELS[kind][1];
   const link = `${reportsPath(context)}${looking ? "" : `?look=${report.id}`}#report-${report.id}`;
-  const shown = !looking ? "" : kind === "image"
-    ? `<img src="${escape(url)}" alt="The reported image">`
-    : `<video src="${escape(url)}" controls playsinline preload="metadata" aria-label="The reported video"></video>`;
+  const shown = looking ? fileView(kind, url, `The reported ${noun}`) : "";
   return `<div class="sv-moderation-look sv-moderation-uses"><a href="${escape(link)}">${looking ? "Hide" : "Show"} ${noun}</a>${shown}</div>`;
 }
 

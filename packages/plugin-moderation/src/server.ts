@@ -198,7 +198,7 @@ const moderationServer: ServerModuleFactory<ModerationServerOptions, BuildData> 
   }
 
   return {
-    dashboard: { title: "Moderation", panels: [reportsPanel(data), ...data.notices ? [noticesPanel(data.notices)] : [], suspensionsPanel, auditPanel] },
+    dashboard: { title: "Moderation", panels: [reportsPanel(data), ...data.notices ? [noticesPanel(data.notices)] : [], suspensionsPanel(data), auditPanel] },
     handle: async (request, context) => {
       const path = new URL(request.url).pathname.slice(context.base.length);
       if (path === "/viewer/") {
