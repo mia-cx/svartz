@@ -140,6 +140,9 @@ const isImageLink = (node: Element) => node.tagName === "a" && (hasClass(node, "
 /** Writes one article. A closure rather than a class: every step shares what the ones before it found out. */
 export function convertArticle(source: ArticleSource, { wiki, plan, note, hiddenCategories }: ConvertContext): ConvertedArticle {
   const base = wiki.articleUrl.replace("$1", "");
+  /** A link's whole address. Parsoid writes one to a page of the wiki as `./Title`, wherever its articles live. */
+  const linkUrl = (href: string) => absoluteUrl(href.replace(/^\.\/([^?#]*)/, (_link, title: string) =>
+    base + (base.includes("?") ? title.replaceAll("&", "%26") : title)), base);
   const body = parseBody(source.html);
   const filled = source.infoboxHtml === undefined ? undefined : parseBody(source.infoboxHtml);
   const findings: Finding[] = [];
@@ -152,7 +155,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
   const tags = new Set<string>();
   visit(body, "element", (node) => {
     if (node.tagName === "link" && relations(node).includes("mw:PageProp/Category")) {
-      const href = absoluteUrl(attribute(node, "href") ?? "", base);
+      const href = linkUrl(attribute(node, "href") ?? "");
       const target = href && plan.find(articleTitle(href) ?? "");
       if (target && target.kind === "category" && !hiddenCategories.has(target.name)) {
         const tag = categoryTag(target.name);
@@ -215,16 +218,15 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
 
   // ---- Links
 
-  /** The title an address of this wiki names, or undefined for any other address. */
+  /** What an address of this wiki asks for, or undefined for any other address. */
+  function readAddress(url: string): { title: string; hasQuery: boolean } | undefined {
+    if (!url.startsWith(base)) return undefined;
+    // Where the title is itself in the query, `&` starts the next part; elsewhere it's a character like any other.
+    const [, title = "", rest = ""] = (base.includes("?") ? /^([^&?#]*)(.*)$/s : /^([^?#]*)(.*)$/s).exec(url.slice(base.length))!;
+    return { title: decodeFragment(title), hasQuery: /^[?&]/.test(rest) };
+  }
   function articleTitle(url: string): string | undefined {
-    const [before = "", after = ""] = wiki.articleUrl.split("$1");
-    const address = url.replace(/[?#].*$/, "");
-    if (!address.startsWith(before) || !address.endsWith(after)) return undefined;
-    try {
-      return decodeURIComponent(address.slice(before.length, address.length - after.length));
-    } catch {
-      return undefined;
-    }
+    return readAddress(url)?.title;
   }
 
   function decodeFragment(fragment: string): string {
@@ -245,7 +247,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
 
   function destination(node: Element): Destination {
     const href = attribute(node, "href");
-    const url = href === undefined ? undefined : absoluteUrl(href, base);
+    const url = href === undefined ? undefined : linkUrl(href);
     if (href === undefined || url === undefined) return { kind: "none" };
     const fragment = /#(.+)$/.exec(url)?.[1];
     const id = fragment === undefined ? undefined : decodeFragment(fragment);
@@ -255,11 +257,11 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     };
     if (href.startsWith("#")) return ownSection();
 
-    const title = articleTitle(url);
+    const address = readAddress(url);
     const unwritten = hasClass(node, "new");
     // A query asks for something other than the article, such as its history. A red link's only asks to write it.
-    if (title === undefined || title === "" || (/\?/.test(url) && !unwritten)) return { kind: "url", url };
-    const target = plan.find(title);
+    if (!address?.title || (address.hasQuery && !unwritten)) return { kind: "url", url };
+    const target = plan.find(address.title);
     switch (target.kind) {
       case "note":
         if (target.note === note && id !== undefined) return ownSection();
@@ -282,7 +284,6 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
 
   /** A wikilink's target or label can't hold the characters that end it. */
   const wikilinkPart = (value: string) => value.replace(/[[\]|]/g, " ").replace(/\s+/g, " ").trim();
-  const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
   function link(node: Element): ElementContent[] {
     return withBlanksOutside(node.children, (children) => linkTo({ ...node, children }));
@@ -391,7 +392,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
 
   function missingFile(node: Element) {
     const holder = findElement(node, (child) => child.tagName === "a" || hasClass(child, "mw-broken-media"));
-    const title = holder && (attribute(holder, "title") || articleTitle(absoluteUrl(attribute(holder, "href") ?? "", base) ?? ""));
+    const title = holder && (attribute(holder, "title") || articleTitle(linkUrl(attribute(holder, "href") ?? "") ?? ""));
     found("missing-file", (title || plainText(node) || "a file without a name").replaceAll("_", " ").replace(/^[^:]+:/, ""));
   }
 

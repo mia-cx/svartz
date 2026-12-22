@@ -79,6 +79,8 @@ export interface SmallWiki {
   redirects?: Record<string, string>;
   rights?: { text: string; url: string };
   hiddenCategories?: string[];
+  /** Where articles live, `/wiki/$1` by default. */
+  articlePath?: string;
   /** Other pages by title, such as templates. */
   pages?: Record<string, string>;
   /** Answers a request before the wiki does. */
@@ -86,7 +88,7 @@ export interface SmallWiki {
 }
 
 /** A wiki laid out as wiki.gg's are, with its API at the root. It lists two pages at a time, so listings continue. */
-export const smallWiki = ({ articles, redirects = {}, rights, hiddenCategories = [], pages = {}, intercept }: SmallWiki): Promise<TestWiki> => {
+export const smallWiki = ({ articles, redirects = {}, rights, hiddenCategories = [], articlePath = "/wiki/$1", pages = {}, intercept }: SmallWiki): Promise<TestWiki> => {
   const titles = Object.keys(articles);
   const document = (body: string): Answer => ({ body: `<!DOCTYPE html><html><head></head><body>${body}</body></html>` });
   return serve((request, origin) => {
@@ -104,7 +106,7 @@ export const smallWiki = ({ articles, redirects = {}, rights, hiddenCategories =
 
     if (query.get("meta") === "siteinfo") {
       return json({ query: {
-        general: { sitename: "Small Wiki", server: "https://small.example", articlepath: "/wiki/$1", mainpage: "Home", case: "first-letter" },
+        general: { sitename: "Small Wiki", server: "https://small.example", articlepath: articlePath, mainpage: "Home", case: "first-letter" },
         rightsinfo: rights ?? { text: "", url: "" },
         namespaces: Object.fromEntries([
           { id: 0, name: "", content: true }, { id: 2, name: "User", content: false }, { id: 6, name: "File", content: false },

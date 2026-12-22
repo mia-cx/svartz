@@ -14,6 +14,11 @@ export class WikiRequestFailed extends Data.TaggedError("WikiRequestFailed")<{
   readonly message: string;
 }> {}
 
+/** An article's HTML has something in it the converter can't handle. */
+export class ConversionFailed extends Data.TaggedError("ConversionFailed")<{
+  readonly message: string;
+}> {}
+
 /** The mapping file can't be read, or names pages the wiki doesn't have. */
 export class MappingInvalid extends Data.TaggedError("MappingInvalid")<{
   readonly message: string;

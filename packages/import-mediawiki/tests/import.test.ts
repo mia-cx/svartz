@@ -192,6 +192,18 @@ it("turns categories into tags, except those the wiki hides", async () => {
   expect(await note("One")).toBe('---\ntags:\n  - "official-events"\n---\n\n1\n');
 });
 
+it("follows links on a wiki without short addresses", async () => {
+  const wiki = await smallWiki({
+    articlePath: "/index.php?title=$1",
+    articles: {
+      "R&D": "<p>1</p>",
+      One: '<p><a rel="mw:WikiLink" href="./R&amp;D#Lab">lab</a> <a rel="mw:ExtLink" href="https://small.example/index.php?title=R%26D&amp;action=history">past</a></p>',
+    },
+  });
+  const { note } = await run(wiki.address);
+  expect(await note("One")).toBe("[[R&D#Lab|lab]] [past](https://small.example/index.php?title=R%26D&action=history)\n");
+});
+
 it("imports only the articles asked for, and links to the others as left out", async () => {
   const wiki = await smallWiki({ articles: { One: '<p><a rel="mw:WikiLink" href="./Two">Two</a></p>', Two: "<p>2</p>" } });
   const { result, note } = await run(wiki.address, { only: ["One"] });

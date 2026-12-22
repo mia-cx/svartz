@@ -4,7 +4,7 @@ import { mkdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { isPageFailure, openWiki, readContents, readRevision, type Licence } from "./client";
 import { convertArticle, linkCategories, type ConvertedArticle } from "./convert";
-import { VaultWriteFailed, type ImportError } from "./errors";
+import { ConversionFailed, VaultWriteFailed, WikiRequestFailed, type ImportError } from "./errors";
 import { frontmatter } from "./frontmatter";
 import { parseBody, plainText } from "./html";
 import { infoboxFiller } from "./infobox";
@@ -102,7 +102,10 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
       Effect.gen(function* () {
         const html = yield* readRevision(wiki, note.page.revision);
         const infoboxes = yield* fillInfoboxes(html, note.page.title);
-        const article = convertArticle({ html, infoboxHtml: infoboxes?.html }, { wiki, plan, note, hiddenCategories });
+        const article = yield* Effect.try({
+          try: () => convertArticle({ html, infoboxHtml: infoboxes?.html }, { wiki, plan, note, hiddenCategories }),
+          catch: (cause) => new ConversionFailed({ message: `couldn't be converted (${String(cause)})` }),
+        });
         return infoboxes?.raw
           ? { ...article, findings: [...article.findings, { kind: "raw-infobox" as const, name: "" }] }
           : article;
@@ -118,7 +121,8 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
         failed.push({ note, reason: `it holds ${note.page.contentModel}, not an article` });
         continue;
       }
-      const article = yield* convert(note).pipe(Effect.catchIf(isPageFailure, (error) => {
+      const article = yield* convert(note).pipe(Effect.catchAll((error) => {
+        if (error instanceof WikiRequestFailed && !isPageFailure(error)) return Effect.fail(error);
         failed.push({ note, reason: error.message });
         return Effect.succeed(undefined);
       }));
