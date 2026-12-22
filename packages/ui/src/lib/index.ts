@@ -22,7 +22,7 @@ export * from './content/index.js';
 export { COLOR_MODE_KEY, COLOR_MODE_SCRIPT, COLOR_MODE_SCRIPT_HASH, currentColorMode, setColorMode, type ColorMode } from './color-mode.js';
 export { formatDate, isoDate, readingTime } from './format.js';
 export { count, folderContents, newestFirst, noteDate, notesTagged, topLevelSections, type FolderSection } from './listing.js';
-export { listingHref, pageCrumbs, tagHrefFor } from './crumbs.js';
+export { listingHref, pageCrumbs, tagHrefFor, tagPageHref } from './crumbs.js';
 export { assetHref } from './assets.js';
 export { wikilinkSegments, type LinkSegment } from './wikilinks.js';
 export {

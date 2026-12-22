@@ -4,13 +4,13 @@
 	themselves under the breadcrumbs.
 -->
 <script lang="ts">
-	import { DescText, formatDate, isoDate, PageActions, pageCrumbs, readingTime, tagHrefFor } from '@svartz/ui';
+	import { DescText, formatDate, isoDate, PageActions, pageCrumbs, readingTime, tagPageHref } from '@svartz/ui';
 	import type { RegionProps } from '../extension.js';
 
 	let { shell }: RegionProps = $props();
 
 	const crumbs = $derived(pageCrumbs(shell.vault, shell.entry, shell.match));
-	const tagHref = $derived(tagHrefFor(shell.vault));
+	const tagHref = $derived(tagPageHref(shell.vault));
 	const entry = $derived(shell.headed ? undefined : shell.entry);
 	const date = $derived(entry ? (entry.modifiedAt ?? entry.publishedAt ?? entry.createdAt) : undefined);
 </script>

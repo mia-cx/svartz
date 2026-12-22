@@ -1,6 +1,6 @@
 <!-- Every note, newest first. A `feed` note in the vault supplies the title and intro. -->
 <script lang="ts">
-	import { newestFirst, tagHrefFor, type ThemePageProps } from '@svartz/ui';
+	import { newestFirst, tagPageHref, type ThemePageProps } from '@svartz/ui';
 	import ListHeader from '../components/ListHeader.svelte';
 	import PageList from '../components/PageList.svelte';
 
@@ -11,4 +11,4 @@
 </script>
 
 <ListHeader title={intro?.title ?? 'Recent notes'} summary={intro?.description} />
-<PageList {notes} tagHref={tagHrefFor(vault)} />
+<PageList {notes} tagHref={tagPageHref(vault)} />

@@ -2,8 +2,15 @@ import type { IndexEntry, VaultView } from '@svartz/core';
 import { buildBreadcrumbs, folderBreadcrumbs, type Breadcrumb } from './navigation.js';
 import type { ThemeRouteMatch } from './runtime/theme-props.js';
 
-/** The URL of a tag's page, including the mount path; undefined for a tag without one, as when only protected notes have it. */
-export const tagHrefFor = (vault: VaultView) => (tag: string): string | undefined => vault.tags.find((candidate) => candidate.slug === tag)?.href;
+/** The URL of a tag's page, including the mount path; undefined for a tag without one, as when a hidden note has the address. */
+export const tagPageHref = (vault: VaultView) => (tag: string): string | undefined => vault.tags.find((candidate) => candidate.slug === tag)?.href;
+
+/**
+ * The URL of a tag's page, including the mount path, for tags the index knows or not.
+ * @deprecated Use {@link tagPageHref} and leave the link out when it gives none: this one also gives an address to a
+ * tag without a page, where a hidden note may ask for its password.
+ */
+export const tagHrefFor = (vault: VaultView) => (tag: string): string => tagPageHref(vault)(tag) ?? `${vault.routes.mountPath}/tags/${tag}/`;
 
 /**
  * The URL of the listing at `path` below the vault's mount, such as `feed`; undefined where a hidden note has the
@@ -45,10 +52,9 @@ export function pageCrumbs(
 
 	// `/tags/:slug` and `/tags` share a prefix; detail pages link back to the index.
 	const prefix = match!.route.pattern.replace(/\/:slug$/, '');
-	const crumbs: Breadcrumb[] = [
-		{ title: 'Home', href: home },
-		{ title, href: `${vault.routes.mountPath}${prefix}/` }
-	];
+	const crumbs: Breadcrumb[] = [{ title: 'Home', href: home }];
+	const index = listingHref(vault, prefix.slice(1));
+	if (index) crumbs.push({ title, href: index });
 	if (id === 'tag' && slug) {
 		const tag = vault.tags.find((candidate) => candidate.slug === slug);
 		crumbs.push({ title: tag?.title ?? slug, href: tag?.href ?? `${vault.routes.mountPath}${prefix}/${slug}/` });
