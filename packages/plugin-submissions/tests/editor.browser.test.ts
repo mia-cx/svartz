@@ -1418,7 +1418,7 @@ describe("Rich text", () => {
 
   it("puts lines in a callout and takes them back out", async () => {
     await openRich("Mind the gap.\n", 1);
-    const callout = toolbar().getByRole("button", { name: "Callout" });
+    const callout = toolbar().getByRole("button", { name: "Callout", exact: true });
     await callout.click();
     await expect.element(callout).toHaveAttribute("aria-pressed", "true");
     expect(lineWith("Note")?.dataset.callout).toBe("note");
@@ -1428,7 +1428,7 @@ describe("Rich text", () => {
     await page.getByRole("radio", { name: "Rich text" }).click();
     await expect.poll(() => lineWith("Mind the gap.")).toBeDefined();
     await userEvent.click(lineWith("Mind the gap.")!);
-    await toolbar().getByRole("button", { name: "Callout" }).click();
+    await toolbar().getByRole("button", { name: "Callout", exact: true }).click();
 
     expect(await sendFromSource()).toBe("Mind the gap.\n");
   });
@@ -1521,10 +1521,176 @@ describe("Rich text", () => {
 
   it("starts a several-line block as the first body of a CRLF note in the note's line endings", async () => {
     await openRich("---\r\ntitle: Guide\r\n---", 1);
-    await toolbar().getByRole("button", { name: "Callout" }).click();
+    await toolbar().getByRole("button", { name: "Callout", exact: true }).click();
 
     // Each of the callout's lines is a line of the editor, not one line holding a bare LF.
     expect(await sendFromSource()).toMatch(/^---\r\ntitle: Guide\r\n---\r\n> \[!note\][^\n]*\r\n> /);
+  });
+
+  /** Open the row of callouts from the toolbar and choose `name`. */
+  async function insertCallout(name: string) {
+    await toolbar().getByRole("button", { name: "More callouts" }).click();
+    await page.getByRole("group", { name: "More callouts" }).getByRole("button", { name }).click();
+  }
+
+  it.each([["Main article", "main"], ["See also", "see"]])("inserts %s below the heading, and suggests pages for its link", async (name, type) => {
+    await openRich("## War\nIt began.\n", 1);
+    await insertCallout(name);
+    await expect.element(page.getByRole("listbox")).toBeVisible();
+    await userEvent.keyboard("Gr");
+    await expect.element(page.getByRole("option", { name: /People\/Grace/ })).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await userEvent.keyboard("{Enter}");
+
+    expect(await sendFromSource()).toBe(`## War\n\n> [!${type}] [[People/Grace]]\n\nIt began.\n`);
+  });
+
+  it("inserts a timeline dated today, whose items Enter continues, in the note's line endings", async () => {
+    await openRich("Intro\r\n\r\nOutro\r\n", 2);
+    await insertCallout("Timeline");
+    await userEvent.keyboard("Walls go up{Enter}2027-01-02 They fall");
+
+    expect(await sendFromSource()).toMatch(/^Intro\r\n\r\n> \[!timeline\]\r\n> - \d{4}-\d\d-\d\d Walls go up\r\n> - 2027-01-02 They fall\r\n\r\nOutro\r\n$/);
+  });
+
+  it("wraps only the selected lines in a spoiler, and starts an empty gallery without a selection", async () => {
+    await openRich("It was the harbourmaster.\nNobody knew.\n\nShots\n", 1);
+    await userEvent.keyboard("{Home}{Shift>}{End}{/Shift}");
+    await insertCallout("Spoiler");
+    await userEvent.click(lineWith("Shots")!);
+    await insertCallout("Gallery");
+    await userEvent.keyboard("Before");
+
+    expect(await sendFromSource()).toBe("> [!spoiler]\n> It was the harbourmaster.\n\nNobody knew.\n\nShots\n\n> [!gallery]\n> Before\n");
+  });
+
+  it.each([
+    ["in the middle of a callout", "> [!note] Book\n> Intro\n> The ending\n> Outro\n", "> [!note] Book\n> Intro\n> > [!spoiler]\n> > The ending\n>\n> Outro\n"],
+    ["below a nested quote", "> > Intro\n> The ending\n", "> > Intro\n>\n> > [!spoiler]\n> > The ending\n"],
+    ["above a quote that starts empty", "> Intro\n> The ending\n> >\n> > Outro\n", "> Intro\n> > [!spoiler]\n> > The ending\n>\n> >\n> > Outro\n"],
+    ["at the start of a quote", "Intro\n\n> The ending\n", "Intro\n\n> [!spoiler]\n> > The ending\n"],
+  ])("nests a spoiler around a line %s, hiding that line only", async (_, markdown, expected) => {
+    await openRich(markdown, 1);
+    await userEvent.click(lineWith("The ending")!);
+    await userEvent.keyboard("{Home}{Shift>}{End}{/Shift}");
+    await insertCallout("Spoiler");
+    // The nested callout's type shows as a label, not as its syntax.
+    await expect.poll(() => lineWith("Spoiler")).toBeDefined();
+
+    expect(await sendFromSource()).toBe(expected);
+    const body = await rendered(expected);
+    const spoiler = body.querySelector('[data-callout="spoiler"]')!.closest("blockquote")!;
+    expect(spoiler.textContent).toContain("The ending");
+    expect(spoiler.textContent).not.toMatch(/Intro|Outro/);
+  });
+
+  // Callout wraps the cursor's line in a note. In a callout it removes that one, so there Spoiler wraps the selected line.
+  it.each([
+    ["Callout", "a line alone", "Line\n"],
+    ["Callout", "a paragraph's first line", "Line\nNext\n"],
+    ["Callout", "a paragraph's middle line", "Before\nLine\nNext\n"],
+    ["Callout", "a paragraph's last line", "Before\nLine\n"],
+    ["Callout", "a paragraph above another", "Line\n\nNext\n"],
+    ["Callout", "a line above an empty quoted line", "Line\n>\n> Next\n"],
+    ["Callout", "a line in CRLF", "Before\r\nLine\r\nNext\r\n"],
+    ["Callout", "a quote's first line", "> Line\n> Next\n"],
+    ["Callout", "a quote's middle line", "> Before\n> Line\n> Next\n"],
+    ["Callout", "a quote's last line", "> Before\n> Line\n"],
+    ["Callout", "a line of a quote without spaces", ">Before\n>Line\n>Next\n"],
+    ["Callout", "a quoted line below a deeper quote", "> > Before\n> Line\n> Next\n"],
+    ["Callout", "a quoted line above an empty one", "> Before\n> Line\n>\n> Next\n"],
+    ["Callout", "a quoted line above an empty deeper one", "> Before\n> Line\n> >\n> > Next\n"],
+    ["Callout", "a line of a quote in a quote", "> > Before\n> > Line\n> > Next\n"],
+    ["Spoiler", "a callout's first line", "> [!tip] Title\n> Line\n> Next\n"],
+    ["Spoiler", "a callout's middle line", "> [!tip]\n> Before\n> Line\n> Next\n"],
+    ["Spoiler", "a callout's last line", "> [!tip]\n> Before\n> Line\n"],
+    ["Spoiler", "a callout's line above an empty one", "> [!tip]\n> Line\n>\n> Next\n"],
+    ["Spoiler", "a callout's line above an empty deeper one", "> [!tip]\n> Line\n> >\n> > Next\n"],
+    ["Spoiler", "a line of a callout in a callout", "> [!tip]\n> > [!note]\n> > Before\n> > Line\n> > Next\n"],
+  ])("gives the text back exactly when %s wraps %s and Callout unwraps it", async (wrap, _, markdown) => {
+    await openRich(markdown, 1);
+    await userEvent.click(lineWith("Line")!);
+    const callout = toolbar().getByRole("button", { name: "Callout", exact: true });
+    if (wrap === "Callout") {
+      await callout.click();
+    } else {
+      await userEvent.keyboard("{Home}{Shift>}{End}{/Shift}");
+      await insertCallout(wrap);
+    }
+    await expect.poll(() => lineWith(wrap === "Callout" ? "Note" : "Spoiler")).toBeDefined();
+    await expect.element(callout).toHaveAttribute("aria-pressed", "true");
+    await callout.click();
+
+    expect(await sendFromSource()).toBe(markdown);
+  });
+
+  it("unwraps what it wrapped when the selection reaches the start of the next line", async () => {
+    await openRich("Line\nNext\n", 1);
+    await userEvent.keyboard("{Home}{Shift>}{ArrowDown}{/Shift}");
+    const callout = toolbar().getByRole("button", { name: "Callout", exact: true });
+    await callout.click();
+    await expect.element(callout).toHaveAttribute("aria-pressed", "true");
+    await callout.click();
+
+    expect(await sendFromSource()).toBe("Line\nNext\n");
+  });
+
+  it.each([["One", "Two"], ["Two", "One"]])("unwraps two neighbouring lines wrapped apart, %s then %s, without joining their callouts", async (first, second) => {
+    await openRich("One\nTwo\n", 1);
+    const callout = toolbar().getByRole("button", { name: "Callout", exact: true });
+    for (const line of ["One", "Two"]) {
+      await userEvent.click(lineWith(line)!);
+      await callout.click();
+    }
+    await userEvent.click(lineWith(first)!);
+    await callout.click();
+    await expect.element(callout).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(lineWith(second)!);
+    await expect.element(callout).toHaveAttribute("aria-pressed", "true");
+    await callout.click();
+
+    expect(await sendFromSource()).toBe("One\nTwo\n");
+  });
+
+  it("keeps the blank lines the author wrote around a callout it takes apart", async () => {
+    await openRich("> Before\n>\n> > [!note] Title\n> > Line\n>\n> Next\n", 1);
+    await userEvent.click(lineWith("Line")!);
+    await toolbar().getByRole("button", { name: "Callout", exact: true }).click();
+
+    expect(await sendFromSource()).toBe("> Before\n>\n> Title\n> Line\n>\n> Next\n");
+  });
+
+  it("leaves out the line a selection only reaches the start of", async () => {
+    await openRich("One\nTwo\nThree\n", 1);
+    await userEvent.keyboard("{Home}{Shift>}{ArrowDown}{/Shift}");
+    await toolbar().getByRole("button", { name: "Bulleted list" }).click();
+    await userEvent.click(lineWith("Two")!);
+    await userEvent.keyboard("{Home}{Shift>}{ArrowDown}{/Shift}");
+    await insertCallout("Spoiler");
+
+    expect(await sendFromSource()).toBe("- One\n> [!spoiler]\n> Two\n\nThree\n");
+  });
+
+  it("starts the body of a note that is only frontmatter with a callout", async () => {
+    await openRich("---\ntitle: Guide\n---", 1);
+    await insertCallout("Spoiler");
+    await userEvent.keyboard("Hidden");
+
+    expect(await sendFromSource()).toBe("---\ntitle: Guide\n---\n> [!spoiler]\n> Hidden");
+  });
+
+  it("opens the row of callouts by keyboard, and Escape closes it, leaving the panel open", async () => {
+    await openRich("Text\n", 1);
+    const more = toolbar().getByRole("button", { name: "More callouts" });
+    more.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(more).toHaveAttribute("aria-expanded", "true");
+    await expect.element(page.getByRole("button", { name: "Main article" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+
+    await expect.element(more).toHaveAttribute("aria-expanded", "false");
+    await expect.element(page.getByRole("dialog")).toBeVisible();
+    await expect.element(page.getByRole("textbox", { name: "Page source" })).toHaveFocus();
   });
 
   it("moves through the toolbar with arrow keys, Home and End, as one stop in the tab order", async () => {
@@ -1535,23 +1701,23 @@ describe("Rich text", () => {
     await userEvent.tab();
     await expect.element(buttons.first()).toHaveFocus();
     await userEvent.keyboard("{ArrowLeft}");
-    await expect.element(toolbar().getByRole("button", { name: "Callout" })).toHaveFocus();
+    await expect.element(toolbar().getByRole("button", { name: "More callouts" })).toHaveFocus();
     await userEvent.keyboard("{Home}{ArrowRight}");
     await expect.element(toolbar().getByRole("button", { name: "Heading 2" })).toHaveFocus();
     await userEvent.keyboard("{End}");
-    await expect.element(toolbar().getByRole("button", { name: "Callout" })).toHaveFocus();
+    await expect.element(toolbar().getByRole("button", { name: "More callouts" })).toHaveFocus();
 
     // Tab leaves the toolbar, and Shift+Tab comes back to the button last focused.
     await userEvent.tab();
     expect(toolbar().element().contains(document.activeElement)).toBe(false);
     await userEvent.tab({ shift: true });
-    await expect.element(toolbar().getByRole("button", { name: "Callout" })).toHaveFocus();
+    await expect.element(toolbar().getByRole("button", { name: "More callouts" })).toHaveFocus();
   });
 
   it("names every button, with the shortcut where there is one", async () => {
     await openRich("Text\n", 1);
     const names = toolbar().getByRole("button").elements().map((button) => button.getAttribute("aria-label"));
-    expect(names).toEqual(["Heading 1", "Heading 2", "Heading 3", "Bold", "Italic", "Bulleted list", "Numbered list", "Link", "Link to a page", "Callout"]);
+    expect(names).toEqual(["Heading 1", "Heading 2", "Heading 3", "Bold", "Italic", "Bulleted list", "Numbered list", "Link", "Link to a page", "Callout", "More callouts"]);
     await expect.element(toolbar().getByRole("button", { name: "Bold" })).toHaveAttribute("aria-keyshortcuts", `${mod === "Meta" ? "Meta" : "Control"}+B`);
   });
 
@@ -1565,6 +1731,8 @@ describe("Rich text", () => {
       expect(box.right).toBeLessThanOrEqual(dialog.right);
     }
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+    const tops = toolbar().getByRole("button").elements().map((button) => button.getBoundingClientRect().top);
+    expect(new Set(tops).size, "rows of tools").toBe(1);
   });
 
   it("takes no formatting while the pull request opens", async () => {

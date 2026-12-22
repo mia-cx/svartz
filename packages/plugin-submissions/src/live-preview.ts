@@ -56,7 +56,7 @@ export function frontmatterEnd(doc: Text): number {
   }
   return 0;
 }
-/** A callout's first line: `> [!note] Title`. */
+/** A callout's first line, from its own quote mark: `> [!note] Title`. */
 export const CALLOUT = /^\s*>\s*\[!([\w-]+)\][+-]?/;
 
 const hide = Decoration.replace({});
@@ -226,13 +226,13 @@ function decorate(view: EditorView, { reveal, raw, bullets }: SyntaxDisplay): De
         }
         if (name === "Blockquote") {
           const first = state.doc.lineAt(node.from);
-          const callout = CALLOUT.exec(first.text);
+          const callout = CALLOUT.exec(state.sliceDoc(node.from, first.to));
           // `data-sv-signal` derives the theme's signal colours from the type's hue.
           styleLines(node, callout ? line("cm-lp-callout", { "data-callout": callout[1]!.toLowerCase(), "data-sv-signal": "" }) : line("cm-lp-quote"));
           if (callout && !reveal(state, first.from, first.from)) {
-            const type = first.text.indexOf("[!");
+            const type = callout[0].indexOf("[!");
             ranges.push(Decoration.replace({ widget: new LabelWidget(calloutName(callout[1]!), "cm-lp-callout-type") })
-              .range(first.from + type, first.from + callout[0].length));
+              .range(node.from + type, node.from + callout[0].length));
           }
           return;
         }

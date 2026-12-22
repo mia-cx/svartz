@@ -76,6 +76,36 @@ describe("renderPreview", () => {
     );
   });
 
+  it("marks the date each timeline item starts with, and leaves every other date alone", async () => {
+    const html = await render([
+      "> [!timeline] The siege",
+      "> - 2025-08-14 Walls go up",
+      "> - 2025-08: Scouts at [[Ada]]",
+      "> - 2025-08-20 – 2025-08-22 - Siege",
+      "> - Undated, 2025-08-23",
+      "> - 2025-13-40 no such date",
+      "",
+      "- 2025-08-14 Outside",
+      "",
+      "> [!note]",
+      "> - 2025-08-14 Another callout",
+    ].join("\n"));
+    const time = (date: string) => `<time datetime="${date}">${date}</time>`;
+
+    expect(html).toContain(`<li><span class="callout-date">${time("2025-08-14")}</span> Walls go up</li>`);
+    expect(html).toContain(`<li><span class="callout-date">${time("2025-08")}</span><span class="callout-date-separator">:</span> Scouts at <a `);
+    expect(html).toContain(`<li><span class="callout-date">${time("2025-08-20")} – ${time("2025-08-22")}</span><span class="callout-date-separator"> -</span> Siege</li>`);
+    for (const item of ["Undated, 2025-08-23", "2025-13-40 no such date", "2025-08-14 Outside", "2025-08-14 Another callout"]) {
+      expect(html).toContain(`<li>${item}</li>`);
+    }
+  });
+
+  it("goes on marking a timeline's dates after a callout nested in it", async () => {
+    const html = await render("> [!timeline]\n> - 2025-08-14 War\n>\n> > [!timeline]\n> > - 2025-08-15 Raid\n>\n> - 2025-08-20 Peace");
+
+    expect(html.match(/<time datetime="[^"]+"/g)).toEqual(['<time datetime="2025-08-14"', '<time datetime="2025-08-15"', '<time datetime="2025-08-20"']);
+  });
+
   it("renders callouts, highlights, GFM and anchored headings, without the frontmatter", async () => {
     const html = await render("---\ntitle: Guide\n---\n\n## Setup\n\n> [!warning]- Careful\n> Mind the ==gap==.\n\n| a |\n| - |\n| 1 |\n\n- [x] done\n");
 

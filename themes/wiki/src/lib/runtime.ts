@@ -1,5 +1,8 @@
 import { defineTheme } from '@svartz/core';
+import type { Component } from 'svelte';
 import { composeThemes, definePageRenderer, type ThemeExtension } from '@svartz/theme-minimal/runtime';
+import Callout from './callouts/Callout.svelte';
+import Image from './callouts/Image.svelte';
 import Article from './components/Article.svelte';
 import { wikiIdentity, type WikiThemeConfig } from './manifest.js';
 import AllPagesPage from './pages/AllPagesPage.svelte';
@@ -37,6 +40,7 @@ export const extensions: readonly ThemeExtension[] = [
 			folders: AllPagesPage,
 			folder: FolderPage
 		},
+		components: { callout: Callout as Component, image: Image as Component },
 		// The rail's contents and the article foot's "What links here" stand in for these.
 		chrome: { breadcrumbs: false, graph: false, backlinks: false, dates: false, readerMode: false, pageNav: false }
 	}

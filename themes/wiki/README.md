@@ -92,6 +92,40 @@ The kinds are `text`, `number`, `date`, `link`, `links`, `choice`, `colour`, `ur
 
 `@svartz/theme-wiki/page-types` exports the reader and the kinds. It imports nothing from Svelte or Node, so an editor in the browser can use it.
 
+## Callouts
+
+Five callouts render the wiki's own way. In a theme without them, each is an ordinary callout box.
+
+```md
+> [!main] [[Alliance wars]]
+
+> [!see] [[Lamplighters' Guild]], [[Storm lantern]]
+
+> [!timeline]
+> - 2026-08-03 The mode opens in early access.
+> - 2026-09-04 – 2026-09-07 A weekend event floods every turn.
+> - 2026-10 Two more turns are added.
+
+> [!gallery]
+> ![[before.png|Before the raid]]
+> ![[after.png|After the raid]]
+
+> [!spoiler] The thirteenth turn
+> A tenth lantern is burning on the sea floor.
+```
+
+| Callout | Renders as |
+| --- | --- |
+| `main` | "Main article:" and its links, on a line under a heading |
+| `see` | "See also:" and its links, on a line under a heading |
+| `timeline` | The list as a vertical timeline, in the order written. An item starts with its date, `2026-09-04` or `2026-09`, or with a range of two joined by a dash. An item without a date keeps its place |
+| `gallery` | The images as a grid, each captioned with its alt text, with a lightbox. The arrow keys move through it and Escape closes it |
+| `spoiler` | Its title above a blurred preview. The text stays hidden, from screen readers and the browser's find in page too, until the reader opens it |
+
+A title is optional on `timeline`, `gallery` and `spoiler`. A spoiler's title always shows, and its text is still in the page's source, in site search and in the Markdown copy. Fold marks (`+` and `-`) change nothing on these five.
+
+The Rich text editor of `@svartz/plugin-submissions` inserts each of them from **More callouts** in its toolbar.
+
 ## Settings
 
 `theme.typesFolder` names the folder page types live in, `types` by default.

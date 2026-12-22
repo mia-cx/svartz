@@ -57,9 +57,10 @@ function textContent(node: Root | RootContent | ElementContent): string {
   return "";
 }
 
+/** The marker that makes a quote a callout. A quote inside it owns its own, so a plain quote around a callout stays one. */
 function findCalloutMarker(element: Element): Element | undefined {
   for (const child of element.children) {
-    if (child.type !== "element") continue;
+    if (child.type !== "element" || child.tagName === "blockquote") continue;
     if (child.tagName === "span" && child.properties.dataCallout) return child;
     const nested = findCalloutMarker(child);
     if (nested) return nested;
