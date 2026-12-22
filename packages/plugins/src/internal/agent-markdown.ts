@@ -78,6 +78,19 @@ function definitionUrl(target: string, links: AgentMarkdownLinks): string | unde
   return url && `${url}${anchor(section)}`;
 }
 
+/** `source` with each replacement made, in one pass, so thousands of links in a long page stay quick. */
+function applyReplacements(source: string, replacements: readonly Replacement[]): string {
+  const parts: string[] = [];
+  let limit = source.length;
+  for (const { start, end, text } of [...replacements].sort((left, right) => right.start - left.start)) {
+    // A link wrapping an already rewritten image keeps its authored URL rather than clobber the image.
+    if (end > limit) continue;
+    parts.push(source.slice(end, limit), text);
+    limit = start;
+  }
+  return [...parts, source.slice(0, limit)].reverse().join("");
+}
+
 function embedReplacements(source: string, links: AgentMarkdownLinks): Replacement[] {
   const replacements: Replacement[] = [];
   const tree = markdownParser.parse(source);
@@ -117,17 +130,12 @@ function embedReplacements(source: string, links: AgentMarkdownLinks): Replaceme
     }
     if (node.type === "html") {
       const raw = source.slice(start, node.position!.end.offset!);
-      const rewritten: Replacement[] = [];
-      for (const { name, value, start: from, end: to } of node.value.includes("media:") ? urlAttributes(node.value) : []) {
-        const url = (reference: string) => {
-          const media = parseMediaReference(reference);
-          return media && links.media(media.name);
-        };
-        const text = name === "srcset" ? mapSrcset(value, (each) => url(each) ?? assetUrl(links, each) ?? each) : url(value);
-        const span = sourceSpan(raw, node.value, from, to);
-        if (text === undefined || text === value || !span) continue;
-        rewritten.push({ start: start + span.start, end: start + span.end, text: `${name}="${writeAttribute(text)}"` });
-      }
+      const rewritten = node.value.includes("media:")
+        ? attributeReplacements(raw, node.value, start, (url, name) => {
+          const media = parseMediaReference(url);
+          return media ? links.media(media.name) : name === "srcset" ? assetUrl(links, url) : undefined;
+        })
+        : [];
       replacements.push(...rewritten);
       for (const span of htmlAssetSpans(node.value)) {
         // An attribute with an upload in it is rewritten whole above, its attachments too.
@@ -203,17 +211,8 @@ export function portableMarkdown(file: ProcessedFile, source: string, links: Age
       return url ? [{ start, end, text: url }] : [];
     }),
     ...embedReplacements(visible, links),
-  ].sort((left, right) => right.start - left.start);
-
-  let body = visible;
-  let limit = Infinity;
-  for (const { start, end, text } of replacements) {
-    // A link wrapping an already rewritten image keeps its authored URL rather than clobber the image.
-    if (end > limit) continue;
-    body = body.slice(0, start) + text + body.slice(end);
-    limit = start;
-  }
-  return tidyOutsideCode(body);
+  ];
+  return tidyOutsideCode(applyReplacements(visible, replacements));
 }
 
 /**
@@ -248,8 +247,12 @@ const writeDestination = (url: string) => {
   return /[\s()<>]/.test(url) ? `<${escaped}>` : escaped;
 };
 const writeTitle = (title: string | null | undefined) => (title ? ` "${title.replace(/[\\"]/g, "\\$&")}"` : "");
-/** An attribute's value, with `|` encoded too: a raw one would end a GFM table cell. */
-const writeAttribute = (value: string) => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("|", "&#124;");
+/**
+ * An attribute's value on one line. A raw `|` would end a GFM table cell, and a raw line break would need the markers
+ * of the quote or list it's in.
+ */
+const writeAttribute = (value: string) =>
+  value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("|", "&#124;").replaceAll("\n", "&#10;").replaceAll("\r", "&#13;");
 
 /** The offset of the `]` closing the label that opens at `start`, skipping escaped brackets. */
 function labelEnd(markdown: string, start: number): number {
@@ -263,20 +266,37 @@ function labelEnd(markdown: string, start: number): number {
 type HtmlNode = DefaultTreeAdapterMap["childNode"];
 
 /**
- * Where an HTML node's `value`, from `from` to `to`, is in `raw`, its source. Inside a blockquote or a list each source
+ * Turns an offset in an HTML node's `value` into one in `raw`, its source. Inside a blockquote or a list each source
  * line starts with markers its value lacks. Answers `undefined` when the two don't line up.
  */
-function sourceSpan(raw: string, value: string, from: number, to: number): { start: number; end: number } | undefined {
-  const lines = value.split("\n");
+function sourceOffsets(raw: string, value: string): ((offset: number) => number) | undefined {
+  if (raw === value) return (offset) => offset;
   const rawLines = raw.split("\n");
-  // Each line ends alike, but Markdown can turn a tab before its text into spaces.
-  if (lines.length !== rawLines.length || !lines.every((line, index) => rawLines[index]!.endsWith(line.trimStart()))) return undefined;
-  const inSource = (offset: number) => {
-    const line = value.slice(0, offset).split("\n").length - 1;
-    // Every line up to this one has its own markers ahead of it.
-    return offset + rawLines.slice(0, line + 1).reduce((markers, rawLine, index) => markers + rawLine.length - lines[index]!.length, 0);
+  const valueLines = value.split("\n");
+  if (rawLines.length !== valueLines.length) return undefined;
+  /** Where each line starts in `value`, and how far the markers up to its text move it. */
+  const lines: { start: number; markers: number }[] = [];
+  let start = 0;
+  let markers = 0;
+  for (const [index, line] of valueLines.entries()) {
+    const rawLine = rawLines[index]!;
+    // Each line ends alike, but Markdown can turn a tab before its text into spaces.
+    if (!rawLine.endsWith(line.trimStart())) return undefined;
+    markers += rawLine.length - line.length;
+    lines.push({ start, markers });
+    start += line.length + 1;
+  }
+  return (offset) => {
+    // The last line that starts at or before `offset`.
+    let low = 0;
+    let high = lines.length;
+    while (high - low > 1) {
+      const middle = (low + high) >> 1;
+      if (lines[middle]!.start <= offset) low = middle;
+      else high = middle;
+    }
+    return offset + lines[low]!.markers;
   };
-  return { start: inSource(from), end: inSource(to) };
 }
 
 /** The attributes in `html` that hold URLs, quoted or not, with each one's span. */
@@ -290,6 +310,26 @@ function* urlAttributes(html: string): Generator<{ name: string; value: string; 
       if (URL_ATTRIBUTES.has(name) && location) yield { name, value, start: location.startOffset, end: location.endOffset };
     }
   }
+}
+
+/**
+ * The URL attributes of an HTML node that `rewrite` changes, as replacements in its source `raw`, which starts at
+ * `start`. `rewrite` gets each URL, one per image in a `srcset`, and answers `undefined` to keep it.
+ */
+function attributeReplacements(raw: string, html: string, start: number, rewrite: (url: string, name: string) => string | undefined): Replacement[] {
+  const changed = [...urlAttributes(html)].flatMap(({ name, value, start, end }): Replacement[] => {
+    let rewritten = false;
+    const write = (url: string) => {
+      const next = rewrite(url, name) ?? url;
+      rewritten ||= next !== url;
+      return next;
+    };
+    const text = name === "srcset" ? mapSrcset(value, write) : write(value);
+    return rewritten ? [{ start, end, text: `${name}="${writeAttribute(text)}"` }] : [];
+  });
+  // Lining a large table up with its source takes a pass over all of it, so once is enough.
+  const inSource = changed.length > 0 ? sourceOffsets(raw, html) : undefined;
+  return inSource ? changed.map(({ start: from, end: to, text }) => ({ start: start + inSource(from), end: start + inSource(to), text })) : [];
 }
 
 /**
@@ -321,24 +361,10 @@ export function rebaseLinks(markdown: string, from: URL, format: (url: URL) => s
         if (markdown[start] === "[" && markdown[close] === "]" && markdown[close + 1] === "(") replacements.push({ start: close + 1, end, text: `(${target})` });
       }
     } else if (node.type === "html") {
-      for (const { name, value, start: from, end: to } of urlAttributes(node.value)) {
-        const span = sourceSpan(markdown.slice(start, end), node.value, from, to);
-        if (!span) continue;
-        const rebased = name === "srcset" ? mapSrcset(value, (url) => rebase(url) ?? url) : rebase(value);
-        if (rebased !== undefined && rebased !== value) {
-          replacements.push({ start: start + span.start, end: start + span.end, text: `${name}="${writeAttribute(rebased)}"` });
-        }
-      }
+      for (const replacement of attributeReplacements(markdown.slice(start, end), node.value, start, rebase)) replacements.push(replacement);
     }
   });
-  let body = markdown;
-  let limit = Infinity;
-  for (const { start, end, text } of replacements.sort((left, right) => right.start - left.start)) {
-    if (end > limit) continue;
-    body = body.slice(0, start) + text + body.slice(end);
-    limit = start;
-  }
-  return body;
+  return applyReplacements(markdown, replacements);
 }
 
 /** A reference or footnote label at the start of its definition: `[doc]:` or `[^1]:`. */

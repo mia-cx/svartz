@@ -600,3 +600,27 @@ it.each([
   const rebased = asset("llms-full.txt")!.split("\n").filter((line) => /<(?:a|img) /.test(line));
   expect(rebased).toEqual(expected.map((line) => `> ${line}`));
 });
+
+// Proves a rewritten attribute stays inside its quote when it was written over several lines, each with its own marker.
+it("keeps an image whole when its srcset runs over several quoted lines", async () => {
+  const upload = `${"a".repeat(64)}.png`;
+  const asset = await emit(build([file("guides/art.md", [
+    "> <div>",
+    `>\t<img srcset="media:${upload} 640w`,
+    '>\t480h, ../b.png 320w" alt="Art">',
+    "> </div>",
+  ].join("\n"))]));
+
+  const quotedImages = (markdown: string) => {
+    const images: string[][] = [];
+    visit(unified().use(remarkParse).use(remarkGfm).parse(markdown), "blockquote", (quote) => visit(quote, "html", (node) => {
+      const [div] = parseFragment(node.value).childNodes;
+      for (const child of div && "childNodes" in div ? div.childNodes : []) {
+        if ("attrs" in child) images.push(child.attrs.map(({ value }) => value.replace(/\s+/g, " ")));
+      }
+    }));
+    return images;
+  };
+  expect(quotedImages(asset("guides/art.md")!)).toEqual([[expect.stringMatching(new RegExp(`/media/${upload}/ 640w 480h, ../b\\.png 320w$`)), "Art"]]);
+  expect(quotedImages(asset("llms-full.txt")!)).toEqual([[`/docs/_svartz/media/${upload}/ 640w 480h, /docs/b.png 320w`, "Art"]]);
+});
