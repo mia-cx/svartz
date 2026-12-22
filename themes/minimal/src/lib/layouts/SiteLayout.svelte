@@ -113,6 +113,20 @@
 		document.querySelector<HTMLElement>(MENU)?.focus();
 	}
 
+	/** A link to a heading of this page is no navigation, so it has to close the drawer itself and take the focus along. */
+	async function onclick(event: MouseEvent) {
+		if (!drawer || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !(event.target instanceof Element)) return;
+		const link = event.target.closest<HTMLAnchorElement>(`${DRAWER} a[href*="#"]`);
+		if (!link || link.origin + link.pathname + link.search !== location.origin + location.pathname + location.search) return;
+		drawer = false;
+		// The page can't take focus until the drawer is gone.
+		await tick();
+		const heading = document.getElementById(decodeURIComponent(link.hash.slice(1)));
+		heading?.setAttribute('tabindex', '-1');
+		// `#top` is no element's.
+		(heading ?? document.getElementById('content'))?.focus({ preventScroll: true });
+	}
+
 	const shell: ShellState = $derived({
 		...props,
 		homeHref: `${props.vault.routes.mountPath}/`,
@@ -229,7 +243,8 @@
 	{/if}
 {/snippet}
 
-<svelte:window {onkeydown} />
+<!-- Going back to another heading of this page is no navigation either. -->
+<svelte:window {onkeydown} {onclick} onpopstate={() => (drawer = false)} />
 
 <a class="sv-skip-link" href="#content">Skip to content</a>
 

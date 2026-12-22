@@ -1,0 +1,71 @@
+/** The phone's menu holds the page's contents, so it has to get out of the way of the heading somebody picks there. */
+import { createVaultView, type Index, type IndexEntry, type ResolvedSiteConfig } from '@svartz/core';
+import { composeThemes } from '@svartz/theme-minimal/runtime';
+import type { ThemePageProps } from '@svartz/ui';
+import { createRawSnippet, type Component } from 'svelte';
+import { page, userEvent } from 'vitest/browser';
+import { render } from 'vitest-browser-svelte';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { extensions } from '../runtime.js';
+
+const headings = ['History', 'Members'];
+const entry: IndexEntry = {
+	slug: 'guild', href: '/guild/', path: 'guild.md', title: 'The guild', properties: {}, page: { toc: true, comments: false }, tags: [], aliases: [], content: '', links: [],
+	toc: headings.map((text) => ({ depth: 2, text, slug: text.toLowerCase() })), wordCount: 1, readingTimeMinutes: 1
+};
+const index: Index = {
+	version: '1.0.0', entries: [entry], graph: {}, backlinks: {}, search: [], tags: [], folders: [], assets: [],
+	routes: { mountPath: '', notes: ['/guild/'], redirects: {}, tags: [], folders: [], feed: [], theme: [], all: ['/guild/'] }
+};
+const theme = composeThemes(extensions);
+const SiteLayout = (theme.layouts.notePage as { default: Component<ThemePageProps> }).default;
+
+const start = location.href;
+const menu = () => page.getByRole('button', { name: /the menu$/ });
+const isOpen = () => menu().element().getAttribute('aria-expanded');
+const pick = (name: string) => page.getByRole('navigation', { name: 'Contents' }).getByRole('link', { name });
+
+beforeEach(async () => {
+	await page.viewport(390, 844);
+	render(SiteLayout, {
+		vault: createVaultView(index, 'wiki'), entry, site: { title: 'Lanternfall' } as ResolvedSiteConfig, theme,
+		match: { route: { id: 'note', pattern: '/:slug' }, pathname: '/guild/', params: { slug: 'guild' } },
+		children: createRawSnippet(() => ({
+			render: () => `<div>${headings.map((text) => `<h2 id="${text.toLowerCase()}">${text}</h2><p style="height: 1200px">About <a href="/elsewhere/">${text}'s link</a></p>`).join('')}</div>`
+		}))
+	});
+});
+afterEach(() => history.replaceState(history.state, '', start));
+
+it('closes on a heading picked in Contents and goes on from there, for the one the page is at as well', async () => {
+	for (const attempt of ['first', 'again']) {
+		await menu().click();
+		expect(isOpen(), attempt).toBe('true');
+		await pick('Members').click();
+		await expect.poll(isOpen, { message: attempt }).toBe('false');
+		const heading = document.getElementById('members')!;
+		await expect.poll(() => document.activeElement === heading, { message: attempt }).toBe(true);
+		expect(Math.abs(heading.getBoundingClientRect().top), attempt).toBeLessThan(200);
+		// The next Tab lands on what follows the heading.
+		await userEvent.keyboard('{Tab}');
+		expect(document.activeElement?.textContent, attempt).toBe("Members's link");
+	}
+});
+
+it('closes when somebody goes back to where they were on the page', async () => {
+	await menu().click();
+	await pick('Members').click();
+	await expect.poll(isOpen).toBe('false');
+	await menu().click();
+	expect(isOpen()).toBe('true');
+	history.back();
+	await expect.poll(isOpen).toBe('false');
+});
+
+it('stays open for a heading opened in another tab', async () => {
+	await menu().click();
+	pick('Members').element().addEventListener('click', (event) => event.preventDefault(), { once: true });
+	pick('Members').element().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
+	await new Promise((resolve) => setTimeout(resolve, 100));
+	expect(isOpen()).toBe('true');
+});
