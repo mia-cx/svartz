@@ -177,6 +177,8 @@ const time = clock?.now(context);
 
 Neither package depends on the other, so a plugin can work with one that may not be installed: `provided` answers `undefined` then. The moderation plugin reads what an uploaded file is this way. A provided function checks no permission. Whoever calls it decides who may.
 
+Browser scripts work with each other the same way. A script module exports `provides(options, context)` beside `mount`, and another script asks for what it returns with `context.provided(id)`, by the script's id. The editor uploads files through the media plugin's script this way.
+
 ## Options and secrets
 
 Options must be JSON: strings, finite numbers, booleans, `null`, arrays and plain objects. They are written into the server bundle and never into the browser bundle.

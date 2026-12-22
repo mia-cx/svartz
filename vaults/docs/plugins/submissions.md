@@ -56,6 +56,17 @@ On a site whose theme has [[themes/wiki#Page types|page types]], the editor show
 
 The form is part of **Rich text**, which is where the editor opens on such a site until someone picks another mode.
 
+## Images and files
+
+On a site that takes uploads, people who may upload can drop, paste or pick images while they write, in every editor mode and in a page type's image field.
+
+- Progress shows where the picture will land, and writing goes on around it. A file that fails can be tried again there.
+- A file over the person's limit is refused before it uploads, with the limit named.
+- Photos lose their location and camera details before they leave the browser, with no loss of quality. WebM videos and PDFs are sent as they are.
+- A save waits for files that are still on their way.
+
+Elsewhere, an image field takes a web address.
+
 ## Set up sync
 
 Sync mirrors activity in D1 and lets editors follow a save until it goes live. Use Workers or Pages with D1; see the [[guides/community-wiki|community wiki]] for a complete Workers config. Set `sync.live` to a workflow filename, such as `deploy.yml`, or a deployment environment, such as `production`. Successful runs on the content branch or successful deployments to that environment mark changes as live.
