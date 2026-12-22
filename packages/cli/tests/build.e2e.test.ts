@@ -52,7 +52,7 @@ async function buildFixture(vault: Record<string, unknown> = {}) {
       version: "1.0.0",
       vaults: [{ id: VAULT_ID, path: FIXTURE, target: { type: "static" }, site: { title: "Fixture" }, ...vault }],
     })};\n`);
-    await run(process.execPath, ["packages/cli/dist/index.js", "build", "--config", configPath]);
+    return await run(process.execPath, ["packages/cli/dist/index.js", "build", "--config", configPath]);
   } finally {
     await rm(configPath, { force: true });
   }
@@ -400,13 +400,30 @@ describe("svartz CLI", () => {
       expect((await readdir(resolve(DIST_ROOT, "wiki"))).filter((name) => name.includes("%"))).toEqual([]);
       expect(await page("常青笔记")).toContain('<a href="http://localhost:9090" ');
       expect(await page("probe")).toMatch(/<a href="http:\/\/example\.com:9090"[^>]*>http:\/\/example\.com:9090<\/a>，然后 2/);
-
-      await writeFile(resolve(vault, "Broken.md"), "[Broken](http://localhost:port/)\n");
-      await expect(build()).rejects.toThrow(/http:\/\/localhost:port\//);
     } finally {
       await rm(vault, { recursive: true, force: true });
     }
   }, 240_000);
+
+  it("publishes every page when one of them has dead links, a missing image and a taken slug", async () => {
+    const vault = await mkdtemp(resolve(os.tmpdir(), "svartz-mistakes-"));
+    try {
+      await writeFile(resolve(vault, "index.md"), "# Home\n");
+      await writeFile(resolve(vault, "Taken.md"), "---\nslug: setup\n---\nFirst.\n");
+      await writeFile(resolve(vault, "Wrong.md"), "---\nslug: setup\nimage: missing.png\n---\n[Gone](/gone/page/) [Broken](http://localhost:port/) ![](/none.png)\n\nStill here.\n");
+      const { stdout, stderr } = await buildFixture({ path: vault, site: { title: "Wiki", url: "https://example.test" } });
+
+      expect(await readFile(resolve(DIST_ROOT, "wrong/index.html"), "utf8")).toContain("Still here.");
+      expect(await readFile(resolve(DIST_ROOT, "setup/index.html"), "utf8")).toContain("First.");
+      const log = stdout + stderr;
+      expect(log).toContain("[svartz] /wrong/ links to /gone/page/, which this site doesn't have");
+      expect(log).toContain("http://localhost:port/");
+      expect(log).toContain('[svartz:images] Wrong.md: `image` names "missing.png"');
+      expect(log).toContain("[svartz:routes] Wrong.md: `slug` gives the address /setup/, which Taken.md already has");
+    } finally {
+      await rm(vault, { recursive: true, force: true });
+    }
+  }, 120_000);
 
   it("publishes a post's previous versions from git on a static vault, and nothing until a post opts in", async () => {
     const repo = await mkdtemp(resolve(os.tmpdir(), "svartz-versions-e2e-"));

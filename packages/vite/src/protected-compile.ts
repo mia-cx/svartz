@@ -127,7 +127,7 @@ export async function compileProtectedGraph(ctx: PluginContext, group: string, r
     logLevel: "silent",
     plugins: [
       protectedSourcePlugin(ctx, group, files, entryId),
-      svelte({ configFile: false, extensions: [".svelte", ".svx"], preprocess: vitePreprocess() }),
+      svelte({ configFile: false, extensions: [".svelte", ".svx", ".md", ".mdx"], preprocess: vitePreprocess() }),
     ],
     build: {
       write: false,

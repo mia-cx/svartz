@@ -354,7 +354,7 @@ export function submissions(options: SubmissionsOptions) {
           titleField: ctx.config.frontmatter.titleField,
         };
         compiler.serverData.set(PLUGIN_ID, {
-          commit: checkout.commit, pages, routes, aliases, aliasesField, vaultRoot: root, folders, links, preview,
+          commit: checkout.commit, pages, routes, aliases, aliasesField, passwordGroups: Object.keys(ctx.config.passwordGroups ?? {}), vaultRoot: root, folders, links, preview,
         } satisfies BuildData);
         compiler.browserResources.set(PLUGIN_ID, {
           id: PLUGIN_ID,

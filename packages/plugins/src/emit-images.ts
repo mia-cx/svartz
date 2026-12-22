@@ -10,6 +10,8 @@ import { mediaUrl, parseMediaReference } from "./media";
 const OWNED_PATH = "__svartz";
 const ICON_INPUTS = new Set([".svg", ".png", ".jpg", ".jpeg", ".webp", ".ico"]);
 const IMAGE_BATCH_SIZE = 4;
+/** Characters no XML document may hold, escaped or not, such as control characters pasted into a title. */
+const NOT_XML = /[^\t\n\r\u{20}-\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gu;
 
 function addImage(ctx: PluginContext, name: string, contents: Uint8Array | string, mimeType: string): void {
   const ownedPath = `${OWNED_PATH}/${name}`;
@@ -77,8 +79,8 @@ async function emitSocialImages(ctx: PluginContext, theme: SvartzTheme): Promise
     if (!enabled) return { ...entry, socialImage: ctx.config.site.image };
 
     const svg = theme.socialImage!({
-      title: entry.title,
-      description: entry.description,
+      title: entry.title.replace(NOT_XML, ""),
+      description: entry.description?.replace(NOT_XML, ""),
       siteTitle: ctx.config.site.title,
     });
     const png = await sharp(Buffer.from(svg)).resize(1200, 630).png().toBuffer();

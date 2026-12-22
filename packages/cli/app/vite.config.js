@@ -78,11 +78,20 @@ export default {
 			outDir: env.SVARTZ_KIT_OUT_DIR ?? '.svelte-kit',
 			paths: { base: basePath },
 			prerender: {
+				// A mistake in one page never stops the others from being published: its link leads nowhere, and the log says so.
 				handleMissingId: 'warn',
-				// Server plugins answer /_svartz/<id>/ at runtime only, so a note linking there or showing an upload must not fail the crawl.
-				handleHttpError: ({ status, path, message }) => {
+				handleInvalidUrl: 'warn',
+				handleHttpError: ({ status, path, referrer, referenceType, message }) => {
+					// Server plugins answer /_svartz/<id>/ at runtime only, so a note may link there or show an upload.
 					if (targetType !== 'static' && status === 404 && path.includes(PLUGIN_SEGMENT)) {
 						console.warn(`[svartz] not prerendering plugin URL ${path}`);
+						return;
+					}
+					// 400 is an address that can't be decoded, such as /50%/.
+					if (referenceType === 'linked' && referrer && (status === 404 || status === 400)) {
+						// SvelteKit adds the slash and then names the address without it as the one linking there.
+						const from = `${referrer}/` === path ? 'A page' : referrer;
+						console.warn(`[svartz] ${from} links to ${path}, which this site doesn't have`);
 						return;
 					}
 					throw new Error(message);

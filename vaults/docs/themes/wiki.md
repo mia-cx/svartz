@@ -151,7 +151,7 @@ A lantern has every field of an item, then `burn time`. Its pages count as items
 - To change an inherited field, write only what differs. The field keeps its place, and the options keep their badge colours.
 - A type can narrow the options it inherits, but it can't add options or change a field's kind. The build warns and keeps the inherited setting.
 - A type can extend one that extends another.
-- Types that extend each other in a circle fail the build, which names them.
+- When types extend each other in a circle, the build names them in a warning, and the one that closes the circle extends nothing.
 
 ### Lists that fill themselves
 

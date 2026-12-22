@@ -72,6 +72,7 @@ const BUILD: BuildData = {
   routes: Object.fromEntries(NOTES.map(({ slug }) => [slug, holder(slug)])),
   aliases: { "lady-lovelace": holder("users/ada"), "amazing-grace": holder("users/grace") },
   aliasesField: "aliases",
+  passwordGroups: ["staff"],
   vaultRoot: "content",
   folders: ["", "People", "users"],
   links: NOTES,
@@ -535,8 +536,6 @@ describe("a commit's claim on routes", () => {
     ["redirects from Ada's route with an alias", "---\naliases: [users/ada]\n---\nGrace.\n"],
     ["takes the redirect Ada's alias holds", "---\nalias: Lady Lovelace\n---\nGrace.\n"],
     ["redirects from a route nobody holds with its permalink", "---\npermalink: /start-here/\n---\nGrace.\n"],
-    ["sets a slug the build refuses", "---\nslug: index\n---\nGrace.\n"],
-    ["has frontmatter the build can't read", "---\ntitle: Grace\n----\n---\nGrace.\n"],
   ])("sends the owner of a user page to review, committing nothing, when her edit %s", async (_, markdown) => {
     const site = await createSite();
     const grace = await signIn(site, GRACE);
@@ -546,6 +545,28 @@ describe("a commit's claim on routes", () => {
       status: 201,
       body: { kind: "pull-request", url: PULL_42.html_url, number: 42, reason: "route" },
     });
+    expect(replay.pending).toEqual([]);
+  });
+
+  it.each([
+    ["properties it can't read", "---\ntitle: Grace\n----\n---\nGrace.\n", "unreadable_properties", "The page's properties can't be read. Check the lines between the two ---."],
+    ["a password group the site doesn't have", "---\npassword_group: friends\n---\nGrace.\n", "invalid_protection", "This page names the password group \"friends\", which this site doesn't have. Change that in its properties."],
+    ["hide_locked alone", "---\nhide_locked: true\n---\nGrace.\n", "invalid_protection", "This page sets hide_locked without a password_group. Change that in its properties."],
+  ])("refuses %s, which would stop the next build, without a request to GitHub", async (_, markdown, error, message) => {
+    const site = await createSite();
+    const grace = await signIn(site, GRACE);
+    const replay = github([]);
+
+    expect(await save(site, { page: GRACE_PAGE, sha: GUIDE_SHA, markdown }, grace)).toEqual({ status: 400, body: { error, message } });
+    expect(replay.requests).toEqual([]);
+  });
+
+  it.each([["a slug the build ignores", "---\nslug: index\n---\nGrace.\n"], ["one of the site's password groups", "---\npassword_group: staff\n---\nGrace.\n"]])("commits %s", async (_, markdown) => {
+    const site = await createSite();
+    const grace = await signIn(site, GRACE);
+    const replay = github(await graceCommit(site, markdown));
+
+    expect(await save(site, { page: GRACE_PAGE, sha: GUIDE_SHA, markdown }, grace)).toEqual({ status: 201, body: commitAnswer });
     expect(replay.pending).toEqual([]);
   });
 

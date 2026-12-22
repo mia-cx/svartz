@@ -86,6 +86,14 @@ it.each(["socialImage", "image", "cover"])("warns about a missing %s and falls b
   expect(warn.mock.calls).toEqual(Array(2).fill([`[svartz:images] custom.md: \`${field}\` names "missing.png", which isn't a published attachment, so the page has no preview image of its own`]));
 });
 
+it("draws a preview for a title and description with characters XML can't hold", async () => {
+  const ctx = await context();
+  ctx.index = { ...ctx.index!, entries: ctx.index!.entries.map((entry) => ({ ...entry, title: "Pas\u0001ted \uD800 🎨", description: "a\u0000b" })) };
+  await emitImages().emitArtifacts!.run(ctx);
+  const svgTitle = await sharp(ctx.artifacts.get("assets/__svartz/social/plain.png")!.contents).metadata();
+  expect(svgTitle.width).toBe(1200);
+});
+
 it("leaves the warning to a plugin that checks the field", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   const ctx = await context();

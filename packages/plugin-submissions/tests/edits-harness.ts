@@ -55,6 +55,7 @@ const BUILD: BuildData = {
   routes: Object.fromEntries(NOTES.map(({ slug, href }) => [slug, { slug, href }])),
   aliases: {},
   aliasesField: "aliases",
+  passwordGroups: ["staff"],
   vaultRoot: "content",
   folders: [""],
   links: NOTES,

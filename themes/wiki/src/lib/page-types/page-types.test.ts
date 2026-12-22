@@ -260,9 +260,9 @@ describe('a type that extends another', () => {
 	it('names the types in a circle once, and still answers', () => {
 		const circle = (name: string, parent: string) => define({ defines: name, extends: parent, fields: { [name]: { kind: 'text' } } }, `types/${name}.md`);
 		const { types, problems } = readPageTypes([circle('raid', 'war'), circle('war', 'siege'), circle('siege', 'war'), circle('self', 'self')]);
-		expect(problems.map(({ path, fatal, message }) => [path, fatal, message])).toEqual([
-			['types/siege.md', true, 'makes page types extend each other in a circle: war → siege → war'],
-			['types/self.md', true, 'makes page types extend each other in a circle: self → self']
+		expect(problems.map(({ path, message }) => [path, message])).toEqual([
+			['types/siege.md', 'makes page types extend each other in a circle: war → siege → war; it extends nothing until that is put right'],
+			['types/self.md', 'makes page types extend each other in a circle: self → self; it extends nothing until that is put right']
 		]);
 		expect([...types.keys()].sort()).toEqual(['raid', 'self', 'siege', 'war']);
 	});

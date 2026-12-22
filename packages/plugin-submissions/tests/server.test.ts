@@ -43,6 +43,7 @@ const handlerWith = (guard: GuardOptions) => createHandler(
     },
     aliases: {},
     aliasesField: "aliases",
+    passwordGroups: ["staff"],
     vaultRoot: "content",
     folders: ["", "People"],
     links: [GUIDE_LINK],
@@ -192,7 +193,7 @@ describe("submissions server", () => {
 describe("as a GitHub App", () => {
   const appHandler = (guard: GuardOptions = { rateLimit: { limit: 100, period: 60 } }) => createHandler(
     { repo: REPO, labels: ["submission"], app: { id: APP_ID, privateKey: { env: "SVARTZ_GITHUB_APP_KEY" } }, guard },
-    { commit: BUILD_COMMIT, pages: { "/wiki/guide/": "content/guide.md" }, routes: {}, aliases: {}, aliasesField: "aliases", vaultRoot: "content", folders: [""], links: [GUIDE_LINK] },
+    { commit: BUILD_COMMIT, pages: { "/wiki/guide/": "content/guide.md" }, routes: {}, aliases: {}, aliasesField: "aliases", passwordGroups: [], vaultRoot: "content", folders: [""], links: [GUIDE_LINK] },
   );
   const appEnv = { SVARTZ_GITHUB_APP_KEY: APP_KEY.pkcs1 };
 

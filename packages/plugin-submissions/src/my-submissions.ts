@@ -22,6 +22,7 @@ import { can, findProfiles, readAccount, userPageLocation, type Account } from "
 import type { DashboardPanel, ServerContext } from "@svartz/core";
 import { pathRoute } from "@svartz/plugins/routes";
 import { MAX_MARKDOWN_BYTES, MAX_NOTE_LENGTH, PLUGIN_ID, type EditResponse, type LinkTarget } from "./api";
+import { assertBuildable } from "./buildable";
 import { attributed, header, MAX_REPLY_LENGTH, postedText, type Sender } from "./attribution";
 import { SubmissionError } from "./errors";
 import {
@@ -57,6 +58,8 @@ export interface MySubmissionsSetup {
   readonly repo: string;
   /** The vault's folder in the repository, `""` at its root. */
   readonly vaultRoot: string;
+  /** The names of the password groups the site has. */
+  readonly passwordGroups: readonly string[];
   /** The published notes, by which an edited page's title, slug and address are found. */
   readonly links: readonly LinkTarget[];
   readonly sync: Sync;
@@ -422,6 +425,7 @@ export function createMySubmissions(setup: MySubmissionsSetup) {
     }
     if (new TextEncoder().encode(markdown).byteLength > MAX_MARKDOWN_BYTES) throw new SubmissionError("too_large", 413, "This page is too large to submit from the site.");
     if (note.length > MAX_NOTE_LENGTH) throw new SubmissionError("note_too_long", 400, `Shorten the note to ${MAX_NOTE_LENGTH.toLocaleString("en")} characters or fewer.`);
+    assertBuildable(markdown, setup.passwordGroups);
     const { edit, github, branch } = await followable(account, pull, context);
     await setup.guard.limit(`follow-up:account:${account.id}`, context.env);
     const by = await setup.attribution(account, await setup.committer!(context.env), request, context);

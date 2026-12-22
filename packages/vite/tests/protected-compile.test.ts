@@ -26,13 +26,26 @@ function note(root: string, name: string, content: string, group: string): Proce
   return {
     path: name,
     sourcePath: join(root, "vault", name),
-    slug: name.replace(/\.svx$/, ""),
-    extension: ".svx",
+    slug: name.replace(/\.\w+$/, ""),
+    extension: name.slice(name.lastIndexOf(".")),
     content,
     frontmatter: { title: name },
     protection: { group, hidden: false },
   };
 }
+
+it.each(["Note.md", "Note.mdx"])("bundles %s as the page the build made of it", async (name) => {
+  const root = await mkdtemp(join(process.cwd(), ".tmp-protected-markdown-"));
+  try {
+    await mkdir(join(root, "vault"));
+    await writeFile(join(root, "vault", name), "# RAW_SECRET");
+    const result = await compileProtectedGraph(context(root, [note(root, name, "<h1>PAGE_SECRET</h1>", "friends")]), "friends", root);
+    expect(result.js).toContain("PAGE_SECRET");
+    expect(result.js).not.toContain("RAW_SECRET");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 it("bundles transformed SVX and nested Svelte imports only in memory", async () => {
   const root = await mkdtemp(join(process.cwd(), ".tmp-protected-graph-"));
