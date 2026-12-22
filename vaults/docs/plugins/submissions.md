@@ -62,7 +62,7 @@ On a site that takes uploads, people who may upload can drop, paste or pick imag
 
 - Progress shows where the picture will land, and writing goes on around it. A file that fails can be tried again there.
 - A file over the person's limit is refused before it uploads, with the limit named.
-- Photos lose their location and camera details before they leave the browser, with no loss of quality. WebM videos and PDFs are sent as they are.
+- Photos lose their location and camera details before they leave the browser, with no loss of quality. PDFs are sent as they are, and so are WebM videos, which nobody can upload unless the site turns them on.
 - A save waits for files that are still on their way.
 
 Elsewhere, an image field takes a web address.

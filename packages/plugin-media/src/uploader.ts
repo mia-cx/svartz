@@ -6,7 +6,7 @@ import { MEDIA_TYPES, type MediaKind } from "@svartz/plugins/media";
 import { clean, UncleanError } from "./clean";
 import { identify } from "./identify";
 import type { KindLimits } from "./limits";
-import { MEGABYTE, notAllowed, tooLarge, UNSUPPORTED } from "./refusals";
+import { limitedAs, MEGABYTE, notAllowed, tooLarge, UNSUPPORTED } from "./refusals";
 import type { Media } from "./upload";
 
 /** Why a file didn't go up, in words for the person who chose it. */
@@ -53,10 +53,11 @@ async function prepare(file: Blob, limits: KindLimits, only?: MediaKind): Promis
   if (!found) throw new UploadError(isHeic(head) ? "HEIC photos can't be shown on the web. Save it as a JPEG, then upload that." : UNSUPPORTED, false);
   const { kind } = MEDIA_TYPES[found.extension];
   if (only && kind !== only) throw new UploadError(only === "image" ? "This isn't an image." : UNSUPPORTED, false);
-  const limit = limits[kind];
-  if (!limit) throw new UploadError(notAllowed(kind), false);
+  const what = limitedAs(found.extension);
+  const limit = limits[what];
+  if (!limit) throw new UploadError(notAllowed(what), false);
   const check = (bytes: number, most = limit) => {
-    if (bytes > most * MEGABYTE) throw new UploadError(`${tooLarge(kind, limit)} This one is ${megabytes(bytes)} MB.`, false);
+    if (bytes > most * MEGABYTE) throw new UploadError(`${tooLarge(what, limit)} This one is ${megabytes(bytes)} MB.`, false);
   };
   check(file.size, kind === "image" ? limit * SHRINKS : limit);
   try {

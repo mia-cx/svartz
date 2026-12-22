@@ -125,6 +125,45 @@ describe("what hides in odd places", () => {
     const frames = (file: Buffer) => file.subarray(file.indexOf("mdat"), file.indexOf("moov"));
     expect(frames(after).equals(frames(before))).toBe(true);
   });
+
+  it("goes from an MP4's headers: when it was filmed, and the camera its tracks name", async () => {
+    const before = await readFile(new URL("./fixtures/clip-located.mp4", import.meta.url));
+    const DATE = 0xe5a1b2c3;
+    for (const type of ["mvhd", "tkhd", "mdhd"]) for (const at of [8, 12]) before.writeUInt32BE(DATE, before.indexOf(type) + at);
+    const named = before.indexOf("hdlr") + 28;
+    before.write("GoPro AVC", named);
+    // The encoder's name, in the 32 bytes a picture's description keeps for it.
+    const encoder = before.indexOf("avc1", before.indexOf("stsd")) + 46;
+    before.write("GoPro AVC encoder", encoder);
+    const after = cleaned(before);
+
+    expect(after.includes("GoPro")).toBe(false);
+    const date = Buffer.alloc(4);
+    date.writeUInt32BE(DATE);
+    expect([before.includes(date), after.includes(date)]).toEqual([true, false]);
+    // How long it runs, and at what speed, follows the dates in each header.
+    for (const type of ["mvhd", "tkhd", "mdhd"]) {
+      const at = before.indexOf(type) + 16;
+      expect(after.subarray(at, at + 12).equals(before.subarray(at, at + 12))).toBe(true);
+    }
+  });
+
+  it("goes from a long MP4's 64-bit dates, and from one sent in fragments", () => {
+    const box = (type: string, ...content: Buffer[]) => {
+      const size = Buffer.alloc(4);
+      size.writeUInt32BE(8 + content.reduce((sum, { length }) => sum + length, 0));
+      return Buffer.concat([size, Buffer.from(type), ...content]);
+    };
+    const header = Buffer.concat([Buffer.from([1, 0, 0, 0]), Buffer.alloc(16, 0xda), Buffer.from("timescale and length")]);
+    const note = Buffer.from("secret note");
+    const file = Buffer.concat([
+      box("ftyp", Buffer.from("isom\0\0\0\0")), box("moov", box("mvhd", header), box("trak", box("tkhd", header), box("mdia", box("mdhd", header)))),
+      box("moof", box("uuid", note), box("traf", box("udta", note), box("meta", note))), box("mdat", Buffer.from("frames")),
+    ]);
+    const after = cleaned(file);
+    expect([after.includes(0xda), holds(after), after.length]).toEqual([false, [], file.length]);
+    expect(after.toString("latin1").match(/timescale and length/g)).toHaveLength(3);
+  });
 });
 
 describe("a file it can't vouch for", () => {

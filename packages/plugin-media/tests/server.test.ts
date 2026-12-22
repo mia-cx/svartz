@@ -102,6 +102,7 @@ describe("uploading", () => {
   it.each([
     ["an image over the limit", async () => padded(await png(), 10 * MEGABYTE + 1), 413, "Your account can upload images of up to 10 MB."],
     ["a video, which only editors may send", () => fixture("clip.mp4"), 403, "Your account can't upload videos."],
+    ["a WebM video, which nobody may send unless the site says so", () => fixture("clip.webm"), 403, "Your account can't upload WebM videos."],
     ["a PDF, which only editors may send", async () => Buffer.from("%PDF-1.7\n"), 403, "Your account can't upload PDFs."],
   ])("refuses %s, and stores nothing", async (_case, make, status, message) => {
     const before = await site.stored();
@@ -128,7 +129,7 @@ describe("uploading", () => {
   it("refuses bytes that aren't the file their address names, small or streamed", async () => {
     const before = await site.stored();
     const small = await site.upload(await png(), editor, { hash: "a".repeat(64) });
-    const streamed = await site.upload(padded(await fixture("clip.webm"), MEGABYTE), editor, { hash: "b".repeat(64) });
+    const streamed = await site.upload(padded(await fixture("clip.mp4"), MEGABYTE), editor, { hash: "b".repeat(64) });
 
     expect([small.status, streamed.status]).toEqual([400, 400]);
     expect(await site.stored()).toEqual(before);

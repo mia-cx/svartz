@@ -10,7 +10,7 @@ it("stores a file from a Node script with the site's bindings, and skips it on a
     // Longer than the part read to identify it, which a Worker streams and Node can't.
     const bytes = Buffer.concat([await readFile(new URL("./fixtures/clip.webm", import.meta.url)), Buffer.alloc(1024 * 1024)]);
     const send = () => storeUpload({ database: site.db, bucket: site.bucket }, {
-      hash: sha256(bytes), bytes: bytes.byteLength, body: new Blob([bytes]).stream(), uploader: "importer", limits: { video: 5 },
+      hash: sha256(bytes), bytes: bytes.byteLength, body: new Blob([bytes]).stream(), uploader: "importer", limits: { webm: 5 },
     });
 
     expect(await send()).toMatchObject({ created: true, media: { reference: `media:${sha256(bytes)}.webm` } });
@@ -26,7 +26,7 @@ it("refuses a file that isn't as long as the script says, which would slip past 
   try {
     const bytes = Buffer.concat([await readFile(new URL("./fixtures/clip.webm", import.meta.url)), Buffer.alloc(2 * 1024 * 1024)]);
     const send = (claimed: number) => storeUpload({ database: site.db, bucket: site.bucket }, {
-      hash: sha256(bytes), bytes: claimed, body: new Blob([bytes]).stream(), uploader: "importer", limits: { video: 1 },
+      hash: sha256(bytes), bytes: claimed, body: new Blob([bytes]).stream(), uploader: "importer", limits: { webm: 1 },
     });
 
     expect(await send(1000)).toMatchObject({ refused: "wrong_hash" });
@@ -59,7 +59,7 @@ it("refuses a file over its limit after reading only its start, from a script to
       },
     }, { highWaterMark: 0 });
 
-    const result = await storeUpload({ database: site.db, bucket: site.bucket }, { hash: "a".repeat(64), bytes: chunks * CHUNK, body, uploader: "importer", limits: { video: 1 } });
+    const result = await storeUpload({ database: site.db, bucket: site.bucket }, { hash: "a".repeat(64), bytes: chunks * CHUNK, body, uploader: "importer", limits: { webm: 1 } });
 
     expect(result).toMatchObject({ refused: "too_large" });
     // The 512 KiB it takes to tell what a file is.

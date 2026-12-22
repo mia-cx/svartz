@@ -203,7 +203,7 @@ describe("the config", () => {
     ["on a node target", () => build({}, [signIn, media(BUCKET)], "node"), /vault "wiki" deploys to node, but uploads are stored in Cloudflare R2/],
     ["without auth", () => build({}, [media(BUCKET)]), /vault "wiki" enables media without auth/],
     ["without a bucket", async () => media({} as MediaOptions), /bucket must name the R2 binding/],
-    ["with a kind that isn't one", async () => media({ ...BUCKET, limits: { editors: { gif: 5 } as never } }), /limits\.editors names "gif"; choose from image, video, file/],
+    ["with a kind that isn't one", async () => media({ ...BUCKET, limits: { editors: { gif: 5 } as never } }), /limits\.editors names "gif"; choose from image, video, webm, file/],
     ["with a limit of zero", async () => media({ ...BUCKET, limits: { editors: { video: 0 } } }), /limits\.editors\.video must be a number of megabytes above 0/],
   ])("fails the build %s", async (_case, run, error) => {
     await expect(run()).rejects.toThrow(error);

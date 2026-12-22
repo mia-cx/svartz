@@ -325,21 +325,50 @@ function blankItems(bytes: Uint8Array, meta: Box) {
 const FILE_BOXES = new Set(["ftyp", "styp", "meta", "moov", "mdat", "moof", "sidx", "mfra", "free", "skip"]);
 /** What a track may hold: picture, sound and subtitles. */
 const TRACKS = new Set(["vide", "soun", "auxv", "pict", "text", "sbtl", "subt"]);
+const PICTURES = new Set(["vide", "auxv", "pict"]);
 
-/** Blank a movie's notes about itself, such as where it was filmed. A track of anything but picture and sound can't be. */
-function blankNotes(bytes: Uint8Array, movie: Box) {
-  for (const box of boxesIn(bytes, movie.from, movie.to)) {
-    if (["udta", "meta", "uuid"].includes(box.type)) free(bytes, box);
-    else if (box.type === "trak" || box.type === "mdia") blankNotes(bytes, box);
+/** Boxes of a movie that hold others, down to the descriptions of what its tracks hold. */
+const MOVIE_PARTS = new Set(["trak", "mdia", "minf", "stbl", "traf"]);
+/** Headers of a movie, a track and its media, which start with when each was made and last changed. */
+const DATED = new Set(["mvhd", "tkhd", "mdhd"]);
+/** Where a picture's description names its encoder, which cameras name after themselves, and the space for it. */
+const ENCODER_NAME = { at: 42, length: 32 };
+
+/** Zero `length` bytes at `from`, all of them inside `box`. */
+function blank(bytes: Uint8Array, box: Box, from: number, length: number) {
+  if (from + length > box.to) return unclean("a video's header is cut off");
+  bytes.fill(0, from, from + length);
+}
+
+/**
+ * Blank a movie's notes about itself: where and when it was filmed, and the camera's name. A track of anything but
+ * picture and sound can't be. `track` is what the track around it holds.
+ */
+function blankNotes(bytes: Uint8Array, movie: Box, track?: string) {
+  const inside = boxesIn(bytes, movie.from, movie.to);
+  const handler = movie.type === "mdia" ? inside.find(({ type }) => type === "hdlr") : undefined;
+  if (handler) {
+    track = ascii(bytes, handler.from + 8, 4);
     // A track of data, such as the position second by second, has it among the picture's.
-    else if (box.type === "hdlr" && movie.type === "mdia" && !TRACKS.has(ascii(bytes, box.from + 8, 4))) unclean("a video holds a track of other data");
+    if (!TRACKS.has(track)) return unclean("a video holds a track of other data");
+  }
+  for (const box of inside) {
+    if (["udta", "meta", "uuid"].includes(box.type)) free(bytes, box);
+    else if (MOVIE_PARTS.has(box.type)) blankNotes(bytes, box, track);
+    // After a version and flags: two dates, of 64 bits each in version 1.
+    else if (DATED.has(box.type)) blank(bytes, box, box.from + 4, bytes[box.from] === 1 ? 16 : 8);
+    // After what kind of track it is: a name for people.
+    else if (box.type === "hdlr") bytes.fill(0, Math.min(box.from + 24, box.to), box.to);
+    else if (box.type === "stsd" && track !== undefined && PICTURES.has(track)) {
+      for (const entry of boxesIn(bytes, box.from + 8, box.to)) blank(bytes, entry, entry.from + ENCODER_NAME.at, ENCODER_NAME.length);
+    }
   }
 }
 
 function cleanBoxes(original: Uint8Array, avif: boolean): Uint8Array<ArrayBuffer> {
   const bytes = joined([original]);
   for (const box of boxesIn(bytes, 0, bytes.length)) {
-    if (box.type === "moov") blankNotes(bytes, box);
+    if (box.type === "moov" || box.type === "moof") blankNotes(bytes, box);
     else if (box.type === "meta" && avif) blankItems(bytes, box);
     else if (box.type === "meta" || box.type === "free" || box.type === "skip" || !FILE_BOXES.has(box.type)) free(bytes, box);
   }

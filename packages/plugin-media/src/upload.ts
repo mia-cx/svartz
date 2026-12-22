@@ -5,7 +5,7 @@
 import { MEDIA_TYPES, mediaReference } from "@svartz/plugins/media";
 import { identify } from "./identify";
 import type { KindLimits } from "./limits";
-import { MEGABYTE, notAllowed, tooLarge, UNSUPPORTED } from "./refusals";
+import { limitedAs, MEGABYTE, notAllowed, tooLarge, UNSUPPORTED } from "./refusals";
 import { abandonCopy, claimCopy, findFile, forgetDeletions, migrate, reserveCopy, type Copy, type Database, type StoredFile } from "./store";
 
 /** The slice of Cloudflare's `R2Bucket` the plugin uses. */
@@ -189,9 +189,10 @@ export async function storeUpload({ database, bucket }: MediaStorage, upload: Up
     const unsupported = () => refuse("unsupported_type", UNSUPPORTED);
     if (!identified) return unsupported();
     const { type, kind } = MEDIA_TYPES[identified.extension];
-    const limit = limits[kind];
-    if (!limit) return refuse("type_not_allowed", notAllowed(kind));
-    if (bytes > limit * MEGABYTE) return refuse("too_large", tooLarge(kind, limit));
+    const what = limitedAs(identified.extension);
+    const limit = limits[what];
+    if (!limit) return refuse("type_not_allowed", notAllowed(what));
+    if (bytes > limit * MEGABYTE) return refuse("too_large", tooLarge(what, limit));
     if (kind === "image" && !identified.size && !ended) {
       const more = await readUpTo(reader, Math.min(bytes, MEASURED_BYTES) - head.byteLength);
       head = concat([head, more.bytes]);

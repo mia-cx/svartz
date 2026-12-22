@@ -5,8 +5,9 @@
  * and takes its controls away. The page's own nodes stay, as the framework that made them still manages them.
  */
 import type { BrowserScriptContext } from "@svartz/core";
-import { MEDIA_TYPES, type MediaKind } from "@svartz/plugins/media";
+import { MEDIA_TYPES, type MediaExtension, type MediaKind } from "@svartz/plugins/media";
 import type { KindLimits } from "./limits";
+import { limitedAs } from "./refusals";
 import type { Media } from "./upload";
 import type { SendOptions } from "./uploader";
 
@@ -51,7 +52,9 @@ export function provides(options: BrowserOptions, context: BrowserScriptContext)
       if (!answer.ok) return undefined;
       const { limits } = await answer.json() as { limits: KindLimits };
       const types: Record<string, string[]> = {};
-      for (const { type, kind } of Object.values(MEDIA_TYPES)) if (limits[kind]) (types[kind] ??= []).push(type);
+      for (const [extension, { type, kind }] of Object.entries(MEDIA_TYPES)) {
+        if (limits[limitedAs(extension as MediaExtension)]) (types[kind] ??= []).push(type);
+      }
       if (Object.keys(types).length === 0) return undefined;
       return { types, send: async (file, sending) => (await import("./uploader")).send(root, limits, file, sending) };
     },

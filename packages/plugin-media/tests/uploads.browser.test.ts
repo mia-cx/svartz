@@ -22,7 +22,8 @@ const failure = (sending: Promise<unknown>) => sending.then(() => expect.unreach
 describe("a reader's uploads", () => {
   it("are offered for the kinds the account may send, and not to a guest or where the site has none", async () => {
     expect((await as("ada"))?.types).toEqual({ image: ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"] });
-    expect(Object.keys((await as("grace"))!.types)).toEqual(["image", "video", "file"]);
+    // WebM is a video too, but isn't cleaned, so a site turns it on by itself.
+    expect((await as("grace"))!.types).toMatchObject({ video: ["video/mp4"], file: ["application/pdf"] });
     expect(await as("guest")).toBeUndefined();
     expect(await provides({ mountPath: "/none" }, { base: "" }).uploads()).toBeUndefined();
   });

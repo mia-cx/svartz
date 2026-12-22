@@ -74,12 +74,12 @@ Uploads need HTTPS, or `localhost`. Without this plugin, or for a reader who may
 
 ### Location and camera data
 
-Before a file leaves the browser, the editor takes out what a camera or phone wrote into it: the GPS position, the camera and its owner, dates, comments, embedded previews, and the video in a motion photo. The picture isn't encoded again, so it loses no quality. What a browser needs to draw it stays: its colour profile, its transparency and animation, and which way up it goes.
+Before a file leaves the browser, the editor takes out what a camera or phone wrote into it: the GPS position, the camera and its owner, dates (when a video was filmed among them), comments, embedded previews, and the video in a motion photo. The picture isn't encoded again, so it loses no quality. What a browser needs to draw it stays: its colour profile, its transparency and animation, and which way up it goes.
 
 | Type | Cleaned |
 | --- | --- |
 | JPEG, PNG, GIF, WebP, AVIF, MP4 | Yes. Only parts known to belong to the picture stay, so data a new camera adds goes too. |
-| WebM, PDF | No. They are sent as they are. |
+| WebM, PDF | No. They are sent as they are. Nobody can upload WebM unless the site [turns it on](#limits). |
 
 A photo's HDR gain map goes as well, so it shows in standard brightness. A file whose parts can't be followed to the end, such as one cut short, or a video with a data track, is refused rather than sent with its data in it, and the message says to save it as a new JPEG or PNG. What the picture itself shows, such as a street sign, stays.
 
@@ -92,7 +92,8 @@ A file's type is read from its bytes. Its name and the `Content-Type` it was sen
 | Type | Kind | Served |
 | --- | --- | --- |
 | PNG, JPEG, GIF, WebP, AVIF | `image` | In the page |
-| MP4, WebM | `video` | In the page, by range, so players can seek |
+| MP4 | `video` | In the page, by range, so players can seek |
+| WebM | `video`, with a [limit of its own](#limits), `webm` | In the page, by range, so players can seek |
 | PDF | `file` | As a download |
 | SVG, HTML, everything else | | Refused |
 
@@ -116,7 +117,7 @@ media({
 });
 ```
 
-A kind a role doesn't list, it can't upload. An account gets the largest limit any of its roles gives, and an admin the largest any role has. Naming a role replaces that role's default and leaves the others. Create roles such as `editors` in [People & permissions](auth.md#people--permissions).
+A kind a role doesn't list, it can't upload. `video` is for MP4. WebM has its own key, `webm`, which no role has by default, because the editor sends a WebM with [its location and camera data](#location-and-camera-data) still in it. To allow it, add `webm: 50`. An account gets the largest limit any of its roles gives, and an admin the largest any role has. Naming a role replaces that role's default and leaves the others. Create roles such as `editors` in [People & permissions](auth.md#people--permissions).
 
 Cloudflare caps a request's body by plan, at 100 MB on Free and Pro, whatever the limits here say.
 
@@ -221,7 +222,7 @@ const result = await storeUpload({ database: env.SVARTZ_DB, bucket: env.MEDIA },
   bytes: file.byteLength,
   body: new Blob([file]).stream(),
   uploader: "<account id>",
-  limits: { image: 10, video: 50, file: 20 },
+  limits: { image: 10, video: 50, webm: 50, file: 20 },
 });
 if (result.refused) console.warn(result.refused, result.message);
 else console.log(result.media.reference, result.created ? "stored" : "already there");
