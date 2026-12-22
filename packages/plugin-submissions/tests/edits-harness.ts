@@ -149,10 +149,11 @@ export async function createEditsSite(env: Readonly<Record<string, unknown>> = {
    * What the fake GitHub answers and has been asked. `down` makes every request fail, as when GitHub is unreachable;
    * `user` is who signs in next; `committed` is the SHA the next commit gets; `opened` the number of the next pull
    * request a save opens. `pulls` are pull requests GitHub has, and `files` file contents by `<path>@<ref>`; `long`
-   * names those of them GraphQL gives only the start of.
+   * names those of them GraphQL gives only the start of, and `links` those that are symlinks, with the path each holds.
    */
   const github: FakeGitHub = {
     compare: new Map(), requests: [], down: false, user: "ada", committed: "", opened: 42, pulls: new Map(), files: new Map(), long: new Set(),
+    links: new Map(),
   };
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (input, init = {}) => {
@@ -437,18 +438,27 @@ export interface FakeGitHub {
   readonly pulls: Map<number, FakePull>;
   readonly files: Map<string, string>;
   readonly long: Set<string>;
+  readonly links: Map<string, string>;
 }
 
-/** GitHub's GraphQL answer to a query naming files as `<sha>:<path>` in its variables `f0`, `f1`…: each blob, or `null`. */
+/**
+ * GitHub's GraphQL answer to a query naming files by path in its variables `f0`, `f1`…, at commit `sha`: each one's mode
+ * and blob, a symlink's being the path it holds, or `null` with an error for one that isn't there.
+ */
 function readBlobs({ variables }: { variables: Record<string, string> }, github: FakeGitHub): Response {
-  const blobs = Object.entries(variables).filter(([name]) => /^f\d+$/.test(name)).map(([name, expression]) => {
-    const [ref, path] = expression.split(/:(.*)/s);
-    const file = `${path}@${ref}`;
-    const text = github.files.get(file);
+  const errors: unknown[] = [];
+  const entries = Object.entries(variables).filter(([name]) => /^f\d+$/.test(name)).map(([name, path]) => {
+    const file = `${path}@${variables.sha}`;
+    const link = github.links.get(file);
+    const text = link ?? github.files.get(file);
+    if (text === undefined) {
+      errors.push({ type: "NOT_FOUND", path: ["repository", "object", name], message: `Could not resolve file for path '${path}'.` });
+      return [name, null];
+    }
     const cut = github.long.has(file);
-    return [name, text === undefined ? null : { text: cut ? text.slice(0, 5) : text, byteSize: text.length, isTruncated: cut }];
+    return [name, { mode: link === undefined ? 0o100644 : 0o120000, object: { text: cut ? text.slice(0, 5) : text, byteSize: text.length, isTruncated: cut } }];
   });
-  return Response.json({ data: { repository: Object.fromEntries(blobs) } });
+  return Response.json({ data: { repository: { object: Object.fromEntries(entries) } }, ...errors.length > 0 && { errors } });
 }
 
 /** GitHub, as far as these tests reach it. */

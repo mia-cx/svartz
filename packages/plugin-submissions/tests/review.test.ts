@@ -186,6 +186,28 @@ describe("the Submissions panel", () => {
     expect(cost).toBeLessThan(50);
   });
 
+  // Proves a page that is a symlink is judged by the file it points to, which the build publishes, however many pages are
+  // read with it: one whose target claims a page the reviewer may not review can't be seen or merged.
+  it("judges a symlinked page by what it points to", async () => {
+    const site = await seeded();
+    await site.request("/wiki/_svartz/auth/people/grant/", {
+      method: "POST", headers: { cookie: site.sessions.ada, origin: ORIGIN },
+      body: new URLSearchParams({ "actor-type": "account", actor: "mod", permission: "submissions:reviews:write", scope: "vault:wiki", path: "setup", value: "deny" }),
+    });
+    const [link] = changing(site, 3);
+    site.github.links.set(`${link}@${guide.head}`, "../../notes/taking-setup.md");
+    // GitHub's REST API answers the file a symlink points to.
+    site.github.files.set(`${link}@${guide.head}`, "---\naliases: [setup]\n---\n");
+
+    const view = text(await site.page("mod", `${REVIEW_PANEL}${guide.number}/`));
+    const merge = await post(site, "mod", "merge", { pull: "43", head: guide.head });
+
+    expect(view).toContain("1 file you can't review");
+    expect(view).not.toContain("page-0");
+    expect(merge.status).toBe(403);
+    expect(await audited(site)).toEqual([]);
+  });
+
   // Proves a passing limit doesn't read as a refusal: files GitHub couldn't be asked for are counted as such, not as
   // ones the reviewer may not review, and they show once it answers.
   it("says when files couldn't be read, apart from ones the reviewer may not review", async () => {

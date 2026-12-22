@@ -178,6 +178,8 @@ export const MAX_FILE_BYTES = MAX_MARKDOWN_BYTES * 2;
 const CACHED_FILES = 64;
 /** Commits a worker remembers as on the content branch. */
 const CACHED_BRANCH_COMMITS = 1024;
+/** Git's modes for a file that is one, executable or not: a symlink's is another. */
+const REGULAR_FILE_MODES: ReadonlySet<unknown> = new Set([0o100644, 0o100755]);
 /** Files one GraphQL request reads. */
 const FILES_PER_REQUEST = 20;
 /** The longest list of a page's changes kept, in characters: D1 takes no value over 2 MB. */
@@ -450,25 +452,31 @@ export function commitReader(source: CommitSource, token = sourceToken(source)):
     }
 
     /**
-     * `paths` at commit `sha` through GitHub's GraphQL API, which reads many files in one request. Absent: a file it
-     * gives no whole text of, being too long for it or not UTF-8.
+     * `paths` at commit `sha` through GitHub's GraphQL API, which reads many files in one request. Absent, for REST to
+     * read: a file it gives no whole text of, being too long for it or not UTF-8; one that isn't there; and a symlink,
+     * whose text here is the path it points to, while the build and REST read the file at that path.
      */
     async function readTogether(paths: readonly string[], sha: string): Promise<Map<string, FileAt>> {
       const [owner, name] = repo.split("/");
-      const variables = Object.fromEntries(paths.map((path, index) => [`f${index}`, `${sha}:${repoPath(path)}`]));
+      const variables = Object.fromEntries(paths.map((path, index) => [`f${index}`, repoPath(path)]));
       const names = Object.keys(variables);
-      const query = `query($owner: String!, $name: String!, ${names.map((key) => `$${key}: String!`).join(", ")}) {
+      const query = `query($owner: String!, $name: String!, $sha: String!, ${names.map((key) => `$${key}: String!`).join(", ")}) {
         repository(owner: $owner, name: $name) {
-          ${names.map((key) => `${key}: object(expression: $${key}) { ... on Blob { text byteSize isTruncated } }`).join("\n")}
+          object(expression: $sha) {
+            ... on Commit {
+              ${names.map((key) => `${key}: file(path: $${key}) { mode object { ... on Blob { text byteSize isTruncated } } }`).join("\n")}
+            }
+          }
         }
       }`;
-      const answer = object(await (await ask("POST", "/graphql", { query, variables: { owner, name, ...variables } })).json().catch(() => undefined));
-      const blobs = object(object(answer?.data)?.repository);
-      // An error leaves its file `null`, as a missing file is: no telling them apart.
-      if (!blobs || list(answer?.errors).length > 0) throw new CommitsUnavailable("GitHub couldn't read the files");
+      const answer = object(await (await ask("POST", "/graphql", { query, variables: { owner, name, sha, ...variables } })).json().catch(() => undefined));
+      const entries = object(object(object(answer?.data)?.repository)?.object);
+      // A file that isn't there is an error of its own; any other says GitHub couldn't answer.
+      if (!entries || list(answer?.errors).some((error) => object(error)?.type !== "NOT_FOUND")) throw new CommitsUnavailable("GitHub couldn't read the files");
       return new Map(paths.flatMap((path, index): [string, FileAt][] => {
-        const blob = object(blobs[`f${index}`]);
-        if (!blob) return [[path, { kind: "missing" }]];
+        const entry = object(entries[`f${index}`]);
+        const blob = object(entry?.object);
+        if (!blob || !REGULAR_FILE_MODES.has(entry?.mode)) return [];
         if (Number(blob.byteSize) > MAX_FILE_BYTES) return [[path, { kind: "too-large" }]];
         const markdown = text(blob.text);
         return markdown === undefined || blob.isTruncated !== false ? [] : [[path, { kind: "file", markdown }]];
