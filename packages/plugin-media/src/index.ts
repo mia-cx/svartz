@@ -6,7 +6,7 @@
  * What the site knows about each file is in auth's accounts database, `SVARTZ_DB`.
  */
 import { fileURLToPath } from "node:url";
-import { definePlugin, getCompilerContributions, type NormalizedSvartzPlugin, type PluginContext, type SvartzPlugin } from "@svartz/core";
+import { definePlugin, getCompilerContributions, type NormalizedSvartzPlugin, type PluginContext, type SiteVaults, type SvartzPlugin } from "@svartz/core";
 import { mediaEmbeds, mediaNames } from "@svartz/plugins";
 import { MEDIA_TYPES, parseMediaReference, rehypeMedia } from "@svartz/plugins/media";
 import type { BrowserOptions } from "./browser";
@@ -47,7 +47,7 @@ function resolve(options: MediaOptions): MediaServerOptions {
   }
   const uploadsPerHour = options.uploadsPerHour ?? DEFAULT_UPLOADS_PER_HOUR;
   if (!Number.isSafeInteger(uploadsPerHour) || uploadsPerHour < 1) fail("uploadsPerHour must be a whole number above 0");
-  return { bucket: { env: bucket }, limits: { ...DEFAULT_LIMITS, ...options.limits }, uploadsPerHour };
+  return { bucket: { env: bucket }, buckets: [bucket], limits: { ...DEFAULT_LIMITS, ...options.limits }, uploadsPerHour };
 }
 
 /** Uploads need accounts, which need auth, and R2 and D1, which a node target lacks. */
@@ -80,16 +80,26 @@ function usesOf(ctx: PluginContext): MediaData["uses"] {
   return uses;
 }
 
+/** The bindings of every bucket the vaults that share `vault`'s app keep uploads in. A standalone vault is its own app. */
+function bucketsFor({ vault, vaults }: SiteVaults): string[] {
+  const app = vault.target.type === "host" ? vaults.filter(({ target }) => target.type === "host") : [vault];
+  return [...new Set(app.flatMap(({ plugins }) => {
+    const plugin = (plugins as readonly SvartzPlugin[]).find(({ id, disabled }) => id === MEDIA_PLUGIN_ID && !disabled);
+    return plugin?.server ? [(plugin.server.options as MediaServerOptions).bucket.env] : [];
+  }))];
+}
+
 /** The `media` plugin: its routes on the server, and in the build, the step that shows uploads where notes name them. */
-export function media(options: MediaOptions): NormalizedSvartzPlugin {
-  const serverOptions = resolve(options);
-  const plugin: NormalizedSvartzPlugin = definePlugin(() => ({
+export const media = (options: MediaOptions): NormalizedSvartzPlugin => mediaPlugin(resolve(options));
+
+function mediaPlugin(serverOptions: MediaServerOptions): NormalizedSvartzPlugin {
+  return definePlugin(() => ({
     id: MEDIA_PLUGIN_ID,
     server: { module: SERVER_MODULE, options: serverOptions },
     permissions: PERMISSIONS,
-    forVault({ vault }) {
-      checkVault(vault);
-      return plugin;
+    forVault(site) {
+      checkVault(site.vault);
+      return mediaPlugin({ ...serverOptions, buckets: bucketsFor(site) });
     },
     resolveLinks: {
       // Before core reads `![[…]]` as a note or an attachment, in the notes and in the sources other notes embed.
@@ -113,5 +123,4 @@ export function media(options: MediaOptions): NormalizedSvartzPlugin {
       },
     },
   }))();
-  return plugin;
 }

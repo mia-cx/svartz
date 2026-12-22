@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { auth } from "@svartz/auth";
 import { resolveConfig } from "@svartz/config";
-import { runStages, type PluginContext } from "@svartz/core";
+import { runStages, type PluginContext, type SvartzPlugin } from "@svartz/core";
 import { createCorePlugins } from "@svartz/plugins";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { media, type MediaOptions } from "../src/index";
@@ -146,6 +146,17 @@ describe("a note that names uploads", () => {
 });
 
 describe("the config", () => {
+  it("tells each vault of an app every bucket the app's vaults keep uploads in", async () => {
+    const root = await mkdtemp(join(tmpdir(), "svartz-media-"));
+    roots.push(root);
+    for (const id of ["wiki", "blog", "notes"]) await mkdir(join(root, id));
+    const vault = (id: string, env: string) => ({ id, path: id, mountPath: `/${id}`, target: { type: "host" }, plugins: [signIn, media({ bucket: { env } })] });
+    const { vaults } = await resolveConfig({ version: "1.0.0", vaults: [vault("wiki", "MEDIA"), vault("blog", "BLOG_MEDIA"), vault("notes", "MEDIA")] }, root);
+    const buckets = vaults.map(({ plugins }) => (plugins as SvartzPlugin[]).find(({ id }) => id === "media")!.server!.options);
+
+    expect(buckets).toMatchObject([{ buckets: ["MEDIA", "BLOG_MEDIA"] }, { buckets: ["MEDIA", "BLOG_MEDIA"] }, { buckets: ["MEDIA", "BLOG_MEDIA"] }]);
+  });
+
   it.each([
     ["on a node target", () => build({}, [signIn, media(BUCKET)], "node"), /vault "wiki" deploys to node, but uploads are stored in Cloudflare R2/],
     ["without auth", () => build({}, [media(BUCKET)]), /vault "wiki" enables media without auth/],

@@ -3,28 +3,24 @@
  *
  * One transaction marks the file removed, queues every bucket's copy for deletion and writes the audit entry. From then
  * on every vault answers 410 for it and refuses to store it, whatever R2 still holds. Deleting the bytes comes after
- * and may fail: {@link sweep} deletes what is left, whenever the site answers for uploads.
+ * and may fail, or be another Worker's to do: {@link sweep} deletes what is left, whenever a site answers for uploads.
  */
 import { auditIfChanged, type AuditEntry } from "@svartz/auth/server";
-import { fileName, type Bucket } from "./upload";
+import { bucketId, fileName, type Bucket } from "./upload";
 import { dueDeletions, findFiles, forgetDeletions, isDeletionDue, releaseCopies, type Database, type FileDetails } from "./store";
 
-/** Copies one sweep deletes; the next takes the rest. */
+/** Copies one sweep deletes from each bucket; the next takes the rest. */
 const SWEEP_SIZE = 100;
 
-/** The site's R2 buckets by their binding's name: a Worker's env. Anything else in it is never named by a copy. */
-export type Buckets = Readonly<Record<string, unknown>>;
-
 /**
- * Delete the copies due by `now` from whichever buckets hold them, the latest takedown's first. One in a bucket the
- * site no longer binds stays queued. Throws when a bucket refuses, after trying the others.
+ * Delete the copies due by `now` from `buckets`, the latest takedown's first. Each bucket has its own share, so one that
+ * keeps failing holds up no other, and what waits in a bucket out of reach is left to the Worker that binds it. Throws
+ * when a bucket refuses, after trying the others.
  */
-export async function sweep(database: Database, buckets: Buckets, now = Date.now()): Promise<void> {
-  const byBucket = new Map<string, string[]>();
-  for (const { key, bucket } of await dueDeletions(database, now, SWEEP_SIZE)) byBucket.set(bucket, [...byBucket.get(bucket) ?? [], key]);
-  const swept = await Promise.allSettled([...byBucket].map(async ([name, keys]) => {
-    const bucket = buckets[name] as Bucket | undefined;
-    if (!bucket) return;
+export async function sweep(database: Database, buckets: readonly Bucket[], now = Date.now()): Promise<void> {
+  const swept = await Promise.allSettled(buckets.map(async (bucket) => {
+    const keys = await dueDeletions(database, await bucketId(bucket), now, SWEEP_SIZE);
+    if (keys.length === 0) return;
     await bucket.delete(keys);
     await forgetDeletions(database, keys);
   }));
@@ -38,7 +34,7 @@ const entry = (actor: AuditEntry["actor"], verb: "remove" | "allow", file: FileD
  * Take the file `hash` down everywhere. Answers `pending` when a bucket still holds its bytes, which a later
  * {@link sweep} deletes, and `missing` for a file the site doesn't know. One taken down already stays as it is.
  */
-export async function takeDown(database: Database, buckets: Buckets, vault: string, hash: string, actor: AuditEntry["actor"]): Promise<"removed" | "pending" | "missing"> {
+export async function takeDown(database: Database, buckets: readonly Bucket[], vault: string, hash: string, actor: AuditEntry["actor"]): Promise<"removed" | "pending" | "missing"> {
   const file = (await findFiles(database, [hash])).get(hash);
   if (!file) return "missing";
   await database.batch([

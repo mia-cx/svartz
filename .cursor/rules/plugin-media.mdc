@@ -8,7 +8,7 @@ alwaysApply: false
 
 - Serve an upload `private, no-cache` with an `ETag`, never `immutable` or `public`. SvelteKit 2's Cloudflare adapter puts any response without `private`, `no-cache` or `no-store` into the edge cache and answers from it before the Worker's routes run, where no takedown reaches.
 - D1 decides whether a file is served, not R2. `media_files` has one row per file for the whole site; a takedown sets its `removed_at`, and the row stays, so the address answers 410 and the hash stays refused. Allowing the file again deletes the row.
-- Every upload writes under a key no other upload ever uses. A key is always in exactly one table: `media_copies`, the one copy its bucket serves, or `media_deletions`, where it starts, before a byte is written. It moves only in the transaction of whatever moves it (`claimCopy`, `releaseCopies`). Never derive a key from the file, reuse one, or delete one that isn't queued: that is what keeps these orders safe, each with a test in `takedown.test.ts`:
+- Every upload writes under a key no other upload ever uses. A key is always in exactly one table: `media_copies`, the one copy its bucket serves, or `media_deletions`, where it starts, before a byte is written. It moves only in the transaction of whatever moves it (`claimCopy`, `releaseCopies`). A claim that replaces a copy queues the one it replaces. Never derive a key from the file, reuse one, or delete one that isn't queued: that is what keeps these orders safe, each with a test in `takedown.test.ts`:
   - takedown before an upload commits: the commit refuses, and the upload deletes its own key;
   - takedown and allow before it commits: it commits, and its own bytes are served;
   - takedown, allow and another upload before it commits: it loses, and deletes only its own key, however late;
@@ -16,7 +16,7 @@ alwaysApply: false
   - two uploads at once: one key is claimed, the other deletes itself;
   - a bucket without a copy: 404 for GET, HEAD and a conditional request alike, whatever other buckets have;
   - a failed delete, or a Worker that dies after writing: the key is still queued, and `sweep` gets it.
-- Host vaults may bind separate buckets. A bucket goes by its binding's name, which vaults that share it share, and a sweep reaches every bucket in the Worker's env.
+- Workers that share the accounts database may bind different buckets under one name, so never identify a bucket by its binding: `bucketId` reads the random id each bucket holds itself (`svartz-bucket-id`). A sweep takes its limit per bucket and only from buckets this app binds (`buckets`, which `forVault` collects), so neither an unreachable bucket nor a failing one holds up another. Tests for it run two Workers on one D1 (`fetchSecond` in `tests/harness.ts`).
 - A removed image is a 410 whose body is an SVG that says so, because browsers draw an image answer whatever its status: no script, and it reaches every page, field and preview. Give that SVG no `viewBox` or size, or it overrides the space the page kept. A player can't draw it, so `browser.ts` makes it the video's poster.
 - Add a type only to `MEDIA_TYPES` in `@svartz/plugins/media` and `identify.ts` together, and only one no browser runs as a script. Uploads share the site's origin, so SVG, HTML and XML stay refused.
 - The bytes in `identify.ts` are hostile: read through `DataView`, move forward on every loop, and never repeat work a file can ask for thousands of times.

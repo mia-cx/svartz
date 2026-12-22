@@ -31,8 +31,8 @@ export interface StoredFile {
   readonly size?: MediaReference["size"];
   /** Whether it was taken down: its address then answers 410, and the same file can't be uploaded again. */
   readonly removed: boolean;
-  /** The key of the copy this vault's bucket serves; missing when that bucket has none. */
-  readonly key?: string;
+  /** The key of the copy each bucket serves, by the bucket's id. */
+  readonly copies: ReadonlyMap<string, string>;
 }
 
 const MIGRATIONS_TABLE = "media_migrations";
@@ -63,7 +63,8 @@ const MIGRATIONS: readonly (readonly string[])[] = [
     )`,
   ],
   [
-    // The copy of each file each bucket serves. A bucket goes by its binding's name, which vaults that share it share.
+    // The copy of each file each bucket serves. A bucket goes by the id it holds itself (`bucketId`), since Workers that
+    // share these tables may bind different buckets under one name.
     `CREATE TABLE IF NOT EXISTS media_copies (
       bucket TEXT NOT NULL,
       hash TEXT NOT NULL,
@@ -77,7 +78,7 @@ const MIGRATIONS: readonly (readonly string[])[] = [
       hash TEXT NOT NULL,
       due_at INTEGER NOT NULL
     )`,
-    `CREATE INDEX IF NOT EXISTS media_deletions_due ON media_deletions (due_at)`,
+    `CREATE INDEX IF NOT EXISTS media_deletions_due ON media_deletions (bucket, due_at)`,
     `CREATE INDEX IF NOT EXISTS media_deletions_by_hash ON media_deletions (hash)`,
   ],
 ];
@@ -131,18 +132,21 @@ export async function spendUpload(db: Database, account: string, limit: number):
   return spent!.results.length > 0 ? undefined : Math.ceil((windowStart + HOUR_MS - now) / MS_PER_SECOND);
 }
 
-/** The file with this SHA-256, taken down or not, with the copy the bucket bound as `bucket` serves. */
-export async function findFile(db: Database, hash: string, bucket: string): Promise<StoredFile | undefined> {
-  const { results: [row] } = await db.prepare(`SELECT extension, bytes, width, height, removed_at, c.key FROM media_files f
-      LEFT JOIN media_copies c ON c.hash = f.hash AND c.bucket = ?2 WHERE f.hash = ?1`).bind(hash, bucket)
-    .all<{ extension: MediaExtension; bytes: number; width: number | null; height: number | null; removed_at: string | null; key: string | null }>();
+/** The file with this SHA-256, taken down or not. */
+export async function findFile(db: Database, hash: string): Promise<StoredFile | undefined> {
+  const { results: [row] } = await db.prepare(`SELECT extension, bytes, width, height, removed_at,
+      (SELECT json_group_object(bucket, key) FROM media_copies c WHERE c.hash = f.hash) AS copies FROM media_files f WHERE hash = ?`).bind(hash)
+    .all<{ extension: MediaExtension; bytes: number; width: number | null; height: number | null; removed_at: string | null; copies: string }>();
   if (!row) return undefined;
-  const { extension, bytes, width, height, removed_at, key } = row;
-  return { hash, extension, bytes, ...width !== null && height !== null && { size: { width, height } }, removed: removed_at !== null, ...key !== null && { key } };
+  const { extension, bytes, width, height, removed_at, copies } = row;
+  return {
+    hash, extension, bytes, ...width !== null && height !== null && { size: { width, height } }, removed: removed_at !== null,
+    copies: new Map(Object.entries(JSON.parse(copies) as Record<string, string>)),
+  };
 }
 
 /** What a moderator is told about a file. */
-export interface FileDetails extends Omit<StoredFile, "key" | "size"> {
+export interface FileDetails extends Omit<StoredFile, "copies" | "size"> {
   /** The id of the account that uploaded it. */
   readonly uploader: string;
   /** Whether it was taken down but some bucket still holds its bytes. */
@@ -164,6 +168,7 @@ export async function findFiles(db: Database, hashes: readonly string[]): Promis
 /** A copy an upload is about to write, or has. */
 export interface Copy {
   readonly key: string;
+  /** The id of the bucket it's in. */
   readonly bucket: string;
   readonly hash: string;
 }
@@ -178,17 +183,21 @@ export async function reserveCopy(db: Database, { key, bucket, hash }: Copy): Pr
 
 /**
  * Make `copy`, whose bytes are in R2, the one its bucket serves `file` from. It fails, answering `undefined`, when the
- * file is taken down, or the bucket already serves another copy than `lost`, the one found missing from it. Otherwise
- * answers whether the site first learned of the file by this.
+ * file is taken down, or the bucket already serves another copy than `lost`, the one found missing from it, which it
+ * then replaces and queues for deletion. Otherwise answers whether the site first learned of the file by this.
  */
-export async function claimCopy(db: Database, copy: Copy, file: Omit<StoredFile, "removed" | "key" | "hash">, uploader: string, lost: string | undefined): Promise<{ created: boolean } | undefined> {
+export async function claimCopy(db: Database, copy: Copy, file: Omit<StoredFile, "removed" | "copies" | "hash">, uploader: string, lost: string | undefined): Promise<{ created: boolean } | undefined> {
   const reserved = "EXISTS (SELECT 1 FROM media_deletions WHERE key = ?1)";
-  const [added, claimed] = await db.batch([
+  const claimable = `${reserved} AND EXISTS (SELECT 1 FROM media_files WHERE hash = ?3 AND removed_at IS NULL)`;
+  const [added, , claimed] = await db.batch([
     db.prepare(`INSERT INTO media_files (hash, extension, bytes, width, height, uploader_id, created_at)
       SELECT ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE ${reserved} ON CONFLICT (hash) DO NOTHING RETURNING hash`)
       .bind(copy.key, copy.hash, file.extension, file.bytes, file.size?.width ?? null, file.size?.height ?? null, uploader, new Date().toISOString()),
-    db.prepare(`INSERT INTO media_copies (bucket, hash, key)
-      SELECT ?2, ?3, ?1 WHERE ${reserved} AND EXISTS (SELECT 1 FROM media_files WHERE hash = ?3 AND removed_at IS NULL)
+    // On the same terms as the claim below, which takes this key's place.
+    db.prepare(`INSERT INTO media_deletions (key, bucket, hash, due_at)
+      SELECT key, bucket, hash, ?5 FROM media_copies WHERE bucket = ?2 AND hash = ?3 AND key = ?4 AND ${claimable}`)
+      .bind(copy.key, copy.bucket, copy.hash, lost ?? null, Date.now()),
+    db.prepare(`INSERT INTO media_copies (bucket, hash, key) SELECT ?2, ?3, ?1 WHERE ${claimable}
       ON CONFLICT (bucket, hash) DO UPDATE SET key = excluded.key WHERE key = ?4 RETURNING key`)
       .bind(copy.key, copy.bucket, copy.hash, lost ?? null),
     db.prepare("DELETE FROM media_deletions WHERE key = ?1 AND EXISTS (SELECT 1 FROM media_copies WHERE key = ?1)").bind(copy.key),
@@ -201,10 +210,10 @@ export async function abandonCopy(db: Database, { key, bucket, hash }: Copy): Pr
   await db.prepare("INSERT OR REPLACE INTO media_deletions (key, bucket, hash, due_at) VALUES (?, ?, ?, ?)").bind(key, bucket, hash, Date.now()).run();
 }
 
-/** Up to `limit` copies due to be deleted by `now`, the latest first. */
-export async function dueDeletions(db: Database, now: number, limit: number): Promise<Copy[]> {
-  const { results } = await db.prepare("SELECT key, bucket, hash FROM media_deletions WHERE due_at <= ? ORDER BY due_at DESC LIMIT ?").bind(now, limit).all<Copy>();
-  return results;
+/** The keys of up to `limit` copies in bucket `bucket` due to be deleted by `now`, the latest first. */
+export async function dueDeletions(db: Database, bucket: string, now: number, limit: number): Promise<string[]> {
+  const { results } = await db.prepare("SELECT key FROM media_deletions WHERE bucket = ? AND due_at <= ? ORDER BY due_at DESC LIMIT ?").bind(bucket, now, limit).all<{ key: string }>();
+  return results.map(({ key }) => key);
 }
 
 /** Whether a copy of the file with this hash is still to be deleted. */

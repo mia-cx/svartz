@@ -31,7 +31,9 @@ Create the bucket with `wrangler r2 bucket create wiki-media`. Keep it private: 
 
 The vault needs `auth` with the [accounts database](auth.md#the-accounts-database) bound as `SVARTZ_DB`, and a Cloudflare target. The build fails, naming the vault, without `auth` or on a `node` target; without either binding, requests answer 503 and name the one that's missing. The plugin creates its tables in the accounts database on first use, all starting with `media_`.
 
-A file is recorded once for the whole site, so taking it down reaches every vault that shares the accounts database. Host vaults can share one bucket. With a bucket each, bound under different names, a file has to be uploaded to every vault that shows it.
+A file is recorded once in the accounts database, so taking it down reaches every vault that shares it, in one app or several. Vaults can share a bucket or have one each, whatever their bindings are called. With a bucket each, a file has to be uploaded to every vault that shows it.
+
+The plugin writes one small object of its own to each bucket, `svartz-bucket-id`, which is how the database tells buckets apart. Leave it there: without it the bucket counts as a new one, and its files answer 404 until they're uploaded again. Copying a whole bucket to a new one takes it along, so the files keep working there.
 
 | Option | Value |
 | --- | --- |
@@ -110,7 +112,7 @@ With [`@svartz/plugin-moderation`](moderation.md) on the vault, readers report a
 - Uploading the same file is refused. Changing a single byte makes another file, so this stops a repeat, not a determined person.
 - The audit log has `media:file:remove` on `media:<hash>.<extension>`, with no picture and no link to one.
 
-The database is changed first, in one transaction with the audit entry, and then the bytes are deleted from every bucket the site binds. When that fails, the takedown stands and the report says the stored copy is still being deleted. The site tries again on requests for uploads, at most once a minute, and whenever the removed file itself is asked for. Until then the copy sits in a private bucket that nothing serves.
+The database is changed first, in one transaction with the audit entry, and then the bytes are deleted from every bucket the app's vaults keep uploads in. Another Worker that shares the accounts database deletes the copies in its own buckets, the next time it answers for uploads. When that fails, the takedown stands and the report says the stored copy is still being deleted. The site tries again on requests for uploads, at most once a minute, and whenever the removed file itself is asked for. Until then the copy sits in a private bucket that nothing serves.
 
 A takedown can't be undone, since the bytes are gone. **Allow image again** on the report, open or closed, lifts the refusal: the file can be uploaded again, and its address answers 404 until it is. A vault with a bucket of its own shows it once it's uploaded there. The audit log records it as `media:file:allow`.
 
@@ -171,7 +173,7 @@ import { getPlatformProxy } from "wrangler";
 
 const { env, dispose } = await getPlatformProxy({ configPath: "wrangler.json" });
 const file = await readFile("mural.png");
-const result = await storeUpload({ database: env.SVARTZ_DB, bucket: env.MEDIA, bucketName: "MEDIA" }, {
+const result = await storeUpload({ database: env.SVARTZ_DB, bucket: env.MEDIA }, {
   hash: createHash("sha256").update(file).digest("hex"),
   bytes: file.byteLength,
   body: new Blob([file]).stream(),
@@ -183,4 +185,4 @@ else console.log(result.media.reference, result.created ? "stored" : "already th
 await dispose();
 ```
 
-`bucketName` is the binding's name in the site's config, which is how the site knows where the file is. The bindings are local unless the Wrangler config marks them `remote: true`.
+The bindings are local unless the Wrangler config marks them `remote: true`.

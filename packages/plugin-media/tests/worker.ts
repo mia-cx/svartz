@@ -18,7 +18,7 @@ const vault = (id: string, bucket: string) => createServerHandle({
       load: () => import("@svartz/auth/server"),
       options: { providers: { github: { clientId: "fake-client-id", clientSecret: { env: "PRIVATE_GITHUB_SECRET" } } }, permissions: PERMISSIONS },
     },
-    { id: "media", load: () => import("../src/server"), options: { bucket: { env: bucket }, limits: DEFAULT_LIMITS, uploadsPerHour: 20 } satisfies MediaServerOptions },
+    { id: "media", load: () => import("../src/server"), options: { bucket: { env: bucket }, buckets: ["MEDIA", "BLOG_MEDIA"], limits: DEFAULT_LIMITS, uploadsPerHour: 60 } satisfies MediaServerOptions },
   ],
 }, { privateEnv: {}, building: false, dev: false });
 const wiki = vault("wiki", "MEDIA");

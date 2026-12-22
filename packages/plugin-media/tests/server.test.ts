@@ -130,9 +130,9 @@ describe("uploading", () => {
     const flood = await site.signIn("flood");
     const bytes = await png();
 
-    const answers = await Promise.all(Array.from({ length: 25 }, () => site.upload(bytes, flood)));
+    const answers = await Promise.all(Array.from({ length: 65 }, () => site.upload(bytes, flood)));
 
-    // The harness allows 20.
+    // The harness allows 60.
     expect(answers.filter(({ status }) => status === 429)).toHaveLength(5);
   });
 });
@@ -201,7 +201,7 @@ describe("serving", () => {
 
 it("says which binding is missing", async () => {
   const { default: mediaServer } = await import("../src/server");
-  const { handle } = mediaServer({ bucket: { env: "MEDIA" }, limits: {}, uploadsPerHour: 1 }, undefined) as { handle: (request: Request, context: unknown) => Promise<Response> };
+  const { handle } = mediaServer({ bucket: { env: "MEDIA" }, buckets: ["MEDIA"], limits: {}, uploadsPerHour: 1 }, undefined) as { handle: (request: Request, context: unknown) => Promise<Response> };
   const answer = await handle(new Request(`${ORIGIN}${MEDIA}/${"0".repeat(64)}.png/`), { env: { SVARTZ_DB: site.db }, base: MEDIA, vault: { id: "wiki" } });
 
   expect(answer.status).toBe(503);

@@ -9,19 +9,55 @@ import { abandonCopy, claimCopy, findFile, forgetDeletions, migrate, reserveCopy
 
 /** The slice of Cloudflare's `R2Bucket` the plugin uses. */
 export interface Bucket {
-  put(key: string, value: ReadableStream | Uint8Array, options: { readonly sha256: string; readonly httpMetadata: { readonly contentType: string } }): Promise<unknown>;
+  put(key: string, value: ReadableStream | Uint8Array | string, options: {
+    readonly sha256?: string;
+    readonly httpMetadata?: { readonly contentType: string };
+    readonly onlyIf?: { readonly etagDoesNotMatch: string };
+  }): Promise<unknown>;
   get(key: string, options: { readonly range?: { readonly offset: number; readonly length: number } }): Promise<{ readonly body: ReadableStream } | null>;
   /** The object without its bytes, or `null` when there is none. */
   head(key: string): Promise<unknown>;
   delete(keys: string | string[]): Promise<void>;
 }
 
+/** The object that holds a bucket's id. No file's key can be this: they start with a hash. */
+const ID_KEY = "svartz-bucket-id";
+
+const ids = new WeakMap<Bucket, Promise<string>>();
+
+/**
+ * What the database calls `bucket`: a random id the bucket holds itself, written the first time anyone asks and read
+ * once per isolate. A binding's name won't do, since Workers that share the database may each bind their own bucket as
+ * `MEDIA`, and a name in the config could be copied from one site to another without anyone noticing.
+ */
+export function bucketId(bucket: Bucket): Promise<string> {
+  let id = ids.get(bucket);
+  if (!id) {
+    id = readId(bucket);
+    id.catch(() => ids.delete(bucket));
+    ids.set(bucket, id);
+  }
+  return id;
+}
+
+async function readId(bucket: Bucket): Promise<string> {
+  const read = async () => {
+    const object = await bucket.get(ID_KEY, {});
+    return object ? new Response(object.body).text() : undefined;
+  };
+  const known = await read();
+  if (known) return known;
+  // Only the first of several Workers doing this at once gets to write; all of them then read what it wrote.
+  await bucket.put(ID_KEY, crypto.randomUUID(), { onlyIf: { etagDoesNotMatch: "*" } });
+  const id = await read();
+  if (!id) throw new Error(`[media] the bucket doesn't keep its ${ID_KEY} object`);
+  return id;
+}
+
 /** Where files go: the accounts database and the R2 bucket, as a Worker's bindings or Wrangler's `getPlatformProxy()` give them. */
 export interface MediaStorage {
   readonly database: Database;
   readonly bucket: Bucket;
-  /** The name `bucket` is bound as, such as `MEDIA`, which tells the site's buckets apart. */
-  readonly bucketName: string;
 }
 
 /** A file to store. */
@@ -76,7 +112,7 @@ const PLURALS = { image: "images", video: "videos", file: "PDFs" } as const sati
 
 export const fileName = ({ hash, extension }: Pick<StoredFile, "hash" | "extension">): string => `${hash}.${extension}`;
 
-function mediaOf(file: Omit<StoredFile, "removed" | "key">): Media {
+function mediaOf(file: Omit<StoredFile, "removed" | "copies">): Media {
   const name = fileName(file);
   return { reference: mediaReference({ name, size: file.size }), name, type: MEDIA_TYPES[file.extension].type, bytes: file.bytes, ...file.size };
 }
@@ -134,16 +170,18 @@ async function putStream(FixedLengthStream: FixedLength, put: (body: ReadableStr
  * bytes go to R2 under a key of this upload's own, queued for deletion until D1 says the file is served from it, so one
  * that fails, dies or loses to a takedown or another upload leaves nothing behind and touches nobody else's.
  */
-export async function storeUpload({ database, bucket, bucketName }: MediaStorage, upload: Upload): Promise<UploadResult> {
+export async function storeUpload({ database, bucket }: MediaStorage, upload: Upload): Promise<UploadResult> {
   await migrate(database);
   const { hash, bytes, limits } = upload;
   const takenDown = () => refuse("removed", "This file was removed from the site and can't be uploaded again.");
   const reader = upload.body.getReader();
   try {
-    const known = await findFile(database, hash, bucketName);
+    const known = await findFile(database, hash);
     if (known?.removed) return takenDown();
+    const id = await bucketId(bucket);
+    const held = known?.copies.get(id);
     // Another bucket's copy isn't this one's, and a bucket can lose an object: then store it as if it were new.
-    if (known?.key && await bucket.head(known.key)) return { media: mediaOf(known), created: false };
+    if (known && held && await bucket.head(held)) return { media: mediaOf(known), created: false };
 
     // Node, under `svartz dev` or in a script, can't stream to R2, so there the whole file is read, and a byte more
     // would show it's longer than it claims.
@@ -161,7 +199,7 @@ export async function storeUpload({ database, bucket, bucketName }: MediaStorage
     if (!Streaming && head.byteLength !== bytes) return mismatch();
 
     const file = { hash, bytes, ...identified };
-    const copy: Copy = { key: `${fileName(file)}/${crypto.randomUUID()}`, bucket: bucketName, hash };
+    const copy: Copy = { key: `${fileName(file)}/${crypto.randomUUID()}`, bucket: id, hash };
     const put = (body: ReadableStream | Uint8Array) => bucket.put(copy.key, body, { sha256: hash, httpMetadata: { contentType: type } });
     /** Delete what this upload wrote. When that fails, its place in the queue sees to it. */
     const discard = async () => {
@@ -177,11 +215,11 @@ export async function storeUpload({ database, bucket, bucketName }: MediaStorage
       throw error;
     }
 
-    const claimed = await claimCopy(database, copy, file, upload.uploader, known?.key);
+    const claimed = await claimCopy(database, copy, file, upload.uploader, held);
     if (claimed) return { media: mediaOf(file), created: claimed.created };
     // Taken down, or stored by someone else, while these bytes were on their way.
     await discard();
-    return (await findFile(database, hash, bucketName))?.key ? { media: mediaOf(file), created: false } : takenDown();
+    return (await findFile(database, hash))?.copies.has(id) ? { media: mediaOf(file), created: false } : takenDown();
   } finally {
     // Tells the sender to stop when the file was settled before its end.
     await reader.cancel().catch(() => undefined);

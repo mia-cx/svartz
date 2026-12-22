@@ -41,7 +41,10 @@ export interface MediaOptions {
 }
 
 /** What the server module receives: the options with every default filled in. */
-export type MediaServerOptions = Required<MediaOptions>;
+export interface MediaServerOptions extends Required<MediaOptions> {
+  /** The bindings of every bucket the vaults of this app keep uploads in, which a takedown clears together. */
+  readonly buckets: readonly string[];
+}
 
 /** What the build tells the server: the slugs of the pages that show each file, unpublished and protected ones left out. */
 export interface MediaData {
@@ -87,8 +90,11 @@ async function storageFor({ env }: ServerContext, { bucket: { env: name } }: Med
   const bucket = env[name] as Bucket | undefined;
   if (!bucket) return failure(503, "misconfigured", `Bind an R2 bucket as ${name}.`);
   await migrate(database);
-  return { database, bucket, bucketName: name };
+  return { database, bucket };
 }
+
+/** The buckets this app's vaults keep uploads in, as far as they're bound. */
+const bucketsOf = ({ env }: ServerContext, { buckets }: MediaServerOptions): Bucket[] => buckets.flatMap((name) => (env[name] as Bucket | undefined) ?? []);
 
 /** The signed-in account behind a write from this site that holds `permission` on the vault, or the refusal. `act` ends "can't …". */
 async function writer(request: Request, context: ServerContext, options: MediaServerOptions, permission: typeof WRITE_UPLOADS | typeof DELETE_UPLOADS, act: string): Promise<{ account: Account; storage: MediaStorage } | Response> {
@@ -131,7 +137,7 @@ async function moderate(request: Request, context: ServerContext, options: Media
   const to = (field: string) => sameSitePath(String(form?.get(field) ?? ""), url);
   const file = parseMediaName(name);
   const result = file ? await (verb === "remove"
-    ? takeDown(storage.database, context.env, context.vault.id, file.hash, account)
+    ? takeDown(storage.database, bucketsOf(context, options), context.vault.id, file.hash, account)
     : allow(storage.database, context.vault.id, file.hash, account)) : "missing";
   if (result === "missing") return failure(404, "not_found", "The site has no such file.");
   const home = `${context.base.slice(0, -"/_svartz/media".length)}/`;
@@ -149,7 +155,7 @@ const mediaServer: ServerModuleFactory<MediaServerOptions, MediaData | undefined
   const sweepLater = (context: ServerContext, storage: MediaStorage, now = false) => {
     if (!now && Date.now() - lastSweep < SWEEP_INTERVAL_MS) return;
     lastSweep = Date.now();
-    context.waitUntil(sweep(storage.database, context.env));
+    context.waitUntil(sweep(storage.database, bucketsOf(context, options)));
   };
 
   const provides: MediaProvides = {
