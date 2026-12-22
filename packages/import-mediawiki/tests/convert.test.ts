@@ -55,6 +55,11 @@ const CASES: Record<string, { html: string; markdown: string }> = {
     html: `<p>A${reference("1")} b${reference("2")}</p>${references(["1", '<a href="https://a.example/">Statement</a>'], ["2", '<a href="https://b.example/">Statement</a>'])}`,
     markdown: "A[^1] b[^2]\n\n[^1]: [Statement](https://a.example/)\n\n[^2]: [Statement](https://b.example/)\n",
   },
+  "footnotes that only play different sounds stay apart": {
+    html: `<p>A${reference("1")} b${reference("2")}</p>${references(...["1", "2"].map((id): [string, string] =>
+      [id, `<span typeof="mw:File"><audio controls=""><source src="//files.example/${id}.ogg"></audio></span>`]))}`,
+    markdown: 'A[^1] b[^2]\n\n[^1]: <audio src="https://files.example/1.ogg" controls></audio>\n\n[^2]: <audio src="https://files.example/2.ogg" controls></audio>\n',
+  },
   "a footnote marked up as newer Parsoid does": {
     html: `<p>A${reference("1")}</p>${references(["1", "Why"]).replace('"reference-text"', '"mw-reference-text"')}`,
     markdown: "A[^1]\n\n[^1]: Why\n",

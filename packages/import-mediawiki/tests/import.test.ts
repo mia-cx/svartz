@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -94,8 +94,8 @@ describe("the mapping file", () => {
     expect(result).toMatchObject({ written: 2, held: 1, skipped: 1 });
     expect((await readdir(vault)).sort()).toEqual(["Import report.md", "Plain.md", "Source licence.md", "index.md"]);
     expect(wiki.requests.map((request) => request.path)).not.toContain("/rest.php/v1/revision/2/html");
-    expect(await note("index")).toContain("[[Secret file|a file]]");
-    expect(await note("Import report")).toMatch(/## Held\n\n.+\n\n- Secret file\n/);
+    expect(await note("index")).toMatch(/\n\na file\n$/);
+    expect(await note("Import report")).toMatch(/## Held\n\n.+\n\n- Secret file, linked from \[\[index\]\]\n/);
   });
 
   it.each([
@@ -197,6 +197,37 @@ describe("files", () => {
     expect(await readFile(result!.report, "utf8")).toMatch(/## Not imported\n\n.+\n\n- Guide\/Start: /);
   });
 
+  it.each([".mdx", ".svx"])("knows an imported note again when it was renamed to %s", async (ending) => {
+    const wiki = await smallWiki({ articles: { One: "<p>1</p>" } });
+    const vault = await temporaryFolder();
+    await run(wiki.address, { vault });
+    await rename(path.join(vault, "One.md"), path.join(vault, `One${ending}`));
+    expect((await run(wiki.address, { vault })).result).toMatchObject({ written: 0, existing: 1 });
+  });
+
+  it("keeps its own notes' numbered names from articles, and finds them again when the first name is free", async () => {
+    const wiki = await smallWiki({ articles: { One: "<p>1</p>", "Source licence (2)": "<p>Theirs</p>" } });
+    const vault = await temporaryFolder();
+    for (const name of ["Import report", "Source licence"]) await writeFile(path.join(vault, `${name}.md`), "Ours\n");
+    await run(wiki.address, { vault, only: ["One"] });
+    for (const name of ["Import report", "Source licence"]) await rm(path.join(vault, `${name}.md`));
+    expect((await run(wiki.address, { vault })).result).toMatchObject({ written: 1, nameTaken: 0 });
+    expect((await readdir(vault)).sort()).toEqual([
+      "Import report (2).md", "One.md", "Source licence (2) (2).md", "Source licence (2).md",
+    ]);
+  });
+
+  it("links no tag whose only article couldn't be written", async () => {
+    const category = '<a rel="mw:WikiLink" href="./Category:Rare">Rare</a>';
+    const wiki = await smallWiki({ articles: {
+      "Blocked/Rare one": '<p>1</p><link rel="mw:PageProp/Category" href="./Category:Rare">', Home: `<p>${category}</p>`,
+    } });
+    const vault = await temporaryFolder();
+    await writeFile(path.join(vault, "Blocked"), "");
+    expect((await run(wiki.address, { vault })).result).toMatchObject({ written: 1, failed: 1 });
+    expect(await readFile(path.join(vault, "index.md"), "utf8")).toContain("[Rare](https://small.example/wiki/Category:Rare)");
+  });
+
   it("gives every article a name of its own that a file can have, and keeps the old name working", async () => {
     const wiki = await smallWiki({
       articles: {
@@ -210,7 +241,7 @@ describe("files", () => {
       "Tools", "Tools/Index (article).md", "What-.md",
     ]);
     expect(await note("What-")).toBe(
-      '---\ntitle: "What?"\naliases:\n  - "What?"\nimported-from: "https://small.example/wiki/What%3F"\n---\n\n1\n',
+      '---\ntitle: "What?"\naliases:\n  - "What?"\nimported-from: "https://small.example/index.php?curid=1&oldid=1"\n---\n\n1\n',
     );
     expect(await note("Links")).toContain("\n[[Abc (2)|x]] [[What-|y]]\n");
   });

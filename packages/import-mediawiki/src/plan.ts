@@ -1,7 +1,8 @@
 /** Decides, before any article is read, which note each one becomes, so every link can be written the first time. */
 import { pathRoute } from "@svartz/plugins/routes";
-import { articleAddress, type Redirect, type Wiki, type WikiContents, type WikiPage } from "./client";
-import type { Mapping } from "./mapping";
+import type { Redirect, Wiki, WikiContents, WikiPage } from "./client";
+import type { ResolvedMapping } from "./mapping";
+import type { ImportedNotes } from "./notes";
 
 export const REPORT_NOTE = "Import report";
 export const LICENCE_NOTE = "Source licence";
@@ -12,6 +13,8 @@ export interface Note {
   readonly page: WikiPage;
   /** Its path in the vault, without `.md`. */
   readonly path: string;
+  /** The file it's in: its path, with an ending that somebody may have changed. */
+  readonly file: string;
   /** Where Svartz serves it, without slashes around it: `index` for the vault's home. */
   readonly route: string;
   readonly aliases: readonly string[];
@@ -21,7 +24,7 @@ export interface Note {
 export type TitleTarget =
   | { readonly kind: "note"; readonly note: Note; readonly section?: string }
   /** An article the wiki has and the vault won't. */
-  | { readonly kind: "left-out"; readonly title: string }
+  | { readonly kind: "left-out"; readonly title: string; readonly held: boolean }
   /** An article nobody wrote. */
   | { readonly kind: "unwritten"; readonly title: string }
   | { readonly kind: "category"; readonly name: string }
@@ -37,6 +40,8 @@ export interface Plan {
   /** Redirects that lead to no imported article. */
   readonly deadRedirects: readonly Redirect[];
   readonly find: (title: string) => TitleTarget;
+  /** A note for an article that is a redirect by now, clear of every other note's name. */
+  readonly pastNote: (page: WikiPage, isTaken: (file: string) => boolean) => Note;
 }
 
 /** A title the way MediaWiki stores it. */
@@ -70,6 +75,8 @@ function titlePath(wiki: Wiki, title: string): string {
   return /(?:^|\/)_?index$/i.test(path) ? `${path} (article)` : path;
 }
 
+const withoutEnding = (file: string) => file.replace(/\.[^./]+$/, "");
+
 /** Follows a redirect through any others to where it ends; undefined when they go round in circles. */
 function followRedirect(redirects: ReadonlyMap<string, Redirect>, title: string): { title: string; section?: string } | undefined {
   const seen = new Set<string>();
@@ -85,10 +92,10 @@ function followRedirect(redirects: ReadonlyMap<string, Redirect>, title: string)
 }
 
 /**
- * Lays the wiki's articles out as notes, leaving out what the mapping says in the wiki's own spelling. `imported` has
- * the path of every article the vault holds already, by its address: those keep the path they have.
+ * Lays the wiki's articles out as notes, leaving out what the mapping says. Articles the vault holds already, `imported`,
+ * keep the file they have.
  */
-export function planVault(wiki: Wiki, contents: WikiContents, mapping: Mapping, imported: ReadonlyMap<string, string>): Plan {
+export function planVault(wiki: Wiki, contents: WikiContents, mapping: ResolvedMapping, imported: ImportedNotes): Plan {
   const pages = new Map(contents.pages.map((page) => [page.title, page]));
   const redirects = new Map(contents.redirects.map((redirect) => [redirect.from, redirect]));
   // A partial import leaves most of the wiki out already, so only the articles it asked for count.
@@ -105,20 +112,21 @@ export function planVault(wiki: Wiki, contents: WikiContents, mapping: Mapping, 
   }
 
   const home = followRedirect(redirects, canonicalTitle(wiki, wiki.mainPage))?.title;
-  const routes = new Set([REPORT_NOTE, LICENCE_NOTE, "index", ...imported.values()].map((path) => pathRoute(`${path}.md`)));
+  const taken = [`${REPORT_NOTE}.md`, `${LICENCE_NOTE}.md`, "index.md", ...imported.files];
+  const routes = new Set(taken.map((file) => pathRoute(file)));
   const renamed: Note[] = [];
   // Articles that stay behind get a path too, so one that comes over later moves no other.
   const notes = [...pages.values()].sort((a, b) => (a.title < b.title ? -1 : 1)).map((page): Note => {
-    const kept = imported.get(articleAddress(wiki, page.title));
+    const kept = imported.fileOf(page);
     const wanted = page.title === home ? "index" : titlePath(wiki, page.title);
-    let path = kept ?? wanted;
+    let path = kept === undefined ? wanted : withoutEnding(kept);
     if (kept === undefined && page.title !== home) {
       for (let copy = 2; routes.has(pathRoute(`${path}.md`)); copy++) path = `${wanted} (${copy})`;
     }
     const route = pathRoute(`${path}.md`);
     routes.add(route);
     const names = [...(path === page.title ? [] : [page.title]), ...aliases.get(page.title) ?? []];
-    const note = { page, path, route, aliases: names };
+    const note = { page, path, file: kept ?? `${path}.md`, route, aliases: names };
     if (kept === undefined && page.title !== home && path !== page.title && !leftOut.has(page.title)) renamed.push(note);
     return note;
   }).filter((note) => !leftOut.has(note.page.title));
@@ -138,8 +146,17 @@ export function planVault(wiki: Wiki, contents: WikiContents, mapping: Mapping, 
     const end = followRedirect(redirects, known);
     const note = end && notesByTitle.get(end.title);
     if (note) return { kind: "note", note, section: end.section };
-    return end && pages.has(end.title) ? { kind: "left-out", title: end.title } : { kind: "other", title: known };
+    return end && pages.has(end.title) ? { kind: "left-out", title: end.title, held: held.includes(end.title) } : { kind: "other", title: known };
   };
 
-  return { notes, skipped, held, renamed, deadRedirects, find };
+  const pastNote = (page: WikiPage, isTaken: (file: string) => boolean): Note => {
+    const wanted = titlePath(wiki, page.title);
+    let path = wanted;
+    for (let copy = 2; routes.has(pathRoute(`${path}.md`)) || isTaken(`${path}.md`); copy++) path = `${wanted} (${copy})`;
+    const route = pathRoute(`${path}.md`);
+    routes.add(route);
+    return { page, path, file: `${path}.md`, route, aliases: path === page.title ? [] : [page.title] };
+  };
+
+  return { notes, skipped, held: [...held, ...mapping.heldFiles.map((name) => `File:${name}`)], renamed, deadRedirects, find, pastNote };
 }

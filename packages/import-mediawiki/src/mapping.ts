@@ -8,8 +8,14 @@ import { MappingInvalid } from "./errors";
 export interface Mapping {
   /** Articles that don't come over. */
   readonly skip: readonly string[];
-  /** Articles that wait for a decision: they don't come over either, and the report lists them. */
+  /** Articles, and files as `File:Name`, that wait for a decision: they don't come over either, and the report lists them. */
   readonly hold: readonly string[];
+}
+
+/** The mapping in the wiki's own spelling. */
+export interface ResolvedMapping extends Mapping {
+  /** Held files, without their namespace: articles show neither them nor links to them. */
+  readonly heldFiles: readonly string[];
 }
 
 export const EMPTY_MAPPING: Mapping = { skip: [], hold: [] };
@@ -55,12 +61,14 @@ export const readMapping = (file: string): Effect.Effect<Mapping, MappingInvalid
 export const resolveMapping = (wiki: Wiki, mapping: Mapping) =>
   Effect.gen(function* () {
     const resolved = yield* resolveTitles(wiki, [...mapping.skip, ...mapping.hold]);
-    const unknown = [...resolved].filter(([, title]) => title === undefined).map(([asked]) => asked);
+    const unknown = [...mapping.skip.filter((title) => !resolved.get(title) || resolved.get(title)!.isFile),
+      ...mapping.hold.filter((title) => !resolved.get(title))];
     if (unknown.length > 0) {
       return yield* new MappingInvalid({
-        message: `The mapping file names articles that ${wiki.name} doesn't have: ${unknown.join(", ")}.`,
+        message: `The mapping file names articles that ${wiki.name} doesn't have: ${[...new Set(unknown)].join(", ")}.`,
       });
     }
-    const titles = (asked: readonly string[]) => [...new Set(asked.map((title) => resolved.get(title)!))];
-    return { skip: titles(mapping.skip), hold: titles(mapping.hold) } satisfies Mapping;
+    const named = (titles: readonly string[], isFile: boolean) =>
+      [...new Set(titles.map((title) => resolved.get(title)!).filter((page) => page.isFile === isFile).map(({ title }) => title))];
+    return { skip: named(mapping.skip, false), hold: named(mapping.hold, false), heldFiles: named(mapping.hold, true) } satisfies ResolvedMapping;
   });

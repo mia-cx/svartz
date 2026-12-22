@@ -11,6 +11,7 @@ export interface ImportFlags {
   readonly vault: string;
   readonly mapping?: string;
   readonly page: readonly string[];
+  readonly history: boolean;
   readonly yes?: boolean;
 }
 
@@ -35,11 +36,11 @@ export function describeOffer(offer: Importer.ImportOffer, vault: string): strin
     name || url
       ? `${offer.wiki} publishes its articles under this licence:\n\n  ${[name, url].filter(Boolean).join("\n  ")}\n`
       : `${offer.wiki} states no licence for its articles. Ask its admins before you publish them.\n`,
-    `${count(offer.articles, "article")} to import into ${vault}.${left.length > 0 ? ` The mapping file ${left.join(" and ")}.` : ""}`,
+    `${count(offer.articles, "article")}${offer.edits === undefined ? "" : `, with ${count(offer.edits, "new edit")} as commits,`} to import into ${vault}.${left.length > 0 ? ` The mapping file ${left.join(" and ")}.` : ""}`,
   ].join("\n");
 }
 
-/** Imports `address` and says how it went. Sets a failing exit code when the wiki or the disk kept an article back. */
+/** Imports `address` and says how it went. Sets a failing exit code when an article didn't come over. */
 export async function importCommand(address: string, flags: ImportFlags): Promise<void> {
   const { importWiki } = await loadImporter();
   const terminal = process.stdin.isTTY && process.stdout.isTTY;
@@ -48,6 +49,7 @@ export async function importCommand(address: string, flags: ImportFlags): Promis
     vault: path.resolve(flags.vault),
     mapping: flags.mapping,
     only: flags.page,
+    history: flags.history,
     accept: async (offer) => {
       console.log(describeOffer(offer, flags.vault));
       if (flags.yes) return true;
@@ -66,9 +68,21 @@ export async function importCommand(address: string, flags: ImportFlags): Promis
   }
 
   console.log(`Imported ${count(result.written, "article")} into ${flags.vault}.`);
+  if (result.updated > 0) console.log(`Updated ${count(result.updated, "article")}.`);
+  if (result.edits && result.edits.imported > 0) {
+    const { imported, anonymous } = result.edits;
+    console.log(`Committed ${count(imported, "edit")}${anonymous > 0 ? `, ${anonymous} of them anonymous` : ""}.`);
+  }
   if (result.existing > 0) console.log(`${count(result.existing, "note")} already there, left unchanged.`);
+  if (result.changedHere > 0) {
+    console.error(`${count(result.changedHere, "article")} changed here since the last import, so newer edits stayed on the wiki.`);
+  }
+  if (result.heldHere > 0) {
+    console.error(`${count(result.heldHere, "held article")} came over in an earlier import, so the repository still has it. See the report.`);
+  }
   if (result.nameTaken > 0) {
     console.error(`${count(result.nameTaken, "article")} didn't come over: a note that isn't from this wiki has the name.`);
+    process.exitCode = 1;
   }
   if (result.failed > 0) {
     console.error(`${count(result.failed, "article")} didn't come over. Run the import again to retry.`);

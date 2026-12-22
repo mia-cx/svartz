@@ -68,15 +68,41 @@ export const recordedWiki = (): Promise<TestWiki> =>
     if (pathname !== "/w/api.php") return undefined;
     if (query.get("meta") === "siteinfo") return recorded("siteinfo.json");
     if (query.get("list") === "allcategories") return recorded("categories.json");
+    // Every edit here was made with an account, and this wiki is only imported as it was.
+    if (query.get("list") === "allrevisions") return json({ query: { allrevisions: [] } });
     if (query.get("gapfilterredir") === "nonredirects") return recorded("articles.json");
     if (query.get("gapfilterredir") === "redirects") return recorded("redirect-pages.json");
     return query.has("titles") ? recorded("redirects.json") : undefined;
   });
 
+/** One edit to a small wiki's article. */
+export interface Edit {
+  /** The article's page id: it stays when the article is renamed. */
+  id: number;
+  /** The title the article has now. */
+  title: string;
+  at: string;
+  /** What Parsoid puts in the body; `redirectTo()` for a redirect. */
+  html: string;
+  user?: string;
+  summary?: string;
+  anon?: boolean;
+  temp?: boolean;
+  /** What the wiki hides about it. */
+  hides?: ("user" | "comment" | "text")[];
+}
+
+export const redirectTo = (title: string) => `<link rel="mw:PageProp/redirect" href="./${title.replaceAll(" ", "_")}">`;
+const redirectTarget = (html: string) => /^<link rel="mw:PageProp\/redirect" href="\.\/([^"]+)">/.exec(html)?.[1]?.replaceAll("_", " ");
+
 export interface SmallWiki {
   /** Articles by title, as the HTML Parsoid puts in the body. */
-  articles: Record<string, string>;
+  articles?: Record<string, string>;
   redirects?: Record<string, string>;
+  /** Every edit, oldest first, in place of `articles` and `redirects`. A test may add more while the wiki runs. */
+  edits?: Edit[];
+  /** File pages the wiki has, without `File:`. */
+  files?: string[];
   rights?: { text: string; url: string };
   hiddenCategories?: string[];
   /** The API address its pages name, its own by default. */
@@ -93,20 +119,36 @@ export interface SmallWiki {
 const normalise = (title: string) => {
   const capital = (part: string) => part.charAt(0).toUpperCase() + part.slice(1);
   const spaced = title.replaceAll("_", " ").trim();
-  return spaced.toLowerCase().startsWith("guide:") ? `Guide:${capital(spaced.slice(6).trim())}` : capital(spaced);
+  const prefix = /^(guide|file):\s*(.*)$/i.exec(spaced);
+  return prefix ? `${capital(prefix[1]!.toLowerCase())}:${capital(prefix[2]!)}` : capital(spaced);
 };
 
 /** A wiki laid out as wiki.gg's are, with its API at the root. It lists two pages at a time, so listings continue. */
-export const smallWiki = ({ articles, redirects = {}, rights, hiddenCategories = [], articlePath = "/wiki/$1", namesApi, pages = {}, intercept }: SmallWiki): Promise<TestWiki> => {
-  const titles = Object.keys(articles);
+export const smallWiki = ({ articles = {}, redirects: fixedRedirects = {}, edits, files = [], rights, hiddenCategories = [], articlePath = "/wiki/$1", namesApi, pages = {}, intercept }: SmallWiki): Promise<TestWiki> => {
   const document = (body: string): Answer => ({ body: `<!DOCTYPE html><html><head></head><body>${body}</body></html>` });
+  const namespaceOf = (title: string) => (title.startsWith("Guide:") ? 110 : title.startsWith("File:") ? 6 : 0);
+  /** The wiki as it is now. A revision's id is its place in the list of edits. */
+  const current = () => {
+    const revisions = edits ?? Object.entries(articles).map(([title, html], index): Edit =>
+      ({ id: index + 1, title, html, at: "2026-01-01T00:00:00Z", user: "Ada" }));
+    const latest = new Map(revisions.map((edit, index) => [edit.id, { ...edit, revision: index + 1 }]));
+    const redirects = { ...fixedRedirects };
+    for (const { title, html } of latest.values()) {
+      const target = redirectTarget(html);
+      if (target !== undefined) redirects[title] = target;
+    }
+    const found = [...latest.values()].filter(({ html }) => redirectTarget(html) === undefined).map(({ id, title, html, revision }) =>
+      ({ pageid: id, ns: namespaceOf(title), title, lastrevid: revision, length: html.length, contentmodel: "wikitext" }));
+    return { revisions, redirects, found };
+  };
   return serve((request, origin) => {
     const intercepted = intercept?.(request);
     if (intercepted) return intercepted;
     const { path: pathname, query } = request;
+    const { revisions, redirects, found } = current();
     if (pathname === "/") return { body: `<link rel="EditURI" type="application/rsd+xml" href="${namesApi ?? `//${new URL(origin).host}/api.php`}?action=rsd">` };
     const revision = /^\/rest\.php\/v1\/revision\/(\d+)\/html$/.exec(pathname)?.[1];
-    if (revision) return document(articles[titles[Number(revision) - 1]!]!);
+    if (revision) return document(revisions[Number(revision) - 1]!.html);
     const page = /^\/rest\.php\/v1\/page\/(.+)\/html$/.exec(pathname)?.[1];
     if (page) return page in pages ? document(pages[page]!) : undefined;
     // Rendering plain values changes nothing the tests look at.
@@ -115,7 +157,9 @@ export const smallWiki = ({ articles, redirects = {}, rights, hiddenCategories =
 
     if (query.get("meta") === "siteinfo") {
       return json({ query: {
-        general: { sitename: "Small Wiki", server: "https://small.example", articlepath: articlePath, mainpage: "Home", case: "first-letter" },
+        general: {
+          sitename: "Small Wiki", server: "https://small.example", script: "/index.php", articlepath: articlePath, mainpage: "Home", case: "first-letter",
+        },
         rightsinfo: rights ?? { text: "", url: "" },
         namespaces: Object.fromEntries([
           { id: 0, name: "", content: true }, { id: 2, name: "User", content: false }, { id: 6, name: "File", content: false },
@@ -126,11 +170,24 @@ export const smallWiki = ({ articles, redirects = {}, rights, hiddenCategories =
     if (query.get("list") === "allcategories") {
       return json({ query: { allcategories: hiddenCategories.map((category) => ({ category, hidden: true })) } });
     }
-    const found = (title: string) => ({ ns: title.startsWith("Guide:") ? 110 : 0, title, lastrevid: titles.indexOf(title) + 1, length: articles[title]!.length, contentmodel: "wikitext" });
+    const described = ({ at, user, summary = "", anon, temp, hides = [] }: Edit, index: number) => ({
+      revid: index + 1, timestamp: at,
+      ...(hides.includes("user") ? { userhidden: true } : { user: user ?? "Ada", userid: anon ? 0 : 7, ...(anon && { anon }), ...(temp && { temp }) }),
+      ...(hides.includes("comment") ? { commenthidden: true } : { comment: summary }),
+      ...(hides.includes("text") ? { sha1hidden: true } : { sha1: "0" }),
+    });
+    if (query.get("list") === "allrevisions") {
+      const wanted = (query.get("arvnamespace") ?? "").split("|").map(Number);
+      const all = revisions.map((edit, index) => ({ edit, index })).filter(({ edit }) => wanted.includes(namespaceOf(edit.title)));
+      const start = Number(query.get("arvcontinue") ?? 0);
+      return json({
+        query: { allrevisions: all.slice(start, start + 3).map(({ edit, index }) => ({ pageid: edit.id, title: edit.title, revisions: [described(edit, index)] })) },
+        ...(start + 3 < all.length && { continue: { arvcontinue: String(start + 3), continue: "-||" } }),
+      });
+    }
     if (query.get("generator") === "allpages") {
-      const inNamespace = (title: string) => title.startsWith("Guide:") === (query.get("gapnamespace") === "110");
-      const all = (query.get("gapfilterredir") === "redirects" ? Object.keys(redirects).map((title) => ({ title })) : titles.map(found))
-        .filter(({ title }) => inNamespace(title));
+      const all = (query.get("gapfilterredir") === "redirects" ? Object.keys(redirects).map((title) => ({ title, ns: namespaceOf(title) })) : found)
+        .filter(({ ns }) => String(ns) === query.get("gapnamespace"));
       const start = Number(query.get("gapcontinue") ?? 0);
       return json({
         query: { pages: all.slice(start, start + 2) },
@@ -138,6 +195,12 @@ export const smallWiki = ({ articles, redirects = {}, rights, hiddenCategories =
       });
     }
     const asked = (query.get("titles") ?? "").split("|");
+    if (query.get("prop") === "revisions") {
+      return json({ query: { pages: asked.map((title) => {
+        const own = revisions.map((edit, index) => ({ edit, index })).filter(({ edit }) => edit.title === title);
+        return { pageid: own[0]?.edit.id, title, revisions: own.map(({ edit, index }) => described(edit, index)) };
+      }) } });
+    }
     const followed = new Map<string, string>();
     const ends = asked.map(normalise).map((title) => {
       let end = title;
@@ -147,9 +210,11 @@ export const smallWiki = ({ articles, redirects = {}, rights, hiddenCategories =
     return json({ query: {
       normalized: asked.filter((title) => normalise(title) !== title).map((from) => ({ fromencoded: false, from, to: normalise(from) })),
       redirects: [...followed].map(([from, to]) => ({ from, to })),
-      pages: [...new Set(ends)].map((title) => (title in articles
-        ? { ...found(title), redirects: Object.keys(redirects).filter((from) => redirects[from] === title).map((from) => ({ title: from })) }
-        : { title, missing: true })),
+      pages: [...new Set(ends)].map((title) => {
+        const article = found.find((candidate) => candidate.title === title);
+        if (article) return { ...article, redirects: Object.keys(redirects).filter((from) => redirects[from] === title).map((from) => ({ title: from })) };
+        return files.includes(title.replace(/^File:/, "")) ? { ns: 6, title } : { ns: namespaceOf(title), title, missing: true };
+      }),
     } });
   });
 };

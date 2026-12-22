@@ -80,8 +80,12 @@ const textOf = (node: Element): string =>
 
 const escapeHtml = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
-/** A filler that reads each infobox template's definition once. */
+/**
+ * A filler that reads each infobox template's definition once, and has the wiki render an article's infoboxes again only
+ * when an edit changed them.
+ */
 export function infoboxFiller(wiki: Wiki) {
+  const rendered = new Map<string, { readonly wikitext: string; readonly boxes: FilledInfoboxes }>();
   const definitions = new Map<string, string | undefined>();
 
   const templateDefinition = (title: string) =>
@@ -120,9 +124,14 @@ export function infoboxFiller(wiki: Wiki) {
 
       const write = (encode: (wikitext: string) => string) =>
         infoboxes.map(({ definition, parameters }) => infoboxWikitext(definition, parameters, encode)).join("\n");
-      return yield* renderWikitext(wiki, title, write((wikitext) => wikitext)).pipe(
-        Effect.map((rendered) => ({ html: rendered, raw: false })),
+      const wikitext = write((value) => value);
+      const last = rendered.get(title);
+      if (last?.wikitext === wikitext) return last.boxes;
+      const filled = yield* renderWikitext(wiki, title, wikitext).pipe(
+        Effect.map((html) => ({ html, raw: false })),
         Effect.catchIf(isPageFailure, () => Effect.succeed({ html: write(escapeHtml), raw: true })),
       );
+      rendered.set(title, { wikitext, boxes: filled });
+      return filled;
     });
 }

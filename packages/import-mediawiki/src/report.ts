@@ -7,6 +7,19 @@ import { LICENCE_NOTE, REPORT_NOTE, type Note, type Plan } from "./plan";
 /** Past this many, a list of articles says how many more there are. */
 const LISTED = 10;
 
+/** The edits an import with history brought over. */
+export interface HistoryCounts {
+  readonly imported: number;
+  /** How many people with an account made them. */
+  readonly authors: number;
+  /** How many were made without an account, or by someone the wiki hides. */
+  readonly anonymous: number;
+  /** How many the wiki hides, which stayed there. */
+  readonly hidden: number;
+  /** Edits credited without what they changed, because the wiki didn't deliver it or it couldn't be converted. */
+  readonly unread: number;
+}
+
 export interface ReportInput {
   readonly wiki: Wiki;
   readonly plan: Plan;
@@ -14,6 +27,11 @@ export interface ReportInput {
   readonly written: readonly Note[];
   readonly existing: readonly Note[];
   readonly nameTaken: readonly Note[];
+  /** Articles whose notes changed here since the last import, so newer edits stayed away. */
+  readonly changedHere?: readonly string[];
+  /** Held articles whose edits are in the repository from before they were held. */
+  readonly heldHere?: readonly string[];
+  readonly history?: HistoryCounts;
   readonly failed: readonly { readonly note: Note; readonly reason: string }[];
   readonly findings: readonly { readonly note: Note; readonly finding: Finding }[];
 }
@@ -25,7 +43,7 @@ const escape = (value: string) => value.replace(/[\\`*_[\]<>#$=%|~]/g, "\\$&");
 const articles = (notes: readonly Note[]) =>
   notes.slice(0, LISTED).map(link).join(", ") + (notes.length > LISTED ? ` and ${notes.length - LISTED} more` : "");
 
-const FINDINGS: Record<FindingKind, readonly [heading: string, explanation: string]> = {
+const FINDINGS: Record<Exclude<FindingKind, "held">, readonly [heading: string, explanation: string]> = {
   template: ["Templates", "The mapping doesn't cover these. Articles keep what each one showed, as ordinary text."],
   extension: ["Extensions", "The importer has no rule for these. Articles keep what each one showed."],
   "missing-file": ["Missing files", "Articles use these files and the wiki doesn't have them."],
@@ -37,7 +55,7 @@ const FINDINGS: Record<FindingKind, readonly [heading: string, explanation: stri
 };
 
 /** The import report. Private, so it never reaches the published site. */
-export function writeReport({ wiki, plan, date, written, existing, nameTaken, failed, findings }: ReportInput): string {
+export function writeReport({ wiki, plan, date, written, existing, nameTaken, changedHere = [], heldHere = [], history, failed, findings }: ReportInput): string {
   const sections: string[] = [];
   const section = (heading: string, explanation: string, items: readonly string[]) => {
     if (items.length > 0) sections.push(`## ${heading}\n\n${explanation}\n\n${items.map((item) => `- ${item}`).join("\n")}`);
@@ -47,7 +65,14 @@ export function writeReport({ wiki, plan, date, written, existing, nameTaken, fa
     failed.map(({ note, reason }) => `${escape(note.page.title)}: ${escape(reason)}`));
   section("Name taken", "These didn't come over: a note that isn't from this wiki has their name. Rename the note and import again.",
     nameTaken.map((note) => `${escape(note.page.title)}: ${link(note)}`));
-  section("Held", "The mapping file holds these for a decision.", plan.held.map(escape));
+  section("Changed here", "These changed in the vault since they were imported, so newer edits on the wiki stayed there.", changedHere.map(escape));
+  section("Held, but here already", "An earlier import brought these over, and git keeps every version. To take them out, start again in a new repository.",
+    heldHere.map(escape));
+  // Which notes a held article or file was linked from says where the text may still mention it.
+  section("Held", "The mapping file holds these for a decision. Links to them became plain text, in earlier edits too.", plan.held.map((name) => {
+    const from = [...new Set(findings.filter(({ finding }) => finding.kind === "held" && finding.name === name).map(({ note }) => note))];
+    return escape(name) + (from.length > 0 ? `, linked from ${articles(from)}` : "");
+  }));
   section("Skipped", "The mapping file leaves these out.", plan.skipped.map(escape));
   section("Already in the vault", "These were here before, and were left as they are.", existing.map(link));
   section("Renamed", "A file can't have the article's name, or another note had it. The old name still finds the note.",
@@ -66,7 +91,11 @@ export function writeReport({ wiki, plan, date, written, existing, nameTaken, fa
       .flatMap(([name, notes]) => (name ? [`${escape(name)}, in ${articles(notes)}`] : notes.map(link))));
   }
 
-  const summary = `${count(written.length, "article")} imported from [${escape(wiki.name)}](${articleAddress(wiki, wiki.mainPage)}) on ${date}.`;
+  const edits = history && ` They came with ${count(history.imported, "edit")} by ${count(history.authors, "person", "people")}` +
+    `${history.anonymous > 0 ? `, ${history.anonymous} of them made without an account` : ""}.` +
+    `${history.hidden > 0 ? ` The wiki hides ${count(history.hidden, "edit")}, which stayed there.` : ""}` +
+    `${history.unread > 0 ? ` ${count(history.unread, "edit")} couldn't be read, so only the author is credited.` : ""}`;
+  const summary = `${count(written.length, "article")} imported from [${escape(wiki.name)}](${articleAddress(wiki, wiki.mainPage)}) on ${date}.${edits ?? ""}`;
   return `${frontmatter({ title: REPORT_NOTE, private: true, [ORIGIN_FIELD]: wikiOrigin(wiki) })}\n${[summary, ...sections].join("\n\n")}\n`;
 }
 
@@ -74,12 +103,13 @@ export function writeReport({ wiki, plan, date, written, existing, nameTaken, fa
 export const wikiOrigin = (wiki: Wiki) => articleAddress(wiki, "");
 
 /** The note that credits the source wiki, published with the articles because their licence asks for it. */
-export function writeLicence(wiki: Wiki, date: string): string {
+export function writeLicence(wiki: Wiki, date: string, withHistory: boolean): string {
   const { name, url } = wiki.licence;
   const source = `[${escape(wiki.name)}](${articleAddress(wiki, wiki.mainPage)})`;
   const terms = name || url
     ? `The articles imported from ${source} are available under ${url ? `[${escape(name || url)}](${url})` : `the licence ${escape(name)}`}.`
     : `The articles in this vault come from ${source}, which states no licence for them.`;
-  return `${frontmatter({ title: LICENCE_NOTE, [ORIGIN_FIELD]: wikiOrigin(wiki) })}\n${terms} Each article's history on that wiki names the people who wrote it.\n\n` +
+  return `${frontmatter({ title: LICENCE_NOTE, [ORIGIN_FIELD]: wikiOrigin(wiki) })}\n${terms} Each article's history on that wiki names the people who wrote it` +
+    `${withHistory ? ", and so does its history here" : ""}.\n\n` +
     `They were converted to Markdown on ${date} and may have changed since.\n`;
 }

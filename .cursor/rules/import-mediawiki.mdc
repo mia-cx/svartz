@@ -9,7 +9,12 @@ alwaysApply: false
 - Read articles as Parsoid HTML by revision id, and keep `convertArticle` unaware of which revision it gets. History imports run older revisions through the same converter.
 - Parsoid renders the PortableInfobox extension with its headings and no values. `infobox.ts` takes the values from the template parameters in `data-mw` and has the REST `transform` endpoint render them.
 - Held articles are held for people's privacy. Have the wiki resolve every mapping title (`resolveMapping`), redirects included, and stop when one names no article. Never compare titles with our own idea of how MediaWiki spells them.
-- `imported-from` in a note's frontmatter is the article's address, and how a later import knows the note. An article in the vault keeps its path, and articles that stay behind get one too, so no import moves another article's file.
+- Git keeps everything for good, so names of people without an account end in `readHistory`: a `Revision` never carries one. Text goes through `withoutAddresses`, and a summary that `mayHoldAddress` is dropped. When unsure, leave it out.
+- The `Imported-from` trailer of each commit is the only record of what was imported. Don't add a state file: it could disagree with the commits.
+- A note counts as changed here when its blob isn't the last one an import wrote to that path. Comparing with any earlier one would undo a revert.
+- New commits go to `refs/svartz/import/<job>` through `git fast-import`. The branch only fast-forwards at the end. The job's name covers the mapping, so an interrupted import never goes on under fewer holds.
+- Commit a revision only with its page's text at that moment, and the article's newest revision last. If the newest can't be read, leave all of the page's edits for the next import.
+- `imported-from` in a note's frontmatter is the address of the revision it holds, with the page's number, which survives a rename on the wiki. It's how a later import knows the note. An article in the vault keeps its path, and articles that stay behind get one too, so no import moves another article's file.
 - Don't use `action=parse`: Miraheze answers Node with a Cloudflare challenge there. A `cf-mitigated: challenge` answer is a refusal. Never change headers or clients to get past one.
 - Cloudflare appends its own `<script>` to Parsoid responses. Drop scripts before reading any text.
 - Svartz leaves wikilinks inside raw HTML alone, so HTML that stays HTML needs addresses. Build them from `pathRoute` in `@svartz/plugins/routes`, relative to the note.

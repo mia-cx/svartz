@@ -28,6 +28,8 @@ export type FindingKind =
   | "wiki-error"
   | "unwritten-article"
   | "left-out-article"
+  /** A held article or file it linked to or showed. */
+  | "held"
   /** A table Markdown can't hold, kept as HTML. */
   | "html-table";
 
@@ -57,6 +59,8 @@ export interface ConvertContext {
   readonly note: Note;
   /** Categories the wiki hides from readers, which become no tags. */
   readonly hiddenCategories: ReadonlySet<string>;
+  /** Files that stay behind, without their namespace. */
+  readonly heldFiles: ReadonlySet<string>;
 }
 
 /** Marks a link to a category until {@link linkCategories} knows which tags have pages. */
@@ -138,7 +142,7 @@ const isHidden = (node: Element) =>
 const isImageLink = (node: Element) => node.tagName === "a" && (hasClass(node, "mw-file-description") || hasClass(node, "image"));
 
 /** Writes one article. A closure rather than a class: every step shares what the ones before it found out. */
-export function convertArticle(source: ArticleSource, { wiki, plan, note, hiddenCategories }: ConvertContext): ConvertedArticle {
+export function convertArticle(source: ArticleSource, { wiki, plan, note, hiddenCategories, heldFiles }: ConvertContext): ConvertedArticle {
   const base = wiki.articleUrl.replace("$1", "");
   /** A link's whole address. Parsoid writes one to a page of the wiki as `./Title`, wherever its articles live. */
   const linkUrl = (href: string) => absoluteUrl(href.replace(/^\.\/([^?#]*)/, (_link, title: string) =>
@@ -203,7 +207,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     if (id === undefined || content === undefined) return undefined;
     // The same note in an infobox and in the text is one footnote. Notes that only read the same can cite other sources.
     const targets = findElements(content, (child) => child.tagName === "a" || isMedia(child))
-      .map((child) => linkUrl(attribute(child, "href") ?? attribute(child, "src") ?? ""));
+      .map((child) => (isMedia(child) ? mediaSource(child) : linkUrl(attribute(child, "href") ?? "")));
     const key = plainText(content) || targets.length > 0 ? JSON.stringify([plainText(content), targets]) : id;
     const known = labels.get(key);
     if (known !== undefined) return known;
@@ -247,10 +251,18 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     /** Nothing worth a link, such as a user page nobody made. */
     | { kind: "none" };
 
+  /** Whether an address leads to a held file: its page, the file, or a thumbnail of it. */
+  function isHeldFile(url: string): boolean {
+    const names = decodeFragment(url.replace(/[?#].*$/, "")).replaceAll("_", " ").split("/").map((part) => part.replace(/^[^:]+:/, ""));
+    const name = names.find((part) => heldFiles.has(part));
+    if (name !== undefined) found("held", `File:${name}`);
+    return name !== undefined;
+  }
+
   function destination(node: Element): Destination {
     const href = attribute(node, "href");
     const url = href === undefined ? undefined : linkUrl(href);
-    if (href === undefined || url === undefined) return { kind: "none" };
+    if (href === undefined || url === undefined || isHeldFile(url)) return { kind: "none" };
     const fragment = /#(.+)$/.exec(url)?.[1];
     const id = fragment === undefined ? undefined : decodeFragment(fragment);
     const ownSection = (): Destination => {
@@ -269,8 +281,8 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
         if (target.note === note && id !== undefined) return ownSection();
         return { kind: "note", note: target.note, section: (id ?? target.section)?.replaceAll("_", " ") };
       case "left-out":
-        found("left-out-article", target.title);
-        return { kind: "unwritten", title: target.title };
+        found(target.held ? "held" : "left-out-article", target.title);
+        return target.held ? { kind: "none" } : { kind: "unwritten", title: target.title };
       case "unwritten":
         // A plain address may name anything the server has, so only the wiki's own links count.
         if (!unwritten && !relations(node).includes("mw:WikiLink")) return { kind: "url", url };
@@ -407,9 +419,11 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     found("missing-file", (title || plainText(node) || "a file without a name").replaceAll("_", " ").replace(/^[^:]+:/, ""));
   }
 
+  /** Where an image, sound or video is; undefined when it's held. */
   function mediaSource(media: Element): string | undefined {
     const child = findElement(media, (candidate) => candidate.tagName === "source");
-    return absoluteUrl(attribute(media, "src") ?? (child && attribute(child, "src")) ?? "", base);
+    const src = absoluteUrl(attribute(media, "src") ?? (child && attribute(child, "src")) ?? "", base);
+    return src && !isHeldFile(src) ? src : undefined;
   }
 
   /** An image, sound or video, from the source wiki. `standsAlone` says it isn't part of a line of text. */
@@ -433,14 +447,15 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     const captionNode = findElement(node, (child) => child.tagName === "figcaption");
     const showsCaption = roles(node).some((role) => /^mw:File\/(?:Thumb|Frame)$/.test(role)) || !isFile(node);
     const caption = captionNode ? inlineContent(captionNode) : [];
+    const captionAlone = showsCaption && caption.length > 0 ? [element("p", {}, [element("em", {}, caption)])] : [];
     if (!file) {
       missingFile(node);
-      return showsCaption && caption.length > 0 ? [element("p", {}, [element("em", {}, caption)])] : [];
+      return captionAlone;
     }
     const image = media(file, true, showsCaption || !captionNode ? "" : plainText(captionNode));
     const custom = findElement(node, (child) => child.tagName === "a" && !isImageLink(child) && findElement(child, isMedia) !== undefined);
     const shown = custom ? link(custom) : image;
-    if (shown.length === 0) return [];
+    if (shown.length === 0) return captionAlone;
     return [element("p", {}, showsCaption && caption.length > 0
       ? [...shown, element("br", {}, []), element("em", {}, caption)]
       : shown)];
