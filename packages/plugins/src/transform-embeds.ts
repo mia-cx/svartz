@@ -120,7 +120,7 @@ export const transformEmbeds = definePlugin(() => ({
           // A Markdown link keeps its label and title.
           if (link.type === "markdown") return href && link.destination ? replace(link.destination, href.replace(/[\s()<>]/g, (character) => `%${character.charCodeAt(0).toString(16).padStart(2, "0")}`)) : markdown;
           const label = find.label(link, from);
-          return replace(link, href ? `<a href="${href}">${label}</a>` : label);
+          return replace(link, href ? `<a href="${escapeHtml(href)}">${label}</a>` : label);
         }, placed);
 
         // After the links, since those of a nested embed already lead where their own note says.
