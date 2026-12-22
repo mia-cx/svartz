@@ -83,11 +83,18 @@ describe("createCorePlugins", () => {
     expect(file).toMatchObject({ frontmatter: {}, content: "Body." });
   });
 
-  it("stops the build when a stray line of dashes hides a note's private flag", async () => {
+  it.each([
+    ["a stray line of dashes in YAML", "---\ntitle: Plans\n----\nprivate: true\n---\nBody.", ", near line 4"],
+    ["a bare word in TOML", "+++\ntitle = Plans\nprivate = true\n+++\nBody.", ", near line 2"],
+    ["a block that never ends", "---\nprivate: true\nBody.", ""],
+  ])("stops the build at %s, naming the note and quoting nothing of it", async (_case, content, where) => {
     const parseFrontmatter = createCorePlugins().find((plugin) => plugin.id === "core:parse-frontmatter");
-    const file = { path: "secret.md", slug: "secret", extension: ".md", content: "---\ntitle: Plans\n----\nprivate: true\n---\nBody." };
+    const file = { path: "secret.md", slug: "secret", extension: ".md", content };
 
-    await expect(async () => parseFrontmatter?.parseFrontmatter?.run({ files: [file], meta: new Map() } as never)).rejects.toThrow("Invalid frontmatter in secret.md");
+    const error = await Promise.resolve().then(() => parseFrontmatter?.parseFrontmatter?.run({ files: [file], meta: new Map() } as never)).catch((thrown: unknown) => thrown);
+    // Build logs print an error's causes too.
+    expect(error).toEqual(new Error(`Invalid frontmatter in secret.md${where}`));
+    expect(error).not.toHaveProperty("cause");
   });
 
   it("clears parse caches when markdown changes are handled", () => {
