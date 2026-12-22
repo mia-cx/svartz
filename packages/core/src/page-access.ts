@@ -44,15 +44,18 @@ export interface PageAccess {
   readonly unlisted: boolean;
   /** Asks for a password, whether or not it names a group the site has. */
   readonly protected: boolean;
-  /** What `password_group` holds, when the page has one. */
-  readonly group: unknown;
+  /** What `password_group` holds, once for each spelling the page has of it. */
+  readonly groups: readonly unknown[];
   /** Whether public lists leave the protected page out: `hide_locked`. */
   readonly hideLocked: boolean;
   readonly unclear: readonly UnclearAccess[];
 }
 
-/** Reads who may see a page from its frontmatter. When in doubt, fewer people may. */
-export function pageAccess(properties: Readonly<Record<string, unknown>> | undefined): PageAccess {
+/**
+ * Reads who may see a page from its frontmatter. When in doubt, fewer people may. `publishedField` is the field a vault
+ * takes publication dates from: called `publish`, only its no is an answer here.
+ */
+export function pageAccess(properties: Readonly<Record<string, unknown>> | undefined, publishedField?: string): PageAccess {
   const said = new Set<string>();
   const unclear: UnclearAccess[] = [];
   const groups: unknown[] = [];
@@ -64,6 +67,7 @@ export function pageAccess(properties: Readonly<Record<string, unknown>> | undef
       continue;
     }
     const answer = yesOrNo(value);
+    if (name === publishedField && answer !== false) continue;
     if (answer === "unclear") unclear.push({ key, name, value });
     // `publish` is the one where a no keeps the page out.
     if (answer === "unclear" || answer === (key !== "publish")) said.add(key);
@@ -73,7 +77,7 @@ export function pageAccess(properties: Readonly<Record<string, unknown>> | undef
     draft: said.has("draft"),
     unlisted: said.has("hidden") || said.has("encrypted"),
     protected: groups.length > 0 || said.has("hide_locked"),
-    group: groups[0],
+    groups,
     hideLocked: said.has("hide_locked"),
     unclear,
   };

@@ -573,11 +573,13 @@ describe("a commit's claim on routes", () => {
   // Proves an edit whose `slug` may lose, which leaves the page the address of its file name, can't take that address
   // from a page the editor may not change, and asks for nothing more where nobody holds it.
   it.each([
-    ["another page's redirect", { aliases: { "users/hopper": holder("users/ada") } }, "pull-request"],
-    ["another page", { routes: { "users/hopper": holder("users/ada") } }, "pull-request"],
-    ["nobody", {}, "commit"],
-    ["the page's own redirect", { aliases: { "users/hopper": holder("users/grace") } }, "commit"],
-  ])("minds that %s holds the address of a page's file name when its frontmatter gives a slug", async (_, held: Partial<Pick<BuildData, "routes" | "aliases">>, kind) => {
+    ["another page's redirect", { aliases: { "users/hopper": holder("users/ada") } }, "hopper-g", "pull-request"],
+    ["another page", { routes: { "users/hopper": holder("users/ada") } }, "hopper-g", "pull-request"],
+    ["nobody", {}, "hopper-g", "commit"],
+    ["the page's own redirect", { aliases: { "users/hopper": holder("users/grace") } }, "hopper-g", "commit"],
+    // The page is where its slug puts it, so the slug has won and its file name's address can't come up.
+    ["another page's redirect, while the slug stays as it was,", { aliases: { "users/hopper": holder("users/ada") } }, "grace", "commit"],
+  ])("minds that %s holds the address of a page's file name when its frontmatter gives a slug", async (_, held: Partial<Pick<BuildData, "routes" | "aliases">>, slug, kind) => {
     const site = await createSite({ build: {
       ...BUILD,
       links: NOTES.map((note) => (note.slug === "users/grace" ? { ...note, path: "users/Hopper.md" } : note)),
@@ -585,7 +587,8 @@ describe("a commit's claim on routes", () => {
       aliases: { ...BUILD.aliases, ...held.aliases },
     } });
     const grace = await signIn(site, GRACE);
-    const markdown = "---\nslug: grace\n---\nGrace.\n";
+    await grant(site, await accountId(site, "grace"), "page:wiki/users/hopper-g", "submissions:commits:write");
+    const markdown = `---\nslug: ${slug}\n---\nGrace.\n`;
     const replay = github(kind === "commit" ? await graceCommit(site, markdown) : gracePullRequest(markdown));
 
     expect(await save(site, { page: GRACE_PAGE, sha: GUIDE_SHA, markdown }, grace)).toMatchObject({ status: 201, body: { kind } });

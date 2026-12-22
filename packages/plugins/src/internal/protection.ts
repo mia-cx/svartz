@@ -11,11 +11,12 @@ export function requestedProtection(
 ): ProcessedFile["protection"] {
   const access = pageAccess(frontmatter);
   if (!access.protected) return undefined;
-  const { group, hideLocked: hidden } = access;
+  const { groups: [group, ...others], hideLocked: hidden } = access;
   if (group === undefined) throw new Error("sets hide_locked without a password_group");
   if (typeof group !== "string" || group.trim() !== group || group.length === 0) {
     throw new Error("needs the name of a password group in password_group");
   }
+  if (others.some((other) => other !== group)) throw new Error("names two password groups");
   if (!groups.includes(group)) throw new Error(`names the password group "${group}", which this site doesn't have`);
   return { group, hidden };
 }

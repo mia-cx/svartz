@@ -90,15 +90,17 @@ export function renderHostSitemap(
   const pages = new Map<string, Date | undefined>();
   for (const vault of selected) {
     const { index } = vault.artifacts;
+    // A folder's or the vault's home address serves the note that has it, so an unlisted one keeps it out.
+    const unlisted = new Set<string>();
     for (const entry of index.entries) {
-      if (!pageAccess(entry.properties).unlisted) pages.set(noteUrl(vault, entry.href), entry.modifiedAt);
+      if (pageAccess(entry.properties).unlisted) unlisted.add(entry.href);
+      else pages.set(noteUrl(vault, entry.href), entry.modifiedAt);
     }
     const home = `${index.routes.mountPath}/`;
-    const homeUrl = noteUrl(vault, home);
-    if (index.routes.all.includes(home) && !pages.has(homeUrl)) pages.set(homeUrl, undefined);
-    for (const href of [...index.routes.tags, ...index.routes.folders, ...index.routes.feed, ...(index.routes.theme ?? [])]) {
+    const listings = index.routes.all.includes(home) ? [home] : [];
+    for (const href of [...listings, ...index.routes.tags, ...index.routes.folders, ...index.routes.feed, ...(index.routes.theme ?? [])]) {
       const url = noteUrl(vault, href);
-      if (!pages.has(url)) pages.set(url, undefined);
+      if (!pages.has(url) && !unlisted.has(href)) pages.set(url, undefined);
     }
   }
   const urls = [...pages].sort(([left], [right]) => left.localeCompare(right)).map(([url, modified]) =>

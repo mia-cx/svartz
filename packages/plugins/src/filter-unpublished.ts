@@ -2,7 +2,7 @@
 import { randomBytes } from "node:crypto";
 import { minimatch } from "minimatch";
 import { extname } from "node:path";
-import { definePlugin, describeValue, pageAccess, type ProcessedFile, type ResolvedConfig } from "@svartz/core";
+import { definePlugin, describeValue, isAccessKey, pageAccess, type ProcessedFile, type ResolvedConfig } from "@svartz/core";
 import { referencedAssets } from "./internal/asset-references";
 import { publicationOverride } from "./internal/datetime";
 import { shouldIgnore } from "./internal/ignore";
@@ -30,10 +30,12 @@ export function publishesNote(
 ): boolean {
   if (path.replaceAll("\\", "/").split("/").some(shouldIgnore)) return false;
   let published = (config.publicationMode !== "inclusion" || matches(path, config.include)) && !matches(path, config.exclude);
-  const access = pageAccess(frontmatter);
+  const access = pageAccess(frontmatter, config.frontmatter.publishedField);
+  const { date, unclear } = publicationOverride(frontmatter, config.frontmatter);
   if (access.draft) published = false;
-  if (publicationOverride(frontmatter, config.frontmatter).date) published = true;
-  return published && !access.private;
+  if (date) published = true;
+  // A `publish` nobody can read keeps the page out, also where the vault takes its dates from it.
+  return published && !access.private && !(unclear && isAccessKey(unclear.field));
 }
 
 /** Characters of a value a warning quotes: enough to find it. */
@@ -53,7 +55,7 @@ function warnAboutAccess(config: ResolvedConfig, { path, frontmatter }: Processe
     const shown = describeValue(value);
     console.warn(`[svartz:publication] ${path}: \`${name}\` is ${shown.length > LONGEST_SHOWN ? `${shown.slice(0, LONGEST_SHOWN)}…` : shown}, ${problem}`);
   };
-  for (const { key, name, value } of pageAccess(frontmatter).unclear) {
+  for (const { key, name, value } of pageAccess(frontmatter, config.frontmatter.publishedField).unclear) {
     // A publication date publishes a draft, whatever the draft says.
     if (key !== "draft" || !published) warn(name, value, `which is neither true nor false, so ${CONSEQUENCES[key]}`);
   }

@@ -6,7 +6,6 @@
 "@svartz/theme-wiki": patch
 "@svartz/plugin-submissions": patch
 "@svartz/plugin-history": patch
-"@svartz/import-mediawiki": patch
 ---
 
 **Check your private pages.** Until now only a plain `private: true` kept a page out. Pages with `private: yes`, `private: "true"`, `on`, `1` or a property name written another way, such as `Private: true`, were public. So were drafts marked like that, and pages with `publish: false`, which Svartz didn't read. If a page of yours says any of these, people may have seen it, and search engines may still hold a copy.

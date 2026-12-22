@@ -23,14 +23,15 @@ describe("who may see a page", () => {
   });
 
   it("asks for a password as soon as the page names a group, even a blank one, or hides itself while locked", () => {
-    expect(pageAccess({ password_group: "staff" })).toMatchObject({ protected: true, group: "staff" });
-    expect(pageAccess({ password_group: null })).toMatchObject({ protected: true, group: null });
-    expect(pageAccess({ hide_locked: "yes" })).toMatchObject({ protected: true, group: undefined });
+    expect(pageAccess({ password_group: "staff" })).toMatchObject({ protected: true, groups: ["staff"] });
+    expect(pageAccess({ password_group: null })).toMatchObject({ protected: true, groups: [null] });
+    expect(pageAccess({ hide_locked: "yes" })).toMatchObject({ protected: true, groups: [] });
     expect(pageAccess({ hide_locked: "no" }).protected).toBe(false);
   });
 
   it("reads a property however its name is spelled, and the strictest of two", () => {
-    expect(pageAccess({ Private: true, "Password-Group": "staff", hideLocked: true })).toMatchObject({ private: true, group: "staff", hideLocked: true });
+    expect(pageAccess({ Private: true, "Password-Group": "staff", hideLocked: true })).toMatchObject({ private: true, groups: ["staff"], hideLocked: true });
+    expect(pageAccess({ passwordGroup: "a", password_group: "b" }).groups).toEqual(["a", "b"]);
     expect(pageAccess({ private: false, PRIVATE: "yes" }).private).toBe(true);
     expect(pageAccess({ published: false, "private room": true, drafts: true })).toEqual(pageAccess(undefined));
     expect(["Hidden", "hide locked", "published_at", "status"].map(isAccessKey)).toEqual([true, true, false, false]);

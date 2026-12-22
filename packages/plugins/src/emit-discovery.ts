@@ -271,10 +271,12 @@ function sitemap(ctx: PluginContext, base: string): string {
   const pages = new Map<string, Date | undefined>(entries
     .filter((entry) => !pageAccess(entry.properties).unlisted)
     .map((entry) => [entry.href, entry.modifiedAt]));
+  // A folder's or the vault's home address serves the note that has it, so an unlisted one keeps it out.
+  const unlisted = new Set(entries.map(({ href }) => href).filter((href) => !pages.has(href)));
   const home = `${index?.routes.mountPath ?? ""}/`;
-  if (index?.routes.all.includes(home) && !pages.has(home)) pages.set(home, undefined);
-  for (const href of [...(index?.routes.tags ?? []), ...(index?.routes.folders ?? []), ...(index?.routes.feed ?? []), ...(index?.routes.theme ?? [])]) {
-    if (!pages.has(href)) pages.set(href, undefined);
+  const listings = index?.routes.all.includes(home) ? [home] : [];
+  for (const href of [...listings, ...(index?.routes.tags ?? []), ...(index?.routes.folders ?? []), ...(index?.routes.feed ?? []), ...(index?.routes.theme ?? [])]) {
+    if (!pages.has(href) && !unlisted.has(href)) pages.set(href, undefined);
   }
   const urls = [...pages].sort(([left], [right]) => left.localeCompare(right)).map(([href, modified]) =>
     `<url><loc>${xml(absoluteUrl(base, href))}</loc>${modified ? `<lastmod>${modified.toISOString()}</lastmod>` : ""}</url>`);

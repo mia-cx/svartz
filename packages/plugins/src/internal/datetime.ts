@@ -4,7 +4,7 @@
 
 import { yesOrNo, type ResolvedFrontmatterConfig } from "@svartz/core";
 import moment from "moment";
-import { hasImpossibleDay } from "./calendar";
+import { hasImpossibleDay, rolledOver } from "./calendar";
 
 /** How a date somebody means as one starts. `Date` also finds one in "maybe 2027". */
 const DATE_START = /^(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+)?(?:\d|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b)/i;
@@ -25,7 +25,7 @@ export function publicationOverride(
     if (answer === true) return { date: true };
     const meant = typeof value !== "string" || DATE_START.test(value.trim()) || (dateFormat !== undefined && moment.utc(value, dateFormat, true).isValid());
     const date = meant ? normalizeDateTime(value, dateFormat) : null;
-    return date && !Number.isNaN(date.getTime()) ? { date } : { unclear: { field, value } };
+    return date && !Number.isNaN(date.getTime()) && !(typeof value === "string" && rolledOver(value, date)) ? { date } : { unclear: { field, value } };
   }
   return {};
 }
