@@ -34,6 +34,7 @@ function handlerWith(guard: GuardOptions) {
       routes: { guide: { slug: "guide", href: "/wiki/guide/" } },
       aliases: {},
       aliasesField: "aliases",
+      passwordGroups: ["staff"],
       vaultRoot: "content",
       folders: [""],
       links: [{ link: "guide", title: "Guide", slug: "guide", path: "guide.md", href: "/wiki/guide/" }],

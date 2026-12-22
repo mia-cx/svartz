@@ -53,8 +53,10 @@ const BUILD: BuildData = {
   commit: "7638417db6d59f3c431d3e1f261cc637155684cd",
   pages: { "/wiki/guide/": "content/guide.md" },
   routes: Object.fromEntries(NOTES.map(({ slug, href }) => [slug, { slug, href }])),
-  aliases: {},
+  // Setup redirects from the address it had before.
+  aliases: { "old-setup": { slug: "setup", href: "/wiki/setup/" } },
   aliasesField: "aliases",
+  passwordGroups: ["staff"],
   vaultRoot: "content",
   folders: [""],
   links: NOTES,

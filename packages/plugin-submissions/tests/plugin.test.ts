@@ -127,6 +127,7 @@ describe("submissions build", () => {
         admiral: { slug: "people/hopper", href: "/wiki/people/hopper/" },
       },
       aliasesField: "aliases",
+      passwordGroups: [],
       // Protected notes' folders stay out: a new page there would be public.
       vaultRoot: "content",
       folders: ["", "people", "tools"],

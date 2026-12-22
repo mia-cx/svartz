@@ -6,6 +6,7 @@ import { definePlugin, type ProcessedFile, type ResolvedConfig } from "@svartz/c
 import { referencedAssets } from "./internal/asset-references";
 import { publicationOverride } from "./internal/datetime";
 import { shouldIgnore } from "./internal/ignore";
+import { requestedProtection } from "./internal/protection";
 
 const NOTE_EXTENSIONS = new Set([".md", ".mdx", ".svx"]);
 
@@ -52,25 +53,16 @@ export const filterUnpublished = definePlugin(() => ({
       let protectedCount = 0;
       for (const file of publishedNotes) {
         delete file.protection;
-        const group = file.frontmatter?.password_group;
-        if (group === undefined) {
-          if (file.frontmatter?.hide_locked === true) {
-            throw new Error(`Note "${file.path}" uses hide_locked without password_group`);
-          }
-          continue;
+        let protection: ProcessedFile["protection"];
+        try {
+          protection = requestedProtection(file.frontmatter, Object.keys(ctx.config.passwordGroups ?? {}));
+        } catch (error) {
+          throw new Error(`Note "${file.path}" ${(error as Error).message}`);
         }
-        if (typeof group !== "string" || group.trim() !== group || group.length === 0) {
-          throw new Error(`Note "${file.path}" needs a nonempty password_group name`);
-        }
-        const setting = ctx.config.passwordGroups?.[group];
-        if (!setting) throw new Error(`Note "${file.path}" names undefined password group "${group}"`);
-        if (!process.env[setting.env]) {
-          throw new Error(`Password group "${group}" needs environment variable ${setting.env}`);
-        }
-        if (file.frontmatter?.hide_locked !== undefined && typeof file.frontmatter.hide_locked !== "boolean") {
-          throw new Error(`Note "${file.path}" needs boolean hide_locked`);
-        }
-        file.protection = { group, hidden: file.frontmatter?.hide_locked === true };
+        if (!protection) continue;
+        const { env } = ctx.config.passwordGroups[protection.group]!;
+        if (!process.env[env]) throw new Error(`Password group "${protection.group}" needs environment variable ${env}`);
+        file.protection = protection;
         protectedCount++;
       }
       if (protectedCount > 0 && ctx.meta.get("svartz:protectionReady") !== true) {

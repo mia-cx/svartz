@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProcessedFile, PluginContext, SvartzTheme } from "@svartz/core";
 import { createVaultView } from "@svartz/core";
 import { parseFrontmatter } from "../src/parse-frontmatter";
@@ -9,6 +9,12 @@ import { indexContent } from "../src/index-content";
 import { emitDiscovery } from "../src/emit-discovery";
 import { allocateRedirects, allocateRoutes, pathRoute } from "../src/internal/routes";
 import { fileToSlug } from "../src/internal/slug";
+
+let warn = vi.spyOn(console, "warn");
+beforeEach(() => {
+  warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+});
+afterEach(() => vi.restoreAllMocks());
 
 const note = (path: string, content = ""): ProcessedFile => ({
   path,
@@ -64,73 +70,39 @@ describe("canonical route allocation", () => {
     expect(file.slug).toBe("guides-and-tips/deep-notes/setup");
   });
 
-  it.each([null, undefined, false, 42, {}, [], "", " \t", "?#", "/", "a/b", "/a", "a/", "foo\\bar", "foo\\.."]
+  it.each([null, undefined, false, 42, {}, [], "", " \t", "?#", "/", "a/b", "/a", "a/", "foo\\bar", "foo\\..", ".", "..", "...", "index", "Index"]
     .map((slug) => ({ slug })))(
-    "rejects invalid slug $slug with the note path",
+    "ignores the unusable slug $slug with a warning, and keeps the filename's address",
     ({ slug }) => {
-      const ctx = context([note("guides/setup.md")]);
+      const ctx = context([note("guides/Set Up.md")]);
       ctx.files[0]!.frontmatter = { slug };
-      expect(allocateRoutesPlugin().allocateRoutes!.options.fatal).toBe(true);
-      expect(() => allocateRoutesPlugin().allocateRoutes!.run(ctx)).toThrow("Invalid slug in guides/setup.md");
+      allocateRoutesPlugin().allocateRoutes!.run(ctx);
+      expect(ctx.files[0]!.slug).toBe("guides/set-up");
+      expect(warn.mock.calls).toEqual([[expect.stringMatching(/^\[svartz:routes\] guides\/Set Up\.md: `slug` .+, so the page keeps the address of its file name$/)]]);
     },
   );
-
-  it.each([".", "..", "..."])("rejects dot-only slug %s", (slug) => {
-    const file = note("guides/setup.md");
-    file.frontmatter = { slug };
-    expect(() => allocateRoutes([file])).toThrow("Invalid slug in guides/setup.md: dot segments are not allowed.");
-  });
 
   it.each([
     "index.md", "index.mdx", "index.svx", "_index.md", "_index.mdx", "_index.svx",
     "guides/index.md", "guides/index.mdx", "guides/_index.md", "guides/_index.mdx", "guides/Index?.md",
     "guides/guides.md", "Field Guides/Field Guides.mdx",
-  ])("rejects slug on folder note %s", (path) => {
+  ])("ignores a slug on folder note %s", (path) => {
     const file = note(path);
     file.frontmatter = { slug: "setup" };
-    expect(() => allocateRoutes([file])).toThrow(`Invalid slug in ${path}: folder notes cannot set slug.`);
+    allocateRoutes([file]);
+    expect(file.slug).toBe(pathRoute(path));
+    expect(warn.mock.calls).toEqual([[expect.stringContaining("can't rename a folder's own page")]]);
   });
 
-  it.each([false, true])("rejects explicit slugs that normalize to the same URL (reversed: %s)", (reverse) => {
-    const files = [note("guides/first.md"), note("guides/second.md")];
-    files[0]!.frontmatter = { slug: "Set Up?" };
-    files[1]!.frontmatter = { slug: "set-up" };
-    if (reverse) files.reverse();
-    expect(() => allocateRoutes(files)).toThrow(/Conflicting slug "guides\/set-up".*guides\/(first|second)\.md.*guides\/(first|second)\.md/);
-    expect(() => allocateRoutes(files, new Set(["guides/set-up"]))).toThrow(/Conflicting slug/);
-  });
-
-  it.each([false, true])("gives a folder's URL to index, then _index, then its namesake, numbering the rest (reversed: %s)", (reverse) => {
-    const files = [note("Guides/index.md"), note("Guides/_index.md"), note("Guides/Guides.md")];
-    allocateRoutes(reverse ? [...files].reverse() : files);
-    expect(files.map((file) => file.slug)).toEqual(["guides", "guides-2", "guides-3"]);
-
-    const rest = [note("Guides/_index.md"), note("Guides/Guides.md")];
-    allocateRoutes(reverse ? [...rest].reverse() : rest);
-    expect(rest.map((file) => file.slug)).toEqual(["guides", "guides-2"]);
-  });
-
-  it("settles folder notes of different folders that share a URL like any other clash", () => {
-    const files = [note("Field Guides/index.md"), note("Field-Guides/Field-Guides.md")];
+  it.each([false, true])("gives a slug two notes ask for to the first by path, and names both (reversed: %s)", (reverse) => {
+    const first = Object.assign(note("guides/first.md"), { frontmatter: { slug: "Set Up?" } });
+    const second = Object.assign(note("guides/second.md"), { frontmatter: { slug: "set-up" } });
+    const files = reverse ? [second, first] : [first, second];
     allocateRoutes(files);
-    expect(files.map((file) => file.slug)).toEqual(["field-guides", "field-guides-2"]);
-  });
-
-  // The ranking orders one folder's notes only: an earlier folder's namesake still beats a later folder's index.
-  it.each([
-    [new Set<string>(), ["field-guides", "field-guides-2"]],
-    [new Set(["field-guides"]), ["field-guides-2", "field-guides-3"]],
-  ])("keeps folders in path order, whatever kind of note each has (reserved: %o)", (reserved, slugs) => {
-    const files = [note("Field Guides/Field Guides.md"), note("Field-Guides/index.md")];
-    allocateRoutes([...files].reverse(), reserved);
-    expect(files.map((file) => file.slug)).toEqual(slugs);
-  });
-
-  // `#index.md` normalizes to the folder's URL without being a folder note, so it keeps the place its path gives it.
-  it("leaves an ordinary note out of the ranking when it wants a folder's URL", () => {
-    const files = [note("Guides/#index.md"), note("Guides/index.md"), note("guides/index.md")];
-    allocateRoutes([...files].reverse());
-    expect(files.map((file) => file.slug)).toEqual(["guides", "guides-3", "guides-2"]);
+    expect([first.slug, second.slug]).toEqual(["guides/set-up", "guides/second"]);
+    expect(warn.mock.calls).toEqual([["[svartz:routes] guides/second.md: `slug` gives the address /guides/set-up/, which guides/first.md already has, so the page keeps the address of its file name"]]);
+    allocateRoutes(files, new Set(["guides/set-up"]));
+    expect([first.slug, second.slug]).toEqual(["guides/set-up-2", "guides/second"]);
   });
 
   it("allows the same explicit segment in different folders", () => {
@@ -138,12 +110,6 @@ describe("canonical route allocation", () => {
     for (const file of files) file.frontmatter = { slug: "setup" };
     allocateRoutes(files);
     expect(files.map((file) => file.slug)).toEqual(["guides/setup", "notes/setup"]);
-  });
-
-  it.each(["index", "Index"])("rejects slug %s, which would claim the folder URL", (slug) => {
-    const file = note("guides/second.md");
-    file.frontmatter = { slug };
-    expect(() => allocateRoutes([file])).toThrow('Invalid slug in guides/second.md: "index" names the folder, not a note.');
   });
 
   it.each([false, true])("gives explicit slugs priority over exact filenames (reversed: %s)", (reverse) => {

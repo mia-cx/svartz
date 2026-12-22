@@ -92,9 +92,10 @@ it('leaves a preview field to the kind its type gives it', async () => {
 	expect(warnings).toEqual([expect.stringMatching(/^\[svartz:theme-wiki\] North\.md: field "image" expected a web address/)]);
 });
 
-it("fails on a missing preview image in a field the page's type doesn't define", async () => {
+it("warns about a missing preview image in a field the page's type doesn't define", async () => {
 	const page = note('places/Vessa.md', 'type: place\nimage: https://i.example/vessa.png\nsocialImage: missing.png');
-	await expect(build([placeType(), page])).rejects.toMatchObject({ errors: [{ message: expect.stringContaining('"missing.png"') }] });
+	const { warnings } = await build([placeType(), page]);
+	expect(warnings).toEqual([expect.stringMatching(/^\[svartz:images\] places\/Vessa\.md: `socialImage` names "missing\.png"/)]);
 });
 
 it('finds a published file whose name is written percent-encoded', async () => {
@@ -117,9 +118,8 @@ it("warns when only a protected page publishes a public page's file", async () =
 
 it('drops the image exemptions of page types that are gone from the last build', async () => {
 	const stale = { 'svartz:checkedImages': new Map([['Vessa.md', new Set(['image'])]]) };
-	await expect(build([note('Vessa.md', 'image: missing.png')], { meta: stale })).rejects.toMatchObject({
-		errors: [{ message: expect.stringContaining('"missing.png"') }]
-	});
+	const { warnings } = await build([note('Vessa.md', 'image: missing.png')], { meta: stale });
+	expect(warnings).toEqual([expect.stringContaining('"missing.png"')]);
 });
 
 it('leaves renamed metadata out of the warnings, and publishes its names for the theme', async () => {
@@ -192,9 +192,11 @@ it("counts a record's links as backlinks and checks its files, and builds when a
 	]);
 });
 
-it('fails on page types that extend each other in a circle, and names them', async () => {
+it('builds with page types that extend each other in a circle, and names them', async () => {
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 	const files = [note('types/Raid.md', 'defines: raid\nextends: conflict'), note('types/Conflict.md', 'defines: conflict\nextends: raid')];
-	await expect(build(files)).rejects.toMatchObject({ errors: [{ message: expect.stringContaining('conflict → raid → conflict') }] });
+	await build(files);
+	expect(warn.mock.calls).toEqual([[expect.stringMatching(/^\[svartz:theme-wiki\] types\/Raid\.md: .*conflict → raid → conflict/)]]);
 });
 
 it('files pages that link to one page together, by its title, however they spell the link', async () => {

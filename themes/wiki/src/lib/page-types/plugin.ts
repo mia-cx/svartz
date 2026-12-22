@@ -37,9 +37,7 @@ function readNotes(ctx: PluginContext) {
 		kinds: fieldKindsWith(ctx.fieldKinds),
 		metadataFields: Object.values(metadataKeys)
 	});
-	problems.filter(({ fatal }) => !fatal).forEach(warn);
-	const fatal = problems.filter((problem) => problem.fatal);
-	if (fatal.length > 0) throw new Error(fatal.map(({ path, message }) => `${path} ${message}`).join('\n'));
+	problems.forEach(warn);
 	// A page type decides what its fields hold, so one the preview can't use doesn't fail the build: its kind has
 	// refused it with a warning, or it was never meant as a file, such as a book's `cover: soft`.
 	const checkedImages = new Map<string, ReadonlySet<string>>();

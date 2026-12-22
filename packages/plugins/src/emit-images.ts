@@ -10,6 +10,8 @@ import { mediaUrl, parseMediaReference } from "./media";
 const OWNED_PATH = "__svartz";
 const ICON_INPUTS = new Set([".svg", ".png", ".jpg", ".jpeg", ".webp", ".ico"]);
 const IMAGE_BATCH_SIZE = 4;
+/** Characters no XML document may hold, escaped or not, such as control characters pasted into a title. */
+const NOT_XML = /[^\t\n\r\u{20}-\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gu;
 
 function addImage(ctx: PluginContext, name: string, contents: Uint8Array | string, mimeType: string): void {
   const ownedPath = `${OWNED_PATH}/${name}`;
@@ -33,11 +35,15 @@ function mountedAsset(ctx: PluginContext, name: string): string {
 }
 
 /**
- * Frontmatter fields whose values a plugin checks itself, by note path, as theme-wiki does for page types' fields. One
- * that names no published image falls back to the generated preview, where in any other field it fails the build.
+ * Frontmatter fields whose values a plugin checks itself, by note path, as theme-wiki does for page types' fields. The
+ * plugin warns about one that names no published image, so this doesn't.
  */
 const CHECKED_IMAGES = "svartz:checkedImages";
 
+/**
+ * The address of the image a note's `field` names. One that isn't published gives a warning and no address: a mistake in
+ * one page never stops the others from being published.
+ */
 function noteImage(ctx: PluginContext, path: string, field: string, raw: string): string | undefined {
   if (/^https?:\/\//i.test(raw)) return raw;
   const media = parseMediaReference(raw);
@@ -48,8 +54,10 @@ function noteImage(ctx: PluginContext, path: string, field: string, raw: string)
   if (asset) return `${ctx.config.mountPath}/${asset.split("/").map(encodeURIComponent).join("/")}`;
   if (raw.startsWith("/")) return raw;
   const checked = ctx.meta.get(CHECKED_IMAGES) as ReadonlyMap<string, ReadonlySet<string>> | undefined;
-  if (checked?.get(path)?.has(field)) return undefined;
-  throw new Error(`Social image "${raw}" in "${path}" is not a published attachment.`);
+  if (!checked?.get(path)?.has(field)) {
+    console.warn(`[svartz:images] ${path}: \`${field}\` names "${raw}", which isn't a published attachment, so the page has no preview image of its own`);
+  }
+  return undefined;
 }
 
 async function emitSocialImages(ctx: PluginContext, theme: SvartzTheme): Promise<void> {
@@ -71,8 +79,8 @@ async function emitSocialImages(ctx: PluginContext, theme: SvartzTheme): Promise
     if (!enabled) return { ...entry, socialImage: ctx.config.site.image };
 
     const svg = theme.socialImage!({
-      title: entry.title,
-      description: entry.description,
+      title: entry.title.replace(NOT_XML, ""),
+      description: entry.description?.replace(NOT_XML, ""),
       siteTitle: ctx.config.site.title,
     });
     const png = await sharp(Buffer.from(svg)).resize(1200, 630).png().toBuffer();
