@@ -29,11 +29,13 @@ export function rehypeFootnoteNumbers() {
     const ordered = [...notes.filter((item) => !isEmbedded(item)), ...notes.filter(isEmbedded)];
     list.children = ordered.flatMap((item) => [item, { type: "text", value: "\n" }]);
     const numbers = new Map(ordered.map(({ properties }, index) => [`#${properties.id}`, String(index + 1)]));
-    for (const mark of marks) mark.children = [{ type: "text", value: numbers.get(String(mark.properties.href))! }];
-    for (const mark of written) {
+    // A mark without a footnote here, as in text copied from another site, stays as it was written.
+    const renumber = (mark: Element, show: (number: string) => string) => {
       const number = numbers.get(String(mark.properties.href));
-      if (number) mark.children = [{ type: "text", value: `[${number}]` }];
-    }
+      if (number) mark.children = [{ type: "text", value: show(number) }];
+    };
+    for (const mark of marks) renumber(mark, (number) => number);
+    for (const mark of written) renumber(mark, (number) => `[${number}]`);
     ordered.forEach((item, index) => visit(item, "element", ({ properties }) => {
       if (properties.dataFootnoteBackref !== undefined) properties.ariaLabel = String(properties.ariaLabel).replace(/\d+/, String(index + 1));
     }));

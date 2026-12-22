@@ -6,7 +6,7 @@
 import GithubSlugger, { slug } from "github-slugger";
 import yaml from "js-yaml";
 import type { TocEntry } from "@svartz/core";
-import type { Heading } from "mdast";
+import type { Heading, Nodes } from "mdast";
 import { toString } from "mdast-util-to-string";
 import remarkParse from "remark-parse";
 import { parse as parseToml } from "smol-toml";
@@ -257,6 +257,11 @@ export type SectionLink = { readonly type: "wikilink" | "markdown" | "html"; rea
 export const linkedHeading = (headings: readonly NoteHeading[], { type, section = "" }: SectionLink): NoteHeading | undefined =>
   (type === "wikilink" ? undefined : headings.find(({ id }) => id !== undefined && id === section)) ?? findHeading(headings, slug(section));
 
+/** The definition that `node` refers to, as `<its type>:<its label>`; `undefined` when it is no reference. */
+const referenceName = (node: Nodes): string | undefined =>
+  node.type === "footnoteReference" ? `footnoteDefinition:${node.identifier}`
+  : node.type === "linkReference" || node.type === "imageReference" ? `definition:${node.identifier}` : undefined;
+
 /**
  * The section of a note's source under `heading`, one of its `headings`, up to the next heading as high or higher. The
  * footnotes and link addresses it uses from elsewhere in the note follow it, never one from a hidden comment. An
@@ -266,28 +271,33 @@ export function sectionMarkdown(markdown: string, headings: readonly NoteHeading
   const end = headings.find(({ line, depth }) => line > heading.line && depth <= heading.depth)?.line;
   const section = markdown.split("\n").slice(heading.line, end).join("\n").trim();
 
-  const definitions = new Map<string, string>();
+  /** What the section refers to, and each definition elsewhere with what it refers to in turn, all from one parse. */
+  const used = new Set<string>();
+  const definitions = new Map<string, { readonly text: string; readonly refersTo: readonly string[] }>();
   const visible = maskHiddenComments(markdown, executable);
   visit(gfmParser.parse(visible), (node) => {
-    if (node.type !== "definition" && node.type !== "footnoteDefinition") return;
     const { start, end: until } = node.position!;
     const inside = start.line > heading.line && (end === undefined || start.line <= end);
+    const name = referenceName(node);
+    if (inside && name) used.add(name);
+    if (inside || (node.type !== "definition" && node.type !== "footnoteDefinition")) return;
     const key = `${node.type}:${node.identifier}`;
-    if (!inside && !definitions.has(key)) definitions.set(key, visible.slice(start.offset, until.offset));
+    if (definitions.has(key)) return;
+    const refersTo: string[] = [];
+    visit(node, (part) => {
+      const cited = referenceName(part);
+      if (cited) refersTo.push(cited);
+    });
+    definitions.set(key, { text: visible.slice(start.offset, until.offset), refersTo });
   });
 
-  // Each round adds what the text so far refers to, since a footnote can cite another.
-  let used = section;
-  for (let before = ""; definitions.size && before !== used;) {
-    before = used;
-    visit(gfmParser.parse([before, ...definitions.values()].join("\n\n")), (node) => {
-      if (node.type !== "footnoteReference" && node.type !== "linkReference" && node.type !== "imageReference") return;
-      const key = `${node.type === "footnoteReference" ? "footnoteDefinition" : "definition"}:${node.identifier}`;
-      const definition = definitions.get(key);
-      if (definition === undefined || node.position!.start.offset! >= before.length) return;
-      definitions.delete(key);
-      used += `\n\n${definition}`;
-    });
+  const parts = [section];
+  // A set also hands out what is added on the way, so this follows a footnote that cites another.
+  for (const name of used) {
+    const definition = definitions.get(name);
+    if (!definition) continue;
+    parts.push(definition.text);
+    for (const next of definition.refersTo) used.add(next);
   }
-  return used;
+  return parts.join("\n\n");
 }

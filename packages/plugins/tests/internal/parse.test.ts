@@ -247,6 +247,13 @@ describe("heading extraction", () => {
     expect(section("## ![](timeline.svg)\n\nLong.", "")).toBeUndefined();
   });
 
+  // Proves a page whose footnotes each cite the next doesn't hold up the build: a parse per step takes minutes.
+  it("follows a long chain of footnotes", () => {
+    const chain = Array.from({ length: 2000 }, (_, index) => `[^${index}]: Step ${index}.[^${index + 1}]`);
+    const markdown = `## Costs\n\nIt cost.[^0]\n\n## Later\n\n${chain.join("\n\n")}\n\n[^2000]: The end.\n\n[^unused]: Never.`;
+    expect(section(markdown, "costs")).toBe(`## Costs\n\nIt cost.[^0]\n\n${chain.join("\n\n")}\n\n[^2000]: The end.`);
+  });
+
   // Proves an embed that names a section still finds it: readers write what the heading's source says, alt text included.
   it.each([
     ["![Compass](compass.png) Navigation", "compass-navigation"],

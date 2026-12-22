@@ -98,3 +98,10 @@ it("leads the marks in an embedded HTML table to that note's footnotes, under th
   const text = (href: unknown) => toText(page.find(({ properties }) => `#${properties.id}` === href)!).trim();
   expect(marks.map((mark) => `${toText(mark)} ${text(mark.properties.href)}`)).toEqual(["[2] Why ↩", "[3] Why ↩", "[1] Ours ↩"]);
 });
+
+// Proves a mark that belongs to no footnote on the page, as text copied from GitHub has, stays as it was written.
+it("leaves a copied mark alone on a page with embedded footnotes", async () => {
+  const copied = 'Copied.<sup><a href="#user-content-fn-9" id="copied" data-footnote-ref>9</a></sup>';
+  const { elements } = await build([note("Report.md", `${copied}\n\n![[Other]]`), note("Other.md", OTHER)]);
+  expect(toText((await elements("Report.md")).find(({ properties }) => properties.id === "copied")!)).toBe("9");
+});
