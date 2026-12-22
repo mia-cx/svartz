@@ -3,25 +3,38 @@ import { playwright } from "@vitest/browser-playwright";
 import { defineConfig, type Plugin } from "vitest/config";
 import { MEDIA, ORIGIN, photo, startSite } from "./tests/harness";
 
+async function startBrowserSite() {
+  const { fetch, signIn, dispose } = await startSite();
+  try {
+    const cookies = new Map([
+      ["ada", await signIn("ada")],
+      ["grace", await signIn("grace", ["editors"])],
+    ]);
+    return { fetch, cookies, dispose };
+  } catch (error) {
+    await dispose();
+    throw error;
+  }
+}
+
 /**
- * The site behind the browser tests: the deployed Worker with its D1 and R2, started on the first request. A page
- * asks as an account by the base it uses, `/as/<handle>` or `/as/guest`; below `/as/offline` every request breaks off.
+ * The site behind the browser tests: the deployed Worker with its D1 and R2. A page asks as an account by the base
+ * it uses, `/as/<handle>` or `/as/guest`; below `/as/offline` every request breaks off.
  * `/made/photo.jpg` is a photo with its location in it.
  */
-let site: ReturnType<typeof startSite> | undefined;
-const cookies = new Map<string, Promise<string>>();
+let site: ReturnType<typeof startBrowserSite> | undefined;
 const body = async (request: IncomingMessage) => Buffer.concat(await Array.fromAsync(request as AsyncIterable<Buffer>));
 const wiki: Plugin = {
   name: "media:site",
-  configureServer({ middlewares }) {
+  async configureServer({ middlewares }) {
+    // Start the Worker and sign in before the browser's upload lookup starts its five-second deadline.
+    const { fetch, cookies } = await (site ??= startBrowserSite());
     middlewares.use(async (request, response, next) => {
       if (request.url === "/made/photo.jpg") return response.end(await photo());
       const [, handle, path] = /^\/as\/([a-z]+)(\/.*)$/.exec(request.url ?? "") ?? [];
       if (!handle || !path?.startsWith(MEDIA)) return next();
       if (handle === "offline") return request.socket.destroy();
-      const { fetch, signIn } = await (site ??= startSite());
-      if (handle !== "guest" && !cookies.has(handle)) cookies.set(handle, signIn(handle, handle === "grace" ? ["editors"] : []));
-      const cookie = await cookies.get(handle);
+      const cookie = cookies.get(handle);
       const sent = request.method === "PUT" ? await body(request) : undefined;
       const answer = await fetch(path, {
         method: request.method!, body: sent,
@@ -33,7 +46,9 @@ const wiki: Plugin = {
     });
   },
   async closeBundle() {
-    await (await site)?.dispose();
+    const started = site;
+    site = undefined;
+    await (await started)?.dispose();
   },
 };
 
