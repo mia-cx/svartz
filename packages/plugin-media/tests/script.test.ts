@@ -126,3 +126,15 @@ it("tells an importer what needs no upload without writing anything, and asks fo
     await site.dispose();
   }
 });
+
+it("stores the WebM videos of an imported wiki, which are public already, as large as any video may be", async () => {
+  const site = await startSite();
+  try {
+    const bytes = Uint8Array.from(await readFile(new URL("./fixtures/clip.webm", import.meta.url)));
+    const store = (video: number) => importStorage({ database: site.db, bucket: site.bucket }, { editors: { video } }).store({ hash: sha256(bytes), bytes, from: "wiki.test" });
+    expect(await store(0.001)).toEqual({ refused: "Your account can upload WebM videos of up to 0.001 MB." });
+    expect(await store(1)).toEqual({ reference: `media:${sha256(bytes)}.webm` });
+  } finally {
+    await site.dispose();
+  }
+});

@@ -120,7 +120,7 @@ media({
 });
 ```
 
-A kind a role doesn't list, it can't upload. `video` is for MP4. WebM has its own key, `webm`, which no role has by default, because the editor sends a WebM with [its location and camera data](#location-and-camera-data) still in it. To allow it, add `webm: 50`. An account gets the largest limit any of its roles gives, and an admin the largest any role has. Naming a role replaces that role's default and leaves the others. Create roles such as `editors` in [People & permissions](auth.md#people--permissions).
+A kind a role doesn't list, it can't upload. `video` is for MP4. WebM has its own key, `webm`, which no role has by default, because the editor sends a WebM with [its location and camera data](#location-and-camera-data) still in it. To allow it, add `webm: 50`. `svartz import` brings a wiki's WebM videos under the `video` limit, since they are public already. An account gets the largest limit any of its roles gives, and an admin the largest any role has. Naming a role replaces that role's default and leaves the others. Create roles such as `editors` in [People & permissions](auth.md#people--permissions).
 
 Cloudflare caps a request's body by plan, at 100 MB on Free and Pro, whatever the limits here say.
 
