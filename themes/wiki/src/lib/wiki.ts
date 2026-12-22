@@ -5,6 +5,7 @@ import { isRecord, newestFirst, noteDate, type ExplorerNode } from '@svartz/ui';
 import {
 	bySection,
 	definedBy,
+	fieldKindsWith,
 	fillList,
 	isEmpty,
 	pageLists,
@@ -20,6 +21,7 @@ import {
 	type PageType,
 	type PageTypes
 } from './page-types/index.js';
+import { textKind } from './page-types/kinds.js';
 
 type Properties = Readonly<Record<string, unknown>>;
 
@@ -131,10 +133,10 @@ interface SiteIndex {
 /** What each site's pages ask of all the others, read once. */
 const siteIndexes = new WeakMap<RendererSite['entries'], SiteIndex>();
 
-function siteIndex({ entries, themeConfig, metadataFields }: RendererSite): SiteIndex {
+function siteIndex({ entries, themeConfig, metadataFields, fieldKinds }: RendererSite): SiteIndex {
 	let index = siteIndexes.get(entries);
 	if (!index) {
-		const { types } = readPageTypes(entries, { folder: typesFolder(themeConfig), metadataFields });
+		const { types } = readPageTypes(entries, { folder: typesFolder(themeConfig), kinds: fieldKindsWith(fieldKinds), metadataFields });
 		siteIndexes.set(entries, (index = { types, titles: new Map(entries.filter(({ locked }) => !locked).map(({ href, title }) => [href, title])) }));
 	}
 	return index;
@@ -172,7 +174,7 @@ const wholeLists = new WeakMap<PageList, ListGroup<IndexEntry>[]>();
 export function articleLists(entry: IndexEntry, vault: VaultView, themeConfig: Properties = {}): readonly ArticleList[] {
 	const known = listsByEntry.get(entry);
 	if (known) return known;
-	const { types, titles } = siteIndex({ entries: vault.entries, metadataFields: vault.metadataFields, themeConfig });
+	const { types, titles } = siteIndex({ entries: vault.entries, metadataFields: vault.metadataFields, fieldKinds: vault.fieldKinds, themeConfig });
 	const context = { href: entry.href, types, titleAt: (href: string) => titles.get(href) };
 	// A notice's own page documents the notice, whatever its `type`, so it has only the lists it gives itself.
 	const isNotice = noticeAt(entry.path, siteNotices(vault.entries)) !== undefined;
@@ -203,10 +205,16 @@ export const infoboxRow = ({ label, text, definition, result }: FieldValue): Inf
 	kind: definition && result.ok ? { name: definition.kind.name, value: result.value, settings: definition.settings } : undefined
 });
 
+/** What kinds have read of `fields`, by field name. A field whose definition fell back to text has no value: no kind of its own read it. */
+export const fieldValues = (fields: readonly FieldValue[]): ReadonlyMap<string, unknown> =>
+	new Map(fields.flatMap(({ name, definition, result }) => (definition && definition.kind !== textKind && result.ok ? [[name, result.value]] : [])));
+
 /** An infobox ready to render, whichever frontmatter it came from. */
 export interface InfoboxContent {
 	readonly figure?: { readonly src: string; readonly alt: string; readonly caption?: string };
 	readonly sections: readonly { readonly heading?: string; readonly rows: readonly InfoboxRow[] }[];
+	/** The values of the page's fields, for a plugin's kind that shows several together. */
+	readonly values: ReadonlyMap<string, unknown>;
 }
 
 /**
@@ -228,7 +236,8 @@ export function infoboxContent(
 			sections: infobox.sections.map(({ heading, rows }) => ({
 				heading,
 				rows: rows.map(([label, value]) => ({ label, text: value, kind: { name: 'text', value, settings: undefined } }))
-			}))
+			})),
+			values: new Map()
 		};
 	}
 	if (!fields) return undefined;
@@ -244,7 +253,8 @@ export function infoboxContent(
 		sections: bySection(rows, sectionOf).map(({ heading, items }) => ({
 			heading,
 			rows: items.map(infoboxRow)
-		}))
+		})),
+		values: fieldValues(fields)
 	};
 }
 

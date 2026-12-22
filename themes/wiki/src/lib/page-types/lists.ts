@@ -24,6 +24,7 @@ import {
 	string,
 	upperFirst,
 	valueNames,
+	valueText,
 	withRecords,
 	type FieldDefinition,
 	type FieldValue,
@@ -113,7 +114,7 @@ function readList(raw: unknown, types: PageTypes, report: (problem: string) => v
 			const problems: string[] = [];
 			for (const [definition, names] of accepted) {
 				const result = definition.kind.parse(value, definition.settings);
-				if (result.ok) names.add(plainText(result.value));
+				if (result.ok) names.add(valueText(definition.kind, result.value, plainText(value)));
 				else problems.push(result.problem);
 			}
 			if (problems.length === accepted.size) {
@@ -186,11 +187,17 @@ export function pageLists(page: PageSource, types: PageTypes): readonly PageList
 /** Not the reader's locale: the server and every browser must agree on the order. */
 const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 
+/** A page's value of the field a list groups or orders by: the value to compare, and its name. */
+interface Compared {
+	readonly value: unknown;
+	readonly name: string;
+}
+
 /** Orders values as their options say, then as numbers or text. */
-function compareValues({ options }: ListField, left: unknown, right: unknown): number {
-	const [leftRank, rightRank] = [options.indexOf(plainText(left)), options.indexOf(plainText(right))];
+function compareValues({ options }: ListField, { value: left, name: leftName }: Compared, { value: right, name: rightName }: Compared): number {
+	const [leftRank, rightRank] = [options.indexOf(leftName), options.indexOf(rightName)];
 	if (leftRank !== rightRank) return leftRank < 0 ? 1 : rightRank < 0 ? -1 : leftRank - rightRank;
-	return typeof left === 'number' && typeof right === 'number' ? left - right : collator.compare(plainText(left), plainText(right));
+	return typeof left === 'number' && typeof right === 'number' ? left - right : collator.compare(leftName, rightName);
 }
 
 /** What a list is filled from, besides the pages. */
@@ -220,14 +227,14 @@ export function fillList<Page extends ListedPage>(list: PageList, candidates: re
 		const linking = withRecords(via.flatMap((field) => values.get(field) ?? []));
 		if (via.length > 0 && !linking.some(leadsHere(page))) return [];
 		for (const [field, wanted] of where) {
-			const { definition, result } = values.get(field) ?? {};
-			if (!definition || !result?.ok || !wanted.get(definition)?.has(plainText(result.value))) return [];
+			const { definition, result, text = '' } = values.get(field) ?? {};
+			if (!definition || !result?.ok || !wanted.get(definition)?.has(valueText(definition.kind, result.value, text))) return [];
 		}
 		/** The value of `field` to compare, and what makes two of them one group: for a link, the page it leads to. */
 		const valueOf = (field: ListField | undefined) => {
-			const { definition, result } = values.get(field?.name ?? '') ?? {};
+			const { definition, result, text = '' } = values.get(field?.name ?? '') ?? {};
 			if (!definition || !result?.ok) return undefined;
-			const [name] = valueNames(definition, result.value, titleOf(page));
+			const [name] = valueNames(definition.kind, result.value, text, titleOf(page));
 			const [link] = definition.kind.links?.(result.value) ?? [];
 			return { value: link || typeof result.value !== 'number' ? name : result.value, name: name!, key: (link && hrefOf(page, link.raw)) ?? name! };
 		};
@@ -235,7 +242,7 @@ export function fillList<Page extends ListedPage>(list: PageList, candidates: re
 	});
 
 	const ordered = listed.sort((left, right) => {
-		if (sortBy && left.order && right.order) return compareValues(sortBy, left.order.value, right.order.value) * (descending ? -1 : 1) || compareTitles(left.page, right.page);
+		if (sortBy && left.order && right.order) return compareValues(sortBy, left.order, right.order) * (descending ? -1 : 1) || compareTitles(left.page, right.page);
 		return Number(!left.order) - Number(!right.order) || compareTitles(left.page, right.page);
 	});
 	if (!groupBy) return ordered.length > 0 ? [{ pages: ordered.map(({ page }) => page) }] : [];
@@ -247,7 +254,7 @@ export function fillList<Page extends ListedPage>(list: PageList, candidates: re
 		else groups.set(item.group?.key, [item]);
 	}
 	return [...groups.values()]
-		.sort(([left], [right]) => (left!.group && right!.group ? compareValues(groupBy, left!.group.value, right!.group.value) : Number(!left!.group) - Number(!right!.group)))
+		.sort(([left], [right]) => (left!.group && right!.group ? compareValues(groupBy, left!.group, right!.group) : Number(!left!.group) - Number(!right!.group)))
 		.map((items) => ({ heading: items[0]!.group ? upperFirst(items[0]!.group.name) : `${groupBy.label} not set`, pages: items.map(({ page }) => page) }));
 }
 

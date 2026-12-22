@@ -61,6 +61,8 @@ export default defineConfig({
         test: {
           name: "browser",
           include: ["tests/**/*.browser.test.ts"],
+          // An assertion waits a second by default, which a preview takes to arrive on that same busy runner.
+          expect: { poll: { timeout: process.env.CI ? 10_000 : 1000 } },
           browser: {
             enabled: true,
             provider: playwright(),

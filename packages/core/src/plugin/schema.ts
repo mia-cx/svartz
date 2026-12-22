@@ -32,6 +32,11 @@ const ServerModuleSchema = Schema.Struct({
   options: Schema.optional(Schema.Unknown),
 });
 
+const FieldKindFilesSchema = Schema.Struct({
+  kind: Schema.String.pipe(Schema.minLength(1)),
+  component: Schema.String.pipe(Schema.minLength(1)),
+});
+
 const PluginSchema = Schema.Struct({
   id: Schema.String.pipe(Schema.minLength(1)),
   contractVersion: Schema.optional(Schema.String),
@@ -39,6 +44,7 @@ const PluginSchema = Schema.Struct({
   server: Schema.optional(ServerModuleSchema),
   // Each declaration's shape is `@svartz/auth`'s to check, since it alone reads them.
   permissions: Schema.optional(Schema.Array(Schema.Unknown)),
+  fieldKinds: Schema.optional(Schema.Array(FieldKindFilesSchema)),
   forVault: Schema.optional(FnSchema),
   options: Schema.optional(Schema.Unknown),
   reads: Schema.optional(Schema.Array(Schema.String)),
@@ -68,6 +74,7 @@ const KNOWN_KEYS = new Set<string>([
   "disabled",
   "server",
   "permissions",
+  "fieldKinds",
   "forVault",
   "options",
   "reads",
@@ -152,6 +159,13 @@ function validatePluginShape(
     throw new PluginValidationError({
       pluginId,
       message: `"server" must be { module: string, options? }`,
+    });
+  }
+
+  if (raw.fieldKinds !== undefined && Either.isLeft(Schema.decodeUnknownEither(Schema.Array(FieldKindFilesSchema))(raw.fieldKinds))) {
+    throw new PluginValidationError({
+      pluginId,
+      message: `"fieldKinds" must list { kind: string, component: string }, the paths of each kind's files`,
     });
   }
 

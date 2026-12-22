@@ -1,6 +1,7 @@
 /** The build's side of page types: warnings for what is wrong, backlinks from link fields, and categories. */
 import { attachmentPath, type PluginContext, type ProcessedFile, type RawLink, type SvartzPlugin } from '@svartz/core';
 import { listProblems } from './lists.js';
+import { fieldKindsWith } from './plugin-kinds.js';
 import {
 	definedBy,
 	pageCategories,
@@ -33,6 +34,7 @@ function readNotes(ctx: PluginContext) {
 	const { dateFormat: _, ...metadataKeys } = ctx.config.frontmatter;
 	const { types, problems } = readPageTypes(notes.map(sourceOf), {
 		folder: typesFolder(ctx.config.theme),
+		kinds: fieldKindsWith(ctx.fieldKinds),
 		metadataFields: Object.values(metadataKeys)
 	});
 	problems.filter(({ fatal }) => !fatal).forEach(warn);

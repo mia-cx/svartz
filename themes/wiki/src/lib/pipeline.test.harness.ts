@@ -1,5 +1,5 @@
 /** What the wiki's build plugins run in, for tests that take notes through the real pipeline. */
-import type { PluginContext, ProcessedFile } from '@svartz/core';
+import type { PluginContext, ProcessedFile, RegisteredFieldKind } from '@svartz/core';
 
 export const note = (path: string, frontmatter: string, body = ''): ProcessedFile => ({
 	path,
@@ -14,10 +14,11 @@ export interface BuildOptions {
 	readonly passwordGroups?: object;
 	readonly mountPath?: string;
 	readonly meta?: object;
+	readonly fieldKinds?: readonly RegisteredFieldKind[];
 }
 
 /** A build of `files` that has run no stage yet. */
-export const contextOf = (files: ProcessedFile[], { theme, frontmatter, passwordGroups = {}, mountPath = '', meta }: BuildOptions = {}) =>
+export const contextOf = (files: ProcessedFile[], { theme, frontmatter, passwordGroups = {}, mountPath = '', meta, fieldKinds }: BuildOptions = {}) =>
 	({
 		config: {
 			id: 'wiki',
@@ -44,6 +45,7 @@ export const contextOf = (files: ProcessedFile[], { theme, frontmatter, password
 			passwordGroups,
 			plugins: []
 		},
+		fieldKinds,
 		files,
 		artifacts: new Map(),
 		meta: new Map<string, unknown>([['svartz:theme', { routes: [] }], ...Object.entries({ ...meta })])

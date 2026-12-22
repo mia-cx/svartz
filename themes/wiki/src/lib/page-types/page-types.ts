@@ -21,6 +21,7 @@ import {
 	builtInKinds,
 	isEmpty,
 	isRecord,
+	isScalar,
 	plainText,
 	textKind,
 	type FieldKind,
@@ -315,10 +316,17 @@ export const withRecords = (values: readonly FieldValue[]): FieldValue[] =>
 /** The title of the page a link leads to, or undefined to call it by the name the link has. */
 export type TitleOf = (link: PageLink) => string | undefined;
 
+/**
+ * A value as text, which is also what makes two values the same: the kind's own `text`, or the value itself when that
+ * is text already. A plugin may read a value into anything, and one only it understands goes by what was `written`.
+ */
+export const valueText = (kind: FieldKind, value: unknown, written: string): string =>
+	kind.text?.(value).trim() || (isScalar(value) ? plainText(value).trim() : '') || written;
+
 /** What a value reads as on its own: each page it links to, or the value as text. */
-export function valueNames({ kind }: FieldDefinition, value: unknown, titleOf: TitleOf = () => undefined): string[] {
+export function valueNames(kind: FieldKind, value: unknown, written: string, titleOf: TitleOf = () => undefined): string[] {
 	const pages = (kind.links?.(value) ?? []).map((link) => titleOf(link) ?? link.target.split('/').at(-1)!);
-	return pages.length > 0 ? pages : [plainText(value)];
+	return pages.length > 0 ? pages : [valueText(kind, value, written)];
 }
 
 /**
@@ -334,7 +342,7 @@ export function pageCategories(type: PageType, properties: Properties, titleOf?:
 		if (definition.kind.records && !recordsOf(value).some(({ values }) => values[0]?.name)) return [];
 		const { category } = definition;
 		// A slash in a category starts one within another, which only the pattern should do.
-		return valueNames(definition, result.value, titleOf).map((name) => upperFirst(category.replaceAll(VALUE, () => name.replaceAll('/', '-'))));
+		return valueNames(definition.kind, result.value, value.text, titleOf).map((name) => upperFirst(category.replaceAll(VALUE, () => name.replaceAll('/', '-'))));
 	});
 	return [...new Set(titles)];
 }

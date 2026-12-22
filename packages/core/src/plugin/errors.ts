@@ -32,12 +32,13 @@ class PluginHookError extends Error {
   }
 }
 
+/** What went wrong in a pipeline run. Its message lists every error, since the build log prints nothing else of it. */
 class PluginAggregateError extends Error {
   readonly _tag = "PluginAggregateError" as const;
   readonly errors: readonly PluginHookError[];
 
   constructor(opts: { message: string; errors: readonly PluginHookError[] }) {
-    super(opts.message);
+    super([`${opts.message}:`, ...opts.errors.map(({ pluginId, message }) => `  [${pluginId}] ${message}`)].join("\n"));
     this.name = "PluginAggregateError";
     this.errors = opts.errors;
   }

@@ -17,7 +17,7 @@
 	{/if}
 	{#each infobox.sections as section, index (index)}
 		{#if section.heading}<p class="infobox-section sv-label">{section.heading}</p>{/if}
-		<InfoboxRows rows={section.rows} {entry} {vault} />
+		<InfoboxRows rows={section.rows} values={infobox.values} {entry} {vault} />
 	{/each}
 </aside>
 

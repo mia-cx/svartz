@@ -38,8 +38,8 @@ const themeKey = (page: Page | undefined) => {
  * the site doesn't compose, when two renderers detect the page, or when a
  * renderer rejects the page's metadata.
  */
-export function choosePage(composition: Composition, page: Page, folderNotes: readonly Page[] = [], vault?: Pick<VaultView, 'entries' | 'metadataFields'>): PageChoice | undefined {
-	const site = vault && { entries: vault.entries, metadataFields: vault.metadataFields, themeConfig: composition.themeConfig ?? {} };
+export function choosePage(composition: Composition, page: Page, folderNotes: readonly Page[] = [], vault?: Pick<VaultView, 'entries' | 'metadataFields' | 'fieldKinds'>): PageChoice | undefined {
+	const site = vault && { entries: vault.entries, metadataFields: vault.metadataFields, fieldKinds: vault.fieldKinds, themeConfig: composition.themeConfig ?? {} };
 	const where = page.path ?? page.slug;
 	const fail = (reason: string, cause?: unknown): never => {
 		throw new ThemeSelectionError(`[svartz:theme] "${where}" can't render: ${reason}`, { cause });

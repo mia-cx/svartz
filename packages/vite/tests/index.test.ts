@@ -1,9 +1,9 @@
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Artifact, ResolvedConfig } from "@svartz/core";
+import type { Artifact, PluginContext, ResolvedConfig } from "@svartz/core";
 import {
   RESOLVED_ARTIFACTS_VIRTUAL_ID,
   RESOLVED_THEME_VIRTUAL_ID,
@@ -325,6 +325,44 @@ describe("@svartz/vite plugin", () => {
     expect(runStagesMock).not.toHaveBeenCalled();
   });
 
+  it("reads a plugin's field kind again when a file it imports changes, outside the vault too", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "svartz-field-kind-")));
+    try {
+      await writeFile(join(root, "package.json"), '{ "type": "module" }');
+      await writeFile(join(root, "place.ts"), 'import { example } from "./example.js";\nexport default { name: "place", example };');
+      await writeFile(join(root, "example.js"), 'export const example = "Harbour";');
+      resolveRuntimePluginsMock.mockReturnValue([{ id: "atlas", fieldKinds: [{ kind: join(root, "place.ts"), component: join(root, "Place.svelte") }] }]);
+      const plugin = svartz({ config: testConfig, env: {}, mode: "test" });
+      const server = devServer();
+      plugin.configureServer?.(server as never);
+      await plugin.buildStart?.call({} as never);
+      const kinds = () => (runStagesMock.mock.lastCall as [unknown, PluginContext])[1].fieldKinds;
+      expect(kinds()).toEqual([{ plugin: "atlas", kind: { name: "place", example: "Harbour" } }]);
+      expect(server.watcher.add.mock.calls.flat(2)).toContain(join(root, "example.js"));
+
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await writeFile(join(root, "example.js"), 'export const example = "Central";');
+      server.watcher.emit("change", join(root, "example.js"));
+      await vi.waitFor(() => expect(server.ws.send).toHaveBeenCalledWith({ type: "full-reload" }), 3000);
+      expect(kinds()).toEqual([{ plugin: "atlas", kind: { name: "place", example: "Central" } }]);
+      await server.close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("says a field kind must be an ES module when it is CommonJS", async () => {
+    const root = await mkdtemp(join(tmpdir(), "svartz-field-kind-"));
+    try {
+      await writeFile(join(root, "place.js"), 'module.exports = { name: "place" };');
+      resolveRuntimePluginsMock.mockReturnValue([{ id: "atlas", fieldKinds: [{ kind: join(root, "place.js"), component: join(root, "Place.svelte") }] }]);
+      const plugin = svartz({ config: testConfig, env: {}, mode: "test" });
+      await expect(plugin.buildStart?.call({} as never)).rejects.toThrow(/Plugin "atlas" .*place\.js.*a field kind is an ES module.*export default/s);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("releases Cloudflare dev bindings when a middleware-mode server closes", async () => {
     const projectRoot = await mkdtemp(join(tmpdir(), "svartz-dev-bindings-"));
     try {
@@ -542,6 +580,17 @@ describe("@svartz/vite version snapshots", () => {
   });
 
   // Proves a host page added where a snapshot note was builds the snapshot again, so routes allocate as a clean build's.
+  it("builds again when a file a field kind imports changes", async () => {
+    const kind = join(root, "place.ts");
+    await writeFile(kind, 'import { example } from "./example.js";\nexport default { name: "place", example };');
+    await writeFile(join(root, "example.js"), 'export const example = "Harbour";');
+    resolveRuntimePluginsMock.mockReturnValue([{ id: "atlas", fieldKinds: [{ kind, component: join(root, "Place.svelte") }] }]);
+    expect(await build(snapshotConfig())).toBe(1);
+    expect(await build(snapshotConfig())).toBe(1);
+    await writeFile(join(root, "example.js"), 'export const example = "Central";');
+    expect(await build(snapshotConfig())).toBe(2);
+  });
+
   it("builds a host snapshot again when the host's routes change", async () => {
     publishing();
     const config = snapshotConfig({ target: { type: "host" }, mountPath: "/v1" });
