@@ -13,7 +13,7 @@ import { toHtml } from "hast-util-to-html";
 import { visit } from "unist-util-visit";
 import { attachmentResolver, encodeAttachmentPath, renderAssetEmbed, splitEmbedInner, urlSuffix } from "./internal/attachments";
 import remarkGfm from "./internal/gfm";
-import { findLinkSpans, mediaEmbeds, replaceEmbeds, replaceHtmlNoteLinks, type PositionedLink } from "./internal/link-spans";
+import { findLinkSpans, linkLabelHtml, mediaEmbeds, replaceEmbeds, replaceHtmlNoteLinks, type PositionedLink } from "./internal/link-spans";
 import { markdownProcessor } from "./internal/markdown-processor";
 import { buildSlugMap, resolveLink, type NoteLink } from "./internal/resolve";
 import { extractFrontmatter } from "./internal/parse";
@@ -98,7 +98,7 @@ function prepare(
     return slug === null || slug === NEW_NOTE ? undefined : url(slug, section);
   });
   const linked = findLinkSpans(body).reduceRight((content, link) => {
-    const label = escapeHtml(link.label ?? link.target);
+    const label = linkLabelHtml(link);
     const asset = link.type === "wikilink" ? attachment(link.section ? `${link.target}#${link.section}` : link.target)?.href : undefined;
     const slug = asset === undefined ? resolve(link) : null;
     // A link to the new note itself, wikilink or Markdown, shows unresolved: the build settles its URL only once it

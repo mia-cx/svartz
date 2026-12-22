@@ -33,7 +33,7 @@
   "license": "SEE LICENSE IN LICENSE",
   "dependencies": {
     "@svartz/plugins": "workspace:*",
-    "effect": "^3.19.19",
+    "effect": "^3.22.6",
     "github-slugger": "^2.0.0",
     "hast-util-to-html": "^9.0.5",
     "hast-util-to-string": "^3.0.1",

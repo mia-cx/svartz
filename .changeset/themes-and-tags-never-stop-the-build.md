@@ -8,7 +8,7 @@ Three more mistakes in one page no longer keep the site from being published. Ea
 
 - a `theme:` the site doesn't have; the page uses the next folder's theme, or the site's own
 - a page that two renderers claim, or whose metadata one rejects, such as an API page with a broken schema; it shows as a plain note
-- an address that can't be decoded, such as `/50%/`; the link leads to the site's "not found" page
+- an address that can't be read, such as `/50%/` or `/\`; the link leads to the site's "not found" page
 
 If you relied on the build to fail on broken API or tool metadata, check its log for "rejected its metadata".
 

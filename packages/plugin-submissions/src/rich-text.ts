@@ -14,8 +14,6 @@ import {
   EditorSelection,
   EditorState,
   Prec,
-  StateEffect,
-  StateField,
   Transaction,
   findClusterBreak,
   type ChangeSpec,
@@ -26,6 +24,7 @@ import { Decoration, EditorView, ViewPlugin, keymap, type DecorationSet, type Vi
 import type { SyntaxNode } from "@lezer/common";
 import { bodyStart, CALLOUT, frontmatterEnd, markdown, syntaxDecorations } from "./live-preview";
 import { closeProperties, fromPanel, propertiesPanel, updateProperties } from "./properties";
+import { separators, separatorsAdded, type Separator } from "./separators";
 import { addFiles, addLabel, siteUploads } from "./uploads";
 
 // --- Raw blocks ---------------------------------------------------------------------------------------------------
@@ -381,24 +380,6 @@ function calloutAt(state: EditorState): SyntaxNode | undefined {
   return undefined;
 }
 
-/** A blank line that wrapping put above or below a callout: a position in it, and its side of that callout. */
-interface Separator {
-  readonly pos: number;
-  readonly side: "above" | "below";
-}
-const separatorsAdded = StateEffect.define<readonly Separator[]>();
-/**
- * The blank lines that wrapping put beside callouts, so that taking one apart removes its own, not the author's or a
- * neighbouring callout's: in the text they look alike.
- */
-const separators = StateField.define<readonly Separator[]>({
-  create: () => [],
-  update(value, tr) {
-    const kept = tr.docChanged ? value.map(({ pos, side }) => ({ pos: tr.changes.mapPos(pos), side })) : value;
-    return tr.effects.reduce((all, effect) => (effect.is(separatorsAdded) ? [...all, ...effect.value] : all), kept);
-  },
-});
-
 /** Put the selected lines in a callout of `type`, nested in any quote or callout that they carry on from. */
 function wrapInCallout(view: EditorView, type: string) {
   const { state } = view;
@@ -429,6 +410,17 @@ function wrapInCallout(view: EditorView, type: string) {
   view.dispatch({ changes, effects: separatorsAdded.of(added), userEvent: "input.format" });
 }
 
+/** Whether a callout inside `callout` starts right under its type, or ends where it does. */
+function holdsCallout(state: EditorState, callout: SyntaxNode, edge: "start" | "end"): boolean {
+  const first = state.doc.lineAt(callout.from).number;
+  const last = state.doc.lineAt(callout.to).number;
+  for (let node = callout.lastChild; node; node = edge === "end" ? node.lastChild : node.prevSibling) {
+    if (node.name !== "Blockquote" || !CALLOUT.test(state.sliceDoc(node.from, state.doc.lineAt(node.from).to))) continue;
+    if (edge === "end" ? state.doc.lineAt(node.to).number === last : state.doc.lineAt(node.from).number === first + 1) return true;
+  }
+  return false;
+}
+
 /** Take `callout` apart into the lines it holds, in the quotes around it: the inverse of {@link wrapInCallout}. */
 function unwrapCallout(view: EditorView, callout: SyntaxNode) {
   const { state } = view;
@@ -450,13 +442,16 @@ function unwrapCallout(view: EditorView, callout: SyntaxNode) {
     if (mark) changes.push({ from: line.from + around! + mark[1]!.length, to: line.from + around! + mark[0].length });
   }
 
+  // One beside this callout is quoted as deep as what is around it. A callout that ends or starts on the same line has
+  // its own, quoted otherwise.
   const isSeparator = (line: Line, side: Separator["side"]) =>
-    isBlank(line) && state.field(separators).some((added) => added.side === side && line.from <= added.pos && added.pos <= line.to);
-  if (first.number > 1) {
+    isBlank(line) && quoteDepth(state, line) === outer && state.field(separators).some((added) => added.side === side && line.from <= added.pos && added.pos <= line.to);
+  // A callout inside that is left at an edge needs the blank line there now, and takes it along when it goes.
+  if (first.number > 1 && !(wholeLine && holdsCallout(state, callout, "start"))) {
     const above = doc.line(first.number - 1);
     if (isSeparator(above, "above")) changes.push({ from: above.from, to: above.to + 1 });
   }
-  if (last.number < doc.lines) {
+  if (last.number < doc.lines && !holdsCallout(state, callout, "end")) {
     const below = doc.line(last.number + 1);
     if (isSeparator(below, "below")) changes.push({ from: below.from - 1, to: below.to });
   }
@@ -879,7 +874,6 @@ export function richText(): Extension {
     keepOutOfSyntax,
     // After keepOutOfSyntax, so it runs first: transaction filters run last to first.
     openBody,
-    separators,
     chrome,
     Prec.high(keymap.of([
       { key: "Mod-b", run: runTool("bold") },

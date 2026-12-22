@@ -54,10 +54,12 @@ describe('choosePage', () => {
 	it('makes a plain note of a page two renderers claim or one rejects, and says so once however often it is asked', () => {
 		for (let n = 0; n < 2; n++) expect(choosePage(site, page('a.md', { infobox: {}, operation: {} }))).toBeUndefined();
 		const strict: ThemeExtension = { id: 'strict', renderers: [{ id: 'strict', detect: () => { throw new Error('no path'); }, body: component }] };
-		expect(choosePage({ primary: minimal, extensions: [minimal, strict] }, page('b.md'))).toBeUndefined();
+		expect(choosePage({ primary: minimal, extensions: [minimal, wiki, strict] }, page('b.md', { infobox: {} }))).toBeUndefined();
+		expect(choosePage({ primary: minimal, extensions: [minimal, wiki, strict] }, page('c.md', { theme: 'strict' }))).toEqual({ theme: strict });
 		expect(warnings.mock.calls.flat()).toEqual([
 			'[svartz:theme] a.md: rest (@svartz/theme-api-docs) and infobox (@svartz/theme-wiki) both render it, so it shows as a plain note. Set `theme:` to choose one',
-			'[svartz:theme] b.md: the strict renderer rejected its metadata, so the page shows as a plain note: no path'
+			'[svartz:theme] b.md: the strict renderer rejected its metadata, so the page shows as a plain note: no path',
+			'[svartz:theme] c.md: the strict renderer rejected its metadata, so the page shows as a plain note: no path'
 		]);
 	});
 

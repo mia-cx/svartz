@@ -12,6 +12,7 @@ import { allocateRoutesPlugin } from "../src/allocate-routes";
 import { resolveLinks } from "../src/resolve-links";
 import { transformDescription } from "../src/transform-description";
 import { indexContent } from "../src/index-content";
+import { rebaseLinks } from "../src/internal/agent-markdown";
 import { emitDiscovery } from "../src/emit-discovery";
 import { fileToSlug } from "../src/internal/slug";
 
@@ -103,6 +104,11 @@ const vault = () => [
 ];
 
 describe("Markdown copies for LLM agents", () => {
+  it("leaves what is no address as written, and carries on", () => {
+    const from = new URL("https://wiki.example/guide/");
+    expect(rebaseLinks('[a](</\\\\>) <a href="/\\">b</a> [c](../d/)', from, (url) => url.pathname)).toBe('[a](</\\\\>) <a href="/\\">b</a> [c](/d/)');
+  });
+
   it.each([
     { name: "missing", fields: "", properties: {}, title: "Note", description: "Body text." },
     { name: "authored", fields: "title: Authored\ndescription: Summary.\n", properties: { title: "Authored", description: "Summary." }, title: "Authored", description: "Summary." },
@@ -370,6 +376,14 @@ describe("Markdown copies for LLM agents", () => {
     const asset = await emit(build([file("guides/setup.md", "---\ntitle: Setup\n---\nSee [the API](../reference/api.md).")]));
     expect(asset("guides/setup.md")).toContain("See the API.");
     expect(asset("llms-full.txt")).toContain("See the API.");
+  });
+
+  it("keeps a wikilink's formatting in the page's copy", async () => {
+    const asset = await emit(build([file("setup.md", "---\ntitle: Setup\n---\nSee [[next|the *next* `steps[0]`]] and [[gone|the *old* one]].\n\n[[next|a \\` then `steps[0]`]]\n\n![[next|the *next* one]]\n\n| Step |\n| - |\n| ![[next\\|the next]] |"), file("next.md", "---\ntitle: Next\n---\nMore.")]));
+    expect(asset("setup.md")).toMatch(/See \[the \*next\* `steps\[0\]`\]\([^)]*next\.md\) and the \*old\* one\./);
+    expect(asset("setup.md")).toMatch(/^\[a \\` then `steps\[0\]`\]\([^)]*next\.md\)$/m);
+    expect(asset("setup.md")).toMatch(/^\[the \*next\* one\]\([^)]*next\.md\)$/m);
+    expect(asset("setup.md")).toMatch(/^\| \[the next\]\([^)]*next\.md\) \|$/m);
   });
 
   it("keeps each page's references and fences to itself in llms-full.txt", async () => {

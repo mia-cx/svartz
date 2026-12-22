@@ -6,6 +6,7 @@
  */
 
 import { definePlugin } from "@svartz/core";
+import { embedStart, isNote, targetFinder } from "./internal/embeds";
 import { extractHeadings } from "./internal/parse";
 
 export const transformToc = definePlugin(() => ({
@@ -13,12 +14,11 @@ export const transformToc = definePlugin(() => ({
 
   transformToc: {
     run(ctx) {
+      const find = targetFinder(ctx);
       for (const file of ctx.files) {
-        if (!file.extension || ![".md", ".mdx", ".svx"].includes(file.extension)) {
-          continue;
-        }
+        if (!isNote(file)) continue;
 
-        file.toc = extractHeadings(file.content);
+        file.toc = extractHeadings(file.content, (inner) => embedStart(find.embed(inner, file)));
       }
     },
     options: { fatal: true },

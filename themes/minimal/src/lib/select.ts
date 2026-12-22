@@ -58,14 +58,15 @@ function namedTheme(composition: Composition, pages: readonly Page[]): ThemeExte
  * page's vault, for renderers that read more than the page itself.
  *
  * A mistake never stops the page: the build warns, naming it, and a `theme:`
- * the site doesn't compose is ignored, as is a renderer that rejects the
- * page's metadata. A page two renderers detect is a plain note.
+ * the site doesn't compose is ignored. A page two renderers detect, or whose
+ * metadata one rejects, is a plain note.
  */
 export function choosePage(composition: Composition, page: Page, folderNotes: readonly Page[] = [], vault?: Pick<VaultView, 'entries' | 'metadataFields' | 'fieldKinds'>): PageChoice | undefined {
 	const site = vault && { entries: vault.entries, metadataFields: vault.metadataFields, fieldKinds: vault.fieldKinds, themeConfig: composition.themeConfig ?? {} };
 	const where = page.path ?? page.slug;
 	const chosen = namedTheme(composition, [page, ...folderNotes]);
 
+	const plain = chosen && chosen !== composition.primary ? { theme: chosen } : undefined;
 	const claims: { theme: ThemeExtension; renderer: PageRenderer; data: unknown }[] = [];
 	for (const theme of chosen ? [chosen] : composition.extensions) {
 		for (const renderer of theme.renderers ?? []) {
@@ -74,6 +75,7 @@ export function choosePage(composition: Composition, page: Page, folderNotes: re
 				if (data !== undefined) claims.push({ theme, renderer, data });
 			} catch (error) {
 				warnOnce(`${where}: the ${renderer.id} renderer rejected its metadata, so the page shows as a plain note: ${error instanceof Error ? error.message : String(error)}`);
+				return plain;
 			}
 		}
 	}
@@ -83,7 +85,7 @@ export function choosePage(composition: Composition, page: Page, folderNotes: re
 	if (distinct.length > 1) {
 		warnOnce(`${where}: ${distinct.map((claim) => `${claim.renderer.id} (${claim.theme.id})`).join(' and ')} both render it, so it shows as a plain note. Set \`theme:\` to choose one`);
 	}
-	return chosen && chosen !== composition.primary ? { theme: chosen } : undefined;
+	return plain;
 }
 
 /**

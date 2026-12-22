@@ -375,6 +375,54 @@ describe("a picture added in the frontmatter", () => {
   });
 });
 
+describe("a picture on its way to a field", () => {
+  it.each([
+    ["a picture goes there", reference("a", "avif"), `---\r\ntype: artwork\r\nimage: ${reference("a", "avif")}\r\n---\r\nText\r\n`],
+    ["anything else goes in the text", `media:${"a".repeat(64)}.pdf`, `---\r\ntype: artwork\r\nimage:\r\n---\r\n![upload](media:${"a".repeat(64)}.pdf)\r\n\r\nText\r\n`],
+  ])("is known by what the site found when the browser can't name its type: %s", async (_case, stored, result) => {
+    await edit("---\r\ntype: artwork\r\nimage:\r\n---\r\nText\r\n", "Source", { forms: FORMS });
+    await cursorAfter("image:");
+    paste(editor().element(), [new File(["bytes"], "upload")]);
+    (await sending("upload")).arrive(stored);
+    await expect.element(row("upload")).not.toBeInTheDocument();
+    expect(await saved()).toBe(result);
+  });
+
+  it("gives the form its field back when it turns out not to be a picture", async () => {
+    await edit("---\r\ntype: artwork\r\nimage:\r\n---\r\nText\r\n", "Source", { forms: FORMS });
+    await cursorAfter("image:");
+    paste(editor().element(), [new File(["bytes"], "upload")]);
+    const { arrive } = await sending("upload");
+    await show("Rich text");
+    await expect.poll(() => document.querySelector(".svartz-submissions-image")?.contains(row("upload").element())).toBe(true);
+    await row("upload").getByRole("button", { name: "Cancel" }).element().focus();
+    arrive(`media:${"a".repeat(64)}.pdf`);
+    await expect.element(row("upload")).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Choose image: Image" })).toBeVisible();
+    await expect.element(page.getByRole("textbox", { name: /^Image/ })).toHaveFocus();
+    expect(await saved()).toBe(`---\r\ntype: artwork\r\nimage:\r\n---\r\n![upload](media:${"a".repeat(64)}.pdf)\r\n\r\nText\r\n`);
+  });
+
+  it.each(["Source", "the form"])("from %s is offered for another place once the page's type has no such field", async (from) => {
+    const note = "---\r\ntype: artwork\r\nimage:\r\n---\r\nText\r\n";
+    await edit(note, from === "Source" ? "Source" : "Rich text", { forms: FORMS });
+    if (from === "Source") {
+      await cursorAfter("image:");
+      paste(editor().element(), [picture()]);
+    } else {
+      paste(page.getByRole("textbox", { name: /^Image/ }).element(), [picture()]);
+      await show("Source");
+    }
+    const { arrive } = await sending("sunset.png");
+    await cursorAfter("type: artwork");
+    await userEvent.keyboard("{Shift>}{Home}{/Shift}type: plain");
+    arrive(reference("a"));
+    await expect.element(row("sunset.png")).toHaveTextContent("sunset.png is uploaded, but the field it was for is gone.");
+    await row("sunset.png").getByRole("button", { name: "Remove" }).click();
+    expect(await saved()).toBe(note.replace("artwork", "plain"));
+  });
+});
+
 describe("the form's picture", () => {
   const ARTWORK = "---\r\ntype: artwork\r\nname: Tide # its name\r\n---\r\nText\r\n";
   const image = () => document.querySelector(".svartz-submissions-image")!;
