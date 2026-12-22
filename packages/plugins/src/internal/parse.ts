@@ -16,6 +16,8 @@ import remarkGfm from "./gfm";
 const FRONTMATTER_OPEN_REGEX = /^(---|\+\+\+)\s*\r?\n/;
 const FRONTMATTER_BLOCK_REGEX = /^(---|\+\+\+)\s*\r?\n([\s\S]*?)\r?\n\1\s*(?:\r?\n|$)/;
 const TEMPLATER_TAG_REGEX = /<%[\s\S]*?%>/g;
+/** What YAML reads in place of a Templater tag. */
+const TEMPLATER_STAND_IN = "svartz-templater";
 const markdownParser = unified().use(remarkParse);
 const gfmParser = unified().use(remarkParse).use(remarkGfm);
 
@@ -29,19 +31,22 @@ const newlines = (text: string): number => text.split("\n").length - 1;
  * a Templater tag takes, either.
  */
 export function frontmatterErrorLine(content: string, error: unknown): number | undefined {
-  const { mark, line } = error as { readonly mark?: { readonly line: number }; readonly line?: number };
+  const { mark, line } = error as { readonly mark?: { readonly line: number; readonly position: number }; readonly line?: number };
   const block = FRONTMATTER_BLOCK_REGEX.exec(content);
   if (!block || (!mark && line === undefined)) return undefined;
-  const source = block[2]!;
   let below = mark ? mark.line : line! - 1;
-  for (const tag of mark ? source.matchAll(TEMPLATER_TAG_REGEX) : []) {
-    if (newlines(source.slice(0, tag.index)) < below) below += newlines(tag[0]);
+  // How many characters the stand-ins for the tags so far are shorter than the tags.
+  let shorter = 0;
+  for (const tag of mark ? block[2]!.matchAll(TEMPLATER_TAG_REGEX) : []) {
+    if (tag.index - shorter >= mark!.position) break;
+    below += newlines(tag[0]);
+    shorter += tag[0].length - TEMPLATER_STAND_IN.length;
   }
   return newlines(FRONTMATTER_OPEN_REGEX.exec(content)![0]) + below + 1;
 }
 
 function sanitizeFrontmatterSource(frontmatterSource: string): string {
-  return frontmatterSource.replace(TEMPLATER_TAG_REGEX, "svartz-templater");
+  return frontmatterSource.replace(TEMPLATER_TAG_REGEX, TEMPLATER_STAND_IN);
 }
 
 /**
