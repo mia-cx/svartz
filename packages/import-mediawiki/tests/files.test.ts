@@ -647,14 +647,14 @@ describe("two files with the same content", () => {
     expect(await git("rev-parse", "HEAD")).toBe(head);
   });
 
-  it("stay without a link that somebody took out, while the article still shows the file", async () => {
+  it.each([["and nothing else changed", true], ["though the other one went", false]])("stay without a link that somebody took out, while the article still shows the file, %s", async (_what, keepsBoth) => {
     const edits = [edit(1, "Paris", 2, `${figure("Ada's.png")}${figure("Grace's.png")}`), edit(2, "Lyon", 2, figure("Grace's.png"))];
     const { run, note, git, vault } = await setUp({ uploads: twins(), edits });
     const { site } = storage();
     await run({ files: site });
     await writeFile(path.join(vault, "File credits.md"), (await note("File credits")).replace("[[Lyon]], [[Paris]]", "[[Lyon]]"));
     await git("commit", "-qam", "Paris only borrowed it");
-    edits.push(edit(1, "Paris", 5, `<p>More</p>${figure("Ada's.png")}${figure("Grace's.png")}`));
+    edits.push(edit(1, "Paris", 5, `<p>More</p>${keepsBoth ? figure("Ada's.png") : ""}${figure("Grace's.png")}`));
     await run({ files: site });
     expect(credits(await note("File credits"))).toEqual({ "Ada's, Ada, 1 March 2026": "Paris", "Grace's, Grace, 1 March 2026": "Lyon" });
   });

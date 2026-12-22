@@ -6,14 +6,14 @@ import { parseMediaReference } from "@svartz/plugins/media";
 import { Effect } from "effect";
 import { createHash } from "node:crypto";
 import { isRevisionFailure, revisionReader, type PageContent } from "./articles";
-import { revisionAddress, type History, type Revision, type Wiki, type WikiContents } from "./client";
+import { readRevisionAddress, revisionAddress, type History, type Revision, type Wiki, type WikiContents } from "./client";
 import { categoryTag, linkCategories, unlinkTags, type Finding, type FindingKind } from "./convert";
 import { ANONYMOUS, author, commitSummary, importer, mayHoldAddress, quiet } from "./credit";
 import { RepositoryUnfit, WikiRequestFailed } from "./errors";
 import { LastGate, type Caught } from "./gate";
 import { linkChecker, type Held } from "./held";
-import { writeFileCredits } from "./file-credits";
-import { mediaName, planFiles, type FileJob, type FileMove, type FileOffer, type FileUpdate } from "./file-moves";
+import { writeFileCredits, type ShowingNote } from "./file-credits";
+import { mediaName, planFiles, type FileJob, type FileMove, type FileOffer, type FileUpdate, type PlacedFile } from "./file-moves";
 import { commitMessage } from "./ledger";
 import type { ResolvedMapping } from "./mapping";
 import { asFiles, merged, NoteBook, type NoteChange } from "./notebook";
@@ -308,19 +308,37 @@ export const importHistory = (job: HistoryJob) =>
       if (placed.length > 0) {
         const file = vault.imported.own.get(FILE_NOTE)?.[0] ?? now.plan.freeFile(FILE_NOTE, isTaken);
         const last = vault.texts.get(file);
-        /** The notes to credit a version in, besides those its line names already. */
-        const shownIn = (placed: ReturnType<FileMove["allPlaced"]>[number]) => [...book.notes].flatMap(([page, { file, content }]) => {
-          const note = { path: file.replace(/\.[^./]+$/, ""), title: content.title }, name = mediaName(placed.reference);
-          const shows = move!.shows(placed, page), twins = move!.twinsOf(placed);
-          // Only an interrupted import leaves a note without its credit. It doesn't say which of two twins the note shows.
-          if (shows === undefined) return !placed.isCredited && twins.length === 0 && wordsOf(content).includes(name) ? [note] : [];
-          if (!shows) return [];
-          // The branch as it was says which notes a finished import has credited. After that, a credit is whoever's who edits it.
-          if (!placed.isCredited || !before.texts.get(file)?.includes(name)) return [note];
-          const left = twins.filter((other) => !move!.showsFile(other.file, page));
-          return left.length > 0 ? [{ ...note, insteadOf: left }] : [];
-        });
-        const content = writeFileCredits(wiki, placed, shownIn, last);
+        /** Whether an article showed a file before this import, by the revision its note held; undefined when the wiki can't say. */
+        const showedBefore = (page: number, text: string, file: string) =>
+          Effect.gen(function* () {
+            const revision = readRevisionAddress(wiki, readNote(text).from)?.revision, note = known.get(page);
+            if (revision === undefined || !note) return undefined;
+            const old = yield* read(note, revision).pipe(Effect.catchAll((error) =>
+              (error instanceof WikiRequestFailed && !isRevisionFailure(error) ? orStop(error) : Effect.succeed(undefined))));
+            return old && !("redirectTo" in old) ? move!.namesIn(wordsOf({ fields: old.fields, body: old.markdown })).includes(file) : undefined;
+          });
+        /** Whether an article's credit is still to be given in a version's line. `twins` are those of other files with its content. */
+        const isToCredit = (one: (typeof placed)[number], twins: readonly PlacedFile[], page: number, { file, content }: { readonly file: string; readonly content: NoteWords }) =>
+          Effect.gen(function* () {
+            const name = mediaName(one.reference), shows = move!.shows(one, page);
+            // Only an interrupted import leaves a note without its credit. It doesn't say which of two twins the note shows.
+            if (shows === undefined) return !one.isCredited && twins.length === 0 && wordsOf(content).includes(name);
+            if (!shows) return false;
+            // The branch as it was says which notes a finished import has credited. After that, a credit is whoever's who edits it.
+            const text = before.texts.get(file);
+            if (!one.isCredited || !text?.includes(name)) return true;
+            // It may have shown a twin that's gone now. Only the wiki knows.
+            return !twins.every((other) => move!.showsFile(other.file, page)) && (yield* showedBefore(page, text, one.file.name)) === false;
+          });
+        const credits: { file: (typeof placed)[number]; notes: ShowingNote[] }[] = [];
+        for (const one of placed) {
+          const notes: ShowingNote[] = [], twins = move!.twinsOf(one);
+          for (const [page, note] of book.notes) {
+            if (yield* isToCredit(one, twins, page, note)) notes.push({ path: note.file.replace(/\.[^./]+$/, ""), title: note.content.title });
+          }
+          credits.push({ file: one, notes });
+        }
+        const content = writeFileCredits(wiki, credits, last);
         if (content !== last) yield* commit("Credit the files' uploaders", undefined, [], [{ file, content }]);
       }
     });

@@ -269,8 +269,9 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
     const placed = move?.allPlaced() ?? [];
     if (placed.length > 0) {
       const own = imported.own.get(FILE_NOTE)?.[0];
-      const shownIn = (file: (typeof placed)[number]) => arrived.filter(({ note }) => move!.shows(file, note.page.id)).map(({ note }) => ({ path: note.path, title: noteTitle(note) }));
-      const credits = writeFileCredits(wiki, placed, shownIn, new Map(present).get(own ?? ""));
+      const credits = writeFileCredits(wiki, placed.map((file) => ({
+        file, notes: arrived.filter(({ note }) => move!.shows(file, note.page.id)).map(({ note }) => ({ path: note.path, title: noteTitle(note) })),
+      })), new Map(present).get(own ?? ""));
       yield* writeOwnNote(options.vault, FILE_NOTE, own, gate.content(credits, own ?? `${FILE_NOTE}.md`));
     }
     const noteOf = (page: number) => [...arrived.map(({ note }) => note), ...existing].find((note) => note.page.id === page);

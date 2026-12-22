@@ -281,6 +281,11 @@ export class FileMove {
     return gained === undefined ? this.shown.get(page)?.has(key) : gained === key;
   }
 
+  /** The names of the files a text has places for, as the wiki has them now. */
+  namesIn(text: string): string[] {
+    return this.job.places.in(text).flatMap(({ name }) => this.files.find(name)?.name ?? []);
+  }
+
   /** Versions of other files with the same content. */
   twinsOf({ file, reference }: PlacedFile): PlacedFile[] {
     return [...this.placed.values()].filter((other) => other.file.name !== file.name && mediaName(other.reference) === mediaName(reference));
