@@ -67,7 +67,7 @@ export const recordedWiki = (): Promise<TestWiki> =>
     const rendered = /^\/w\/rest\.php\/v1\/transform\/wikitext\/to\/html\/(.+)$/.exec(pathname)?.[1];
     if (rendered) return recorded(`infobox-${rendered.replaceAll("_", "-")}.html`);
     if (pathname !== "/w/api.php") return undefined;
-    if (query.get("meta") === "siteinfo") return recorded("siteinfo.json");
+    if (query.get("meta")?.startsWith("siteinfo")) return recorded("siteinfo.json");
     if (query.get("list") === "allcategories") return recorded("categories.json");
     // Every edit here was made with an account, and this wiki is only imported as it was.
     if (query.get("list") === "allrevisions") return json({ query: { allrevisions: [] } });
@@ -149,14 +149,14 @@ export interface SmallWiki {
 const normalise = (title: string) => {
   const capital = (part: string) => part.charAt(0).toUpperCase() + part.slice(1);
   const spaced = title.replaceAll("_", " ").trim();
-  const prefix = /^(guide|file|user):\s*(.*)$/i.exec(spaced);
+  const prefix = /^(guide|file|user|template):\s*(.*)$/i.exec(spaced);
   return prefix ? `${capital(prefix[1]!.toLowerCase())}:${capital(prefix[2]!)}` : capital(spaced);
 };
 
 /** A wiki laid out as wiki.gg's are, with its API at the root. It lists two pages at a time, so listings continue. */
 export const smallWiki = ({ articles = {}, redirects: fixedRedirects = {}, edits, files = [], uploads = {}, rights, hiddenCategories = [], articlePath = "/wiki/$1", namesApi, host = "small.example", pages = {}, elsewhere = [], intercept }: SmallWiki): Promise<TestWiki> => {
   const document = (body: string): Answer => ({ body: `<!DOCTYPE html><html><head></head><body>${body}</body></html>` });
-  const namespaceOf = (title: string) => (title.startsWith("Guide:") ? 110 : title.startsWith("File:") ? 6 : title.startsWith("User:") ? 2 : 0);
+  const namespaceOf = (title: string) => (title.startsWith("Guide:") ? 110 : title.startsWith("File:") ? 6 : title.startsWith("User:") ? 2 : title.startsWith("Template:") ? 10 : 0);
   /** The wiki as it is now. A revision's id is its place in the list of edits. */
   const current = () => {
     const own = edits ?? Object.entries(articles).map(([title, html], index): Edit =>
@@ -183,7 +183,9 @@ export const smallWiki = ({ articles = {}, redirects: fixedRedirects = {}, edits
     const page = /^\/rest\.php\/v1\/page\/(.+)\/html$/.exec(pathname)?.[1];
     if (page) return page in pages ? document(pages[page]!) : undefined;
     // Rendering plain values changes nothing the tests look at.
-    if (pathname.startsWith("/rest.php/v1/transform/")) return document((JSON.parse(request.body) as { wikitext: string }).wikitext);
+    if (pathname.startsWith("/rest.php/v1/transform/")) {
+      return document((JSON.parse(request.body) as { wikitext: string }).wikitext.replaceAll("{{PAGENAME}}", pathname.split("/").at(-1)!.replaceAll("_", " ")));
+    }
     const upload = /^\/images\/(?:archive\/(\d+)\/)?(.+)$/.exec(pathname);
     if (upload) {
       const versions = Object.entries(uploads).find(([name]) => decodeURIComponent(uploadPath(name)) === upload[2])?.[1];
@@ -196,11 +198,12 @@ export const smallWiki = ({ articles = {}, redirects: fixedRedirects = {}, edits
       return json({ query: { allimages: Object.entries(uploads)
         .filter(([, versions]) => createHash("sha1").update(versions.at(-1)!.bytes).digest("hex") === query.get("aisha1")).map(([name]) => ({ name, title: `File:${name}` })) } });
     }
-    if (query.get("meta") === "siteinfo") {
+    if (query.get("meta")?.startsWith("siteinfo")) {
       return json({ query: {
         general: {
           sitename: "Small Wiki", server: `https://${host}`, script: "/index.php", articlepath: articlePath, mainpage: "Home", case: "first-letter",
         },
+        repos: [{ url: `//${host}/images`, thumbUrl: `//${host}/images/thumb` }, { url: `${origin}/images` }],
         rightsinfo: rights ?? { text: "", url: "" },
         namespaces: Object.fromEntries([
           { id: -1, name: "Special", content: false }, { id: 0, name: "", content: true }, { id: 1, name: "Talk", content: false }, { id: 2, name: "User", content: false }, { id: 6, name: "File", content: false },
@@ -282,7 +285,7 @@ export const smallWiki = ({ articles = {}, redirects: fixedRedirects = {}, edits
       redirects: [...followed].map(([from, to]) => ({ from, to })),
       pages: [...new Set(ends)].map((title) => {
         const article = found.find((candidate) => candidate.title === title);
-        const exists = article ?? (title in redirects || [...files, ...Object.keys(uploads)].includes(title.replace(/^File:/, "")) ? {} : { missing: true });
+        const exists = article ?? (title in redirects || title in pages || [...files, ...Object.keys(uploads)].includes(title.replace(/^File:/, "")) ? {} : { missing: true });
         // Like MediaWiki, only those that lead straight here.
         return { ns: namespaceOf(title), title, ...exists, redirects: Object.keys(redirects).filter((from) => redirects[from] === title && inAsked(from)).map((from) => ({ title: from })) };
       }),

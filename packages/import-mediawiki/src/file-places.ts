@@ -2,7 +2,8 @@
  * Where articles show or link to files. An article is converted before anybody knows whether its files come over, so
  * the converter writes a place for each one, and the import fills it in right before the text is written down.
  */
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
+import type { Wiki } from "./client";
 
 /** A file of the wiki, where an article shows it or links to it. */
 export interface FileUse {
@@ -48,18 +49,18 @@ export class FilePlaces {
 /** The file a thumbnail was made from: `/thumb/a/ab/Map.png/250px-Map.png` → `/a/ab/Map.png`. */
 export const originalFile = (url: string): string => url.replace(/\/thumb\/(.+)\/[^/]+$/, "/$1");
 
-/**
- * The file an address on the wiki's file server is of. MediaWiki sorts uploads into folders named after the MD5 of
- * their name, which tells them from any other address.
- */
-export function uploadedFile(address: string): string | undefined {
-  const [, folder, encoded] = /\/[0-9a-f]\/([0-9a-f]{2})\/([^/]+)$/.exec(originalFile(address.replace(/[?#].*$/s, ""))) ?? [];
-  if (folder === undefined || encoded === undefined) return undefined;
-  let name = encoded;
+const withoutScheme = (url: string) => url.replace(/^https?:/i, "");
+
+/** The file an address in one of the wiki's own upload folders is of, or of a thumbnail of. */
+export function uploadedFile(wiki: Wiki, address: string): string | undefined {
+  const original = withoutScheme(originalFile(address.replace(/[?#].*$/s, "")));
+  const folder = wiki.uploads.map((each) => `${withoutScheme(each).replace(/\/+$/, "")}/`).find((each) => original.startsWith(each));
+  // Its older versions are in here, under names of their own.
+  if (folder === undefined || original.startsWith(`${folder}archive/`)) return undefined;
+  const name = original.split("/").at(-1)!;
   try {
-    name = decodeURIComponent(encoded);
+    return decodeURIComponent(name).replaceAll("_", " ") || undefined;
   } catch {
-    // As it's written, then.
+    return name.replaceAll("_", " ");
   }
-  return createHash("md5").update(name.replaceAll(" ", "_")).digest("hex").startsWith(folder) ? name.replaceAll("_", " ") : undefined;
 }

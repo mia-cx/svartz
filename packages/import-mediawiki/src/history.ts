@@ -6,7 +6,7 @@ import { Effect } from "effect";
 import { createHash } from "node:crypto";
 import { isRevisionFailure, revisionReader, type PageContent } from "./articles";
 import { revisionAddress, type History, type Revision, type Wiki, type WikiContents } from "./client";
-import { categoryTag, linkCategories, unlinkTags, type Finding } from "./convert";
+import { categoryTag, linkCategories, unlinkTags, type Finding, type FindingKind } from "./convert";
 import { ANONYMOUS, author, commitSummary, importer, mayHoldAddress, quiet } from "./credit";
 import { RepositoryUnfit, WikiRequestFailed } from "./errors";
 import { LastGate, type Caught } from "./gate";
@@ -16,14 +16,17 @@ import { planFiles, type FileJob, type FileMove, type FileOffer, type FileUpdate
 import { commitMessage } from "./ledger";
 import type { ResolvedMapping } from "./mapping";
 import { asFiles, merged, NoteBook, type NoteChange } from "./notebook";
-import { noteTitle, readNote, tagsOf, writeNote, type ImportedNotes } from "./notes";
+import { changeWords, noteTitle, readNote, tagsOf, wordsOf, writeNote, type ImportedNotes, type NoteWords } from "./notes";
 import { FILE_NOTE, LICENCE_NOTE, planVault, type Note, type Plan } from "./plan";
 import { wikiOrigin, writeLicence, type FileOutcome, type HistoryCounts, type LocalChange } from "./report";
 import { CommitWriter, dropProgress, findProgress, finish, readBlobs, type FileChange, type JobName, type Repository } from "./repository";
 import { comparePages, readVault, type Vault } from "./vault";
 
-/** Part of what names an import's progress, with the mapping, what the wiki hides and how many addresses it knows: under more of any, it starts over. A new number keeps commits of another format from being gone on from. */
-const FORMAT = 5;
+/** What the report says about every edit, not only about the text an article ends on. */
+const IN_EVERY_EDIT = new Set<FindingKind>(["held", "wiki-address", "unmapped-parameter"]);
+
+/** Part of what names an import's progress, with the mapping, what the wiki hides and who edited it without an account: when any changes, it starts over. A new number keeps commits of another format from being gone on from. */
+const FORMAT = 6;
 
 export interface HistoryJob {
   readonly wiki: Wiki;
@@ -72,11 +75,10 @@ const requireNames = ({ wiki, repository, withoutKnown }: HistoryJob, imported: 
     message: `${what} has the address of somebody who edited the wiki without an account in its name. Rename ${withoutKnown(name)}, where ${ANONYMOUS} stands for the address${rest}`,
   });
   if (withoutKnown(repository.prefix) !== repository.prefix) return stop("The vault's folder, or one around it,", repository.prefix.replace(/\/$/, ""), ", and import again.");
-  const file = imported.files.find((name) => withoutKnown(name) !== name);
+  const [page, file] = [...imported.articles].find(([, name]) => withoutKnown(name) !== name) ?? [];
   if (file === undefined) return Effect.void;
-  const page = [...imported.articles].find(([, name]) => name === file)?.[0];
   return stop("An imported note", repository.prefix + file,
-    `${page === undefined ? "" : ` (it's ${wiki.indexUrl}?curid=${page})`}, commit that, and import again. The commits you have already keep the old name.`);
+    ` (it's ${wiki.indexUrl}?curid=${page}), commit that, and import again. The commits you have already keep the old name.`);
 };
 
 /**
@@ -87,7 +89,9 @@ export const importHistory = (job: HistoryJob) =>
   Effect.gen(function* () {
     const { wiki, contents, mapping, repository, history } = job;
     const digest = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
-    const name: JobName = { vault: digest(repository.prefix), job: digest(FORMAT, wiki.indexUrl, mapping, job.only, history.hidden, history.addresses.size, ...(job.files ? ["files"] : [])) };
+    // The ids of these edits change with the people who made them, and say nothing about who they are.
+    const anonymous = history.revisions.filter(({ user }) => user.name === undefined).map(({ id }) => id).sort((a, b) => a - b);
+    const name: JobName = { vault: digest(repository.prefix), job: digest(FORMAT, wiki.indexUrl, mapping, job.only, history.hidden, anonymous, ...(job.files ? ["files"] : [])) };
     const before = yield* readVault(repository, wiki, repository.head);
     yield* requireNames(job, before.imported);
     const progress = yield* findProgress(repository, name);
@@ -178,7 +182,7 @@ export const importHistory = (job: HistoryJob) =>
       move = yield* planFiles(job.files, {
         texts: order.flatMap(({ page, time, revision }) => {
           const content = earlier.get(revision.id);
-          return content ? [{ page, time, text: "redirectTo" in content ? "" : content.markdown }] : [];
+          return content ? [{ page, time, text: "redirectTo" in content ? "" : wordsOf({ fields: content.fields, body: content.markdown }) }] : [];
         }),
         notes: untouched.filter(([page]) => job.only.length === 0 || asked.has(page)).map(([page, file]) => ({ page, text: vault.texts.get(file)! })),
         recorded: vault.ledger.files,
@@ -231,18 +235,18 @@ export const importHistory = (job: HistoryJob) =>
       return (mayNotShow(summary) ? undefined : commitSummary(summary)) ?? (job.held.isNamedIn(verb) ? "Edit an article" : quiet(verb));
     };
     /** The text each article has by now, with places for its files. */
-    const texts = new Map<number, string>();
-    const fill = (text: string, page: number, time: number) => (move ? move.fill(text, page, time) : Effect.succeed(text));
+    const texts = new Map<number, NoteWords>();
+    const fill = (words: NoteWords, page: number, time: number) => (move ? changeWords(words, (text) => move!.fill(text, page, time)) : Effect.succeed(words));
 
     /** Shows a file's new version in the notes that show the file. */
     const updateFile = (update: FileUpdate) =>
       Effect.gen(function* () {
         const changes: NoteChange[] = [];
         for (const page of update.pages) {
-          const last = book.notes.get(page), text = texts.get(page);
+          const last = book.notes.get(page), words = texts.get(page);
           if (!last) continue;
-          const body = text === undefined ? yield* move!.replace(last.content.body, page, update) : yield* fill(text, page, update.version.at.getTime());
-          if (body !== last.content.body) changes.push(...book.update(page, { ...last.content, body }));
+          const now = words === undefined ? yield* changeWords(last.content, (text) => move!.replace(text, page, update)) : yield* fill(words, page, update.version.at.getTime());
+          if (wordsOf(now) !== wordsOf(last.content)) changes.push(...book.update(page, { ...last.content, ...now }));
         }
         // It may be the same picture again, or one that can't come over either.
         if (changes.length > 0) yield* commit(subject(update.version.summary, `Upload a new version of ${job.clean(update.file.name)}`), update, changes);
@@ -271,12 +275,11 @@ export const importHistory = (job: HistoryJob) =>
           const target = book.find(note.wikiTitle);
           verb = target ? `Redirect ${note.title} to ${target.title}` : `Redirect ${note.title}`;
         } else {
-          findings.push(...content.findings.filter(({ kind }) => isLast || kind === "held" || kind === "wiki-address").map((finding) => ({ note, finding })));
-          const text = linkCategories(content.markdown, note, wiki, tags);
-          texts.set(page, text);
-          const body = yield* fill(text, page, time);
-          changes.push(...book.setRedirect(note.wikiTitle, undefined), ...book.write(note, {
-            title: noteTitle(note), aliases: book.aliasesOf(note), tags: content.tags, from: address, body,
+          findings.push(...content.findings.filter(({ kind }) => isLast || IN_EVERY_EDIT.has(kind)).map((finding) => ({ note, finding })));
+          const words = { fields: content.fields, body: linkCategories(content.markdown, note, wiki, tags) };
+          texts.set(page, words);
+          changes.push(...book.writeArticle(note, {
+            title: noteTitle(note), tags: content.tags, from: address, ...yield* fill(words, page, time),
           }));
         }
 
@@ -302,7 +305,7 @@ export const importHistory = (job: HistoryJob) =>
         const last = vault.texts.get(file);
         // The branch as it was says which notes a finished import has credited. After that, a credit is whoever's who edits it.
         const shownIn = ({ reference, isCredited }: (typeof placed)[number]) => [...book.notes.values()]
-          .filter(({ file: note, content }) => content.body.includes(reference.replace(/#.*$/, "")) && !(isCredited && before.texts.get(note)?.includes(reference.replace(/#.*$/, ""))))
+          .filter(({ file: note, content }) => wordsOf(content).includes(reference.replace(/#.*$/, "")) && !(isCredited && before.texts.get(note)?.includes(reference.replace(/#.*$/, ""))))
           .map(({ file: note, content }) => ({ path: note.replace(/\.[^./]+$/, ""), title: content.title }));
         const content = writeFileCredits(wiki, placed, shownIn, last);
         if (content !== last) yield* commit("Credit the files' uploaders", undefined, [], [{ file, content }]);

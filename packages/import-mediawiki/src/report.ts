@@ -80,6 +80,8 @@ const articles = (notes: readonly Note[]) =>
 const FINDINGS: Record<Exclude<FindingKind, "held" | "wiki-address">, readonly [heading: string, explanation: string]> = {
   template: ["Templates", "The mapping doesn't cover these. Articles keep what each one showed, as ordinary text."],
   extension: ["Extensions", "The importer has no rule for these. Articles keep what each one showed."],
+  "unmapped-parameter": ["Infobox values without a field", "The mapping file has no field for these. What the wiki showed of them stays in the article."],
+  "unread-value": ["Infobox values to fill in by hand", "Their fields can't hold these as the wiki writes them, so they stay in the article's infobox."],
   "missing-file": ["Missing files", "Articles use these files and the wiki doesn't have them."],
   "raw-infobox": ["Infoboxes kept as wikitext", "The wiki wouldn't render their values, so links in them are still written its way."],
   "wiki-error": ["Errors on the wiki", "The wiki showed these messages inside articles, so the notes hold them too."],
@@ -136,11 +138,11 @@ export function writeReport({ wiki, plan, date, written, existing, nameTaken, ch
     plan.deadRedirects.map(({ from, to }) => `${escape(from)} → ${escape(to)}`));
 
   for (const [kind, [heading, explanation]] of Object.entries(FINDINGS)) {
-    const byName = new Map<string, Note[]>();
+    const byName = new Map<string, Set<Note>>();
     for (const { note, finding } of findings) {
-      if (finding.kind === kind) byName.set(finding.name, [...byName.get(finding.name) ?? [], note]);
+      if (finding.kind === kind) byName.set(finding.name, (byName.get(finding.name) ?? new Set()).add(note));
     }
-    section(heading, explanation, [...byName]
+    section(heading, explanation, [...byName].map(([name, notes]) => [name, [...notes]] as const)
       .sort(([a, one], [b, other]) => other.length - one.length || a.localeCompare(b))
       .flatMap(([name, notes]) => (name ? [`${escape(name)}, in ${articles(notes)}`] : notes.map(link))));
   }

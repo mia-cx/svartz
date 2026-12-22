@@ -16,7 +16,7 @@ import { LastGate } from "./gate";
 import { linkChecker, recogniseHeld } from "./held";
 import { importHistory } from "./history";
 import { EMPTY_MAPPING, readMapping, resolveMapping } from "./mapping";
-import { findImported, isNoteFile, noteTitle, tagsOf, writeNote } from "./notes";
+import { changeWords, findImported, isNoteFile, noteTitle, tagsOf, wordsOf, writeNote } from "./notes";
 import { FILE_NOTE, LICENCE_NOTE, planVault, REPORT_NOTE, type Note, type Plan } from "./plan";
 import { writeLicence, writeReport, type HistoryCounts, type ReportInput } from "./report";
 import { findRepository, isTracked, overlook, requireClean } from "./repository";
@@ -199,7 +199,7 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
     // Which files come over is only known once every article was read, so an import with files asks then.
     if (!files && !(yield* accept(plan))) return undefined;
 
-    const read = revisionReader({ wiki, plan, held, clean, files: files?.places, hiddenCategories: new Set(contents.hiddenCategories) });
+    const read = revisionReader({ wiki, plan, mapping, held, clean, files: files?.places, hiddenCategories: new Set(contents.hiddenCategories) });
     const checkLink = linkChecker({ wiki, held, find: plan.find });
     const gate = new LastGate({ withoutKnown, refuses: (url) => checkLink(url) !== undefined, files: present.map(([file]) => file) });
     const converted: { readonly note: Note; article: ConvertedArticle }[] = [];
@@ -232,17 +232,20 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
     let move: FileMove | undefined;
     if (files) {
       move = yield* planFiles(files, {
-        texts: converted.map(({ note, article }) => ({ page: note.page.id, time: Infinity, text: article.markdown })), recorded: [],
+        texts: converted.map(({ note, article }) => ({ page: note.page.id, time: Infinity, text: wordsOf({ fields: article.fields, body: article.markdown }) })), recorded: [],
         // Files don't say which of the wiki's they are here, so the most this can do is notice that some are gone.
         notes: existing.map((note) => ({ page: note.page.id, text: new Map(present).get(imported.fileOf({ id: note.page.id, title: note.wikiTitle })!)! })),
       });
       if (!(yield* accept(plan, undefined, move.offer))) return undefined;
-      for (const each of converted) each.article = { ...each.article, markdown: yield* move.fill(each.article.markdown, each.note.page.id, Infinity) };
+      for (const each of converted) {
+        const { fields, body: markdown } = yield* changeWords({ fields: each.article.fields, body: each.article.markdown }, (text) => move!.fill(text, each.note.page.id, Infinity));
+        each.article = { ...each.article, fields, markdown };
+      }
     }
 
     /** A note's text, given the tags that have a page. */
     const textOf = ({ note, article }: (typeof converted)[number], tags: ReadonlySet<string>) => gate.content(writeNote({
-      title: noteTitle(note), aliases: note.aliases, tags: article.tags, from: revisionAddress(wiki, note.page.id, note.page.revision),
+      title: noteTitle(note), fields: article.fields, aliases: note.aliases, tags: article.tags, from: revisionAddress(wiki, note.page.id, note.page.revision),
       body: linkCategories(article.markdown, note, wiki, tags),
     }), note.file);
     const tagsWith = (articles: typeof converted) => new Set([...tagsOf(wiki, present), ...articles.flatMap(({ article }) => article.tags)]);
@@ -266,7 +269,7 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
     const placed = move?.allPlaced() ?? [];
     if (placed.length > 0) {
       const own = imported.own.get(FILE_NOTE)?.[0];
-      const shownIn = ({ reference }: { readonly reference: string }) => arrived.filter(({ article }) => article.markdown.includes(reference.replace(/#.*$/, ""))).map(({ note }) => ({ path: note.path, title: noteTitle(note) }));
+      const shownIn = ({ reference }: { readonly reference: string }) => arrived.filter(({ article }) => wordsOf({ fields: article.fields, body: article.markdown }).includes(reference.replace(/#.*$/, ""))).map(({ note }) => ({ path: note.path, title: noteTitle(note) }));
       const credits = writeFileCredits(wiki, placed, shownIn, new Map(present).get(own ?? ""));
       yield* writeOwnNote(options.vault, FILE_NOTE, own, gate.content(credits, own ?? `${FILE_NOTE}.md`));
     }

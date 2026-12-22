@@ -61,10 +61,6 @@ export class NoteBook {
     return [...note.aliases.filter((alias) => alias === note.title), ...names.get(note.page.id) ?? []];
   }
 
-  aliasesOf(note: Note): string[] {
-    return this.aliases(note, this.names());
-  }
-
   write(note: Note, content: NoteContent): NoteChange[] {
     this.notes.set(note.page.id, { file: note.file, content, note });
     return [{ page: note.page.id, file: note.file, content: writeNote(content) }];
@@ -78,6 +74,14 @@ export class NoteBook {
     return [{ page, file: last.file, content: writeNote(content) }];
   }
 
+  /** Writes an article's text. Its title is no redirect from then on, and names of others that were waiting for it move to it. */
+  writeArticle(note: Note, content: Omit<NoteContent, "aliases">): NoteChange[] {
+    this.redirects.delete(note.wikiTitle);
+    // It has to be there for a redirect to lead to it.
+    this.write(note, { ...content, aliases: [] });
+    return [...this.write(note, { ...content, aliases: this.aliases(note, this.names()) }), ...this.moveNames()];
+  }
+
   remove(page: number): NoteChange[] {
     const last = this.notes.get(page);
     this.notes.delete(page);
@@ -89,6 +93,11 @@ export class NoteBook {
     if (this.redirects.get(from)?.to === to) return [];
     if (to === undefined) this.redirects.delete(from);
     else this.redirects.set(from, { from, to });
+    return this.moveNames();
+  }
+
+  /** Writes the notes whose names are others by now. */
+  private moveNames(): NoteChange[] {
     const names = this.names();
     return [...this.notes.values()].flatMap(({ file, content, note }) => {
       if (!note) return [];

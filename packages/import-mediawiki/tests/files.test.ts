@@ -456,6 +456,33 @@ it("adds an article that shows a credited file later to its credit, as somebody 
   expect(credits).toMatch(/\n- \[B\.png\]\S+ by Grace, 2026-03-01\. Shown in \[\[Paris\]\], \[\[Lyon\]\]\.\n$/);
 });
 
+describe("a picture in an infobox field", () => {
+  const definition = '<image source="logo"/><data source="motto"><label>Motto</label></data>';
+  const template = `<p typeof="mw:Extension/infobox" data-mw='${JSON.stringify({ name: "infobox", body: { extsrc: definition } })}'></p>`;
+  const box = (name: string) => `<p typeof="mw:Extension/infobox mw:Transclusion" about="#mwt1" data-mw='${JSON.stringify({ parts: [{ template: {
+    target: { wt: "Team", href: "./Template:Team" }, params: { logo: { wt: shown(name) }, motto: { wt: "Onward" } },
+  } }] })}'></p><aside class="portable-infobox" about="#mwt1"><h2 class="pi-title">T</h2></aside>`;
+  const mapping = "infoboxes:\n  - template: Team\n    type: team\n    fields:\n      logo: { field: avatar, kind: media }\n      motto: { field: motto, kind: text }\n";
+
+  it.each([["with history", true], ["of the current text", false]])("comes over like any other, in an import %s", async (_kind, history) => {
+    const uploads = { "Logo.png": [upload(1, "first")] };
+    const { run, note, git } = await setUp({ uploads, pages: { "Template:Team": template }, edits: [edit(1, "Paris", 2, box("Logo.png"))] }, mapping);
+    const { site } = storage();
+    await run({ files: site, history });
+    expect(await note("Paris")).toContain(`\navatar: "${media("first")}"\nmotto: "Onward"\n`);
+    expect(await note("File credits")).toContain("Shown in [[Paris]]");
+    if (!history) return;
+
+    uploads["Logo.png"].push(upload(5, "second", { user: "Linus" }));
+    await run({ files: site });
+    expect(await note("Paris")).toContain(`\navatar: "${media("second")}"\n`);
+    expect(await git("log", "-1", "--format=%an", "--", "vault/Paris.md")).toBe("Linus");
+    const empty = storage();
+    await run({ files: empty.site, only: ["Paris"] });
+    expect(empty.sent.sort()).toEqual(["first", "second"]);
+  });
+});
+
 it("credits somebody who uploaded the same picture again", async () => {
   const uploads = { "Map.png": [upload(1, "same")] };
   const { run, note, git } = await setUp({ uploads, edits: [edit(1, "Paris", 2, figure("Map.png"))] });

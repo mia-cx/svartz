@@ -6,14 +6,15 @@ import type { Element } from "hast";
 import { Effect } from "effect";
 import { isPageFailure, readPage, renderWikitext, type Wiki } from "./client";
 import type { WikiRequestFailed } from "./errors";
+import type { InfoboxRule } from "./fields";
 import {
-  attribute, findElement, findElements, isBlankInfobox, isElement, parseBody, parseData, roles, type TemplateData,
+  attribute, findElement, findElements, isBlankInfobox, isElement, parseBody, parseData, roles, titleOf, type TemplateData,
 } from "./html";
 
 /** The width MediaWiki gives an infobox's images. */
 export const IMAGE_WIDTH = 270;
 
-interface FilledInfoboxes {
+export interface FilledInfoboxes {
   /** One infobox for each blank one the article has, in order. */
   readonly html: string;
   /** Whether the wiki refused to render the values, so `html` holds their wikitext. */
@@ -35,10 +36,34 @@ function imageWikitext(value: string): string {
   return `[[${file.includes(":") ? file : `File:${file}`}|frameless|${IMAGE_WIDTH}px]]`;
 }
 
-/** An infobox as wikitext, in the shape and classes the extension itself renders. */
-function infoboxWikitext(definition: string, parameters: Readonly<Record<string, string>>, encode: (wikitext: string) => string): string {
+/** The template an infobox came from, with its parameters as the article writes them. */
+export function infoboxSource(body: Element, box: Element) {
+  // Parsoid gives everything one template rendered the same `about`.
+  const about = attribute(box, "about");
+  const siblings = about === undefined ? [] : findElements(body, (node) => attribute(node, "about") === about);
+  const template = siblings.flatMap((node) => parseData<TemplateData>(node).parts ?? [])
+    .flatMap((part) => (typeof part === "object" && part.template?.params ? [part.template] : []))[0];
+  return {
+    template: template?.target?.href === undefined ? undefined : titleOf(template.target.href),
+    parameters: new Map(Object.entries(template?.params ?? {}).map(([name, { wt }]) => [name, wt])),
+    definition: siblings.map(definitionOn).find((found) => found !== undefined),
+  };
+}
+
+/**
+ * An infobox as wikitext, in the shape and classes the extension itself renders. With a `rule`, its elements name their
+ * parameters, and those the infobox doesn't show but the rule has a field for come last, marked as such.
+ */
+function infoboxWikitext(
+  definition: string, parameters: ReadonlyMap<string, string>, encode: (wikitext: string) => string, rule: InfoboxRule | undefined,
+): string {
   const rendered: string[] = [];
-  const box = (name: string, content: string) => `<div class="${name}">\n${content}\n</div>`;
+  const sources = new Set<string>();
+  const box = (name: string, content: string, source?: string, isShown = true) => {
+    if (source) sources.add(source);
+    const names = rule && source ? ` data-source="${escapeHtml(source).replaceAll('"', "&quot;")}"${isShown ? "" : ' data-unshown="1"'}` : "";
+    return `<div class="${name}"${names}>\n${content}\n</div>`;
+  };
   const inner = (node: Element, tagName: string) => {
     const child = findElement(node, (candidate) => candidate.tagName === tagName);
     return child && textOf(child).trim();
@@ -46,20 +71,20 @@ function infoboxWikitext(definition: string, parameters: Readonly<Record<string,
   /** What a field shows: its parameter, in its format, or else its default. */
   const valueOf = (node: Element) => {
     const source = attribute(node, "source") ?? "";
-    const value = parameters[source]?.trim();
+    const value = parameters.get(source)?.trim();
     if (!value) return inner(node, "default") ?? "";
     return inner(node, "format")?.replaceAll(`{{{${source}}}}`, () => value) ?? value;
   };
   const read = (node: Element) => {
-    if (node.tagName === "infobox-title") rendered.push(box("pi-title", encode(valueOf(node))));
+    if (node.tagName === "infobox-title") rendered.push(box("pi-title", encode(valueOf(node)), attribute(node, "source")));
     else if (node.tagName === "infobox-image") {
       const value = valueOf(node);
-      if (value) rendered.push(box("pi-image", encode(imageWikitext(value))));
+      if (value) rendered.push(box("pi-image", encode(imageWikitext(value)), attribute(node, "source")));
     } else if (node.tagName === "header") rendered.push(box("pi-header", encode(textOf(node).trim())));
     else if (node.tagName === "data") {
       const value = valueOf(node);
       if (value) {
-        rendered.push(box("pi-data", `${box("pi-data-label", encode(inner(node, "label") ?? ""))}\n${box("pi-data-value", encode(value))}`));
+        rendered.push(box("pi-data", `${box("pi-data-label", encode(inner(node, "label") ?? ""))}\n${box("pi-data-value", encode(value))}`, attribute(node, "source")));
       }
     } else node.children.filter(isElement).forEach(read);
   };
@@ -69,6 +94,10 @@ function infoboxWikitext(definition: string, parameters: Readonly<Record<string,
     .replace(/<([a-z-]+)([^<>]*?)\/>/gi, "<$1$2></$1>")
     .replace(/<(\/?)(title|image)\b/gi, "<$1infobox-$2");
   read(parseBody(html));
+  for (const name of Object.keys(rule?.fields ?? {})) {
+    const value = parameters.get(name)?.trim();
+    if (value && !sources.has(name)) rendered.push(box("pi-data", box("pi-data-value", encode(value)), name, false));
+  }
   return box("portable-infobox", rendered.join("\n"));
 }
 
@@ -111,30 +140,23 @@ export function infoboxFiller(wiki: Wiki, heldTitle: (title: string) => string |
     });
 
   /** The infoboxes of the article `title` with their values; undefined when Parsoid left none blank. */
-  return (html: string, title: string): Effect.Effect<FilledInfoboxes | undefined, WikiRequestFailed> =>
+  return (html: string, title: string, ruleOf: (template: string) => InfoboxRule | undefined): Effect.Effect<FilledInfoboxes | undefined, WikiRequestFailed> =>
     Effect.gen(function* () {
       const body = parseBody(html);
       const boxes = findElements(body, isBlankInfobox);
       if (boxes.length === 0) return undefined;
 
-      const infoboxes: { definition: string; parameters: Record<string, string> }[] = [];
+      const infoboxes: { definition: string; parameters: ReadonlyMap<string, string>; rule: InfoboxRule | undefined }[] = [];
       for (const box of boxes) {
-        // Parsoid gives everything one template rendered the same `about`.
-        const about = attribute(box, "about");
-        const siblings = about === undefined ? [] : findElements(body, (node) => attribute(node, "about") === about);
-        const template = siblings.flatMap((node) => parseData<TemplateData>(node).parts ?? [])
-          .flatMap((part) => (typeof part === "object" && part.template?.params ? [part.template] : []))[0];
-        const parameters = Object.fromEntries(Object.entries(template?.params ?? {}).map(([name, { wt }]) => [name, wt]));
-        const templateTitle = template?.target?.href?.replace(/^\.\//, "").replaceAll("_", " ");
-        const definition = siblings.map(definitionOn).find((found) => found !== undefined) ??
-          (templateTitle === undefined ? undefined : yield* templateDefinition(templateTitle)) ??
+        const { template, parameters, definition: own } = infoboxSource(body, box);
+        const definition = own ?? (template === undefined ? undefined : yield* templateDefinition(template)) ??
           // Without a definition the parameters' own names have to do.
-          Object.keys(parameters).map((name) => `<data source="${name}"><label>${name}</label></data>`).join("");
-        infoboxes.push({ definition, parameters });
+          [...parameters.keys()].map((name) => `<data source="${name}"><label>${name}</label></data>`).join("");
+        infoboxes.push({ definition, parameters, rule: template === undefined ? undefined : ruleOf(template) });
       }
 
       const write = (encode: (wikitext: string) => string) =>
-        infoboxes.map(({ definition, parameters }) => infoboxWikitext(definition, parameters, encode)).join("\n");
+        infoboxes.map(({ definition, parameters, rule }) => infoboxWikitext(definition, parameters, encode, rule)).join("\n");
       const wikitext = write((value) => value);
       const last = rendered.get(title);
       if (last?.wikitext === wikitext) return last.boxes;

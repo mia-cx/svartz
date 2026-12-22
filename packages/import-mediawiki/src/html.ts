@@ -50,6 +50,16 @@ export function findElements(node: Element | Root, matches: (candidate: Element)
 /** An element's text on one line. */
 export const plainText = (node: Element | Root): string => toString(node).replace(/\s+/g, " ").trim();
 
+/** The title in one of Parsoid's own links: `./Main_street#Shops` → `Main street`. */
+export const titleOf = (href: string): string => {
+  const title = href.replace(/^\.\//, "").replace(/#.*$/, "").replaceAll("_", " ");
+  try {
+    return decodeURIComponent(title);
+  } catch {
+    return title;
+  }
+};
+
 /** A page's body, whether `html` is a whole document or a part of one. */
 export function parseBody(html: string): Element {
   const root = parser.parse(html);

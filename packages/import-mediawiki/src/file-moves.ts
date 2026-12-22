@@ -166,7 +166,7 @@ export class FileMove {
     const { held, heldContent, storage } = this.job;
     const { name } = file, { type, bytes, sha1 } = version;
     if (heldContent.sha1.has(sha1)) return "it's the same as a held file";
-    if (held.file(name) !== undefined || held.isNamedIn(name)) return "its name says it's about something held";
+    if (held.file(name) !== undefined || held.isLike(name)) return "its name says it's about something held";
     if (this.isSettled(file, version)) return undefined;
     const kind = KINDS.get(type);
     if (kind === undefined) return `the site doesn't store ${type || "its type"}`;

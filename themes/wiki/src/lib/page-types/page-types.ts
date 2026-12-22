@@ -102,6 +102,8 @@ const RESERVED = new Set([
 	...['created_at', 'updated_at', 'published_at', 'draft', 'private', 'hidden', 'encrypted', 'password_group', 'hide_locked', 'versions'],
 	...['toc', 'enableToc', 'comments', 'cssclass', 'cssclasses', 'publish'],
 	...['type', 'defines', 'extends', 'notices', 'navboxes', 'infobox', 'hatnote', 'featured'],
+	// Where `svartz import` says an article came from.
+	'imported-from',
 	SECTION_NOTICES
 ]);
 

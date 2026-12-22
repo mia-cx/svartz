@@ -3,16 +3,19 @@ import { Effect } from "effect";
 import { isPageFailure, readRevision, type Wiki } from "./client";
 import { convertArticle, type ConvertedArticle } from "./convert";
 import { ConversionFailed, type WikiRequestFailed } from "./errors";
-import { attribute, findElement, parseBody, relations } from "./html";
-import { linkChecker, type Held } from "./held";
+import { attribute, findElement, parseBody, relations, titleOf } from "./html";
+import { decodeFully, linkChecker, type Held } from "./held";
 import { infoboxFiller } from "./infobox";
 import type { FilePlaces } from "./file-places";
+import { MAIL, ruleFor } from "./fields";
+import type { ResolvedMapping } from "./mapping";
 import type { Note, Plan } from "./plan";
 
 export interface ReaderContext {
   readonly wiki: Wiki;
   readonly plan: Plan;
   readonly hiddenCategories: ReadonlySet<string>;
+  readonly mapping: Pick<ResolvedMapping, "infoboxes" | "blank">;
   readonly held: Held;
   /** Takes the addresses of people who edited without an account out of a text. */
   readonly clean: (text: string) => string;
@@ -26,21 +29,17 @@ export type PageContent = ConvertedArticle | {
   readonly redirectTo: string;
 };
 
-/** The title in one of Parsoid's own links: `./Main_street#Shops` → `Main street`. */
-const titleOf = (href: string): string => {
-  const title = href.replace(/^\.\//, "").replace(/#.*$/, "").replaceAll("_", " ");
-  try {
-    return decodeURIComponent(title);
-  } catch {
-    return title;
-  }
-};
 
 /** Reads revisions of one wiki. What one infobox renders to is kept, since most edits leave it as it was. */
-export function revisionReader({ wiki, plan, hiddenCategories, held, clean, files }: ReaderContext) {
+export function revisionReader({ wiki, plan, hiddenCategories, mapping, held, clean, files }: ReaderContext) {
   const heldTitle = (title: string) => {
     const target = plan.find(title);
     return target.kind === "left-out" && target.held ? target.title : undefined;
+  };
+  const blank = new Set(mapping.blank.map((word) => word.toLowerCase()));
+  const mayName = (written: string) => {
+    const name = decodeFully(written);
+    return !held.isLike(name) && clean(name) === name && !MAIL.test(name);
   };
   const checkLink = linkChecker({ wiki, held, find: plan.find });
   const fillInfoboxes = infoboxFiller(wiki, heldTitle);
@@ -50,16 +49,20 @@ export function revisionReader({ wiki, plan, hiddenCategories, held, clean, file
       const html = yield* readRevision(wiki, revision);
       const redirect = findElement(parseBody(html), (node) => relations(node).includes("mw:PageProp/redirect"));
       if (redirect) return { redirectTo: titleOf(attribute(redirect, "href") ?? "") };
-      const infoboxes = yield* fillInfoboxes(html, note.wikiTitle);
+      const rule = ruleFor(mapping.infoboxes, note.wikiTitle);
+      const infoboxes = yield* fillInfoboxes(html, note.wikiTitle, rule);
       const article = yield* Effect.try({
-        try: () => convertArticle({ html, infoboxHtml: infoboxes?.html }, { wiki, plan, note, hiddenCategories, checkLink, clean, files }),
+        try: () => convertArticle({ html, infoboxes }, { wiki, plan, note, hiddenCategories, rule, blank, mayName, checkLink, clean, files }),
         catch: (cause) => new ConversionFailed({ message: `couldn't be converted (${String(cause)})` }),
       });
       const heldNames = new Set(infoboxes?.held);
+      const cleanField = (value: string) => clean(held.withoutFiles(value, (name) => heldNames.add(name)));
       const markdown = clean(held.withoutFiles(article.markdown, (name) => heldNames.add(name)));
       return {
         ...article,
         markdown,
+        fields: Object.fromEntries(Object.entries(article.fields).map(([name, value]) =>
+          [name, typeof value === "number" ? value : typeof value === "string" ? cleanField(value) : value.map(cleanField)])),
         findings: [
           ...article.findings.map((finding) => ({ ...finding, name: clean(finding.kind === "held" ? finding.name : held.withoutFiles(finding.name)) })),
           ...[...heldNames].map((name) => ({ kind: "held" as const, name: clean(name) })),
