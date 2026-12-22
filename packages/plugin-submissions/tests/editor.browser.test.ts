@@ -1146,6 +1146,9 @@ describe("Split", () => {
   it.each([
     ["the draft's own title", "title: \"Ada's guide\"", undefined, "Ada's guide"],
     ["the published title when the draft has none", "tags: [a]", undefined, "Guide"],
+    ["a title without the comment after it", "title: Winter campaign # rename for 1.3", undefined, "Winter campaign"],
+    ["a folded title", "title: >-\n  Winter\n  campaign", undefined, "Winter campaign"],
+    ["the published title while the YAML is broken", "title: \"Winter", undefined, "Guide"],
     ["the field the vault keeps titles in", "title: Not this\nname: This", "name", "This"],
   ])("titles the preview with %s", async (_case, frontmatter, titleField, expected) => {
     const titles: Array<string | undefined> = [];
@@ -1153,7 +1156,7 @@ describe("Split", () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) =>
       url.includes("/links/") ? Response.json({ ...LINKS, titleField }) : Response.json({ markdown: `---\n${frontmatter}\n---\n\nBody.\n`, sha: SOURCE_SHA, destination: "pull-request" })));
     // The editor loads an endpoint's links once, so each case is a site of its own.
-    unmount = mount("/docs/wiki/guide/", { ...OPTIONS, endpoint: `/wiki/_svartz/submissions-${expected.length}` }, { base: "/docs", mountContent: async () => view });
+    unmount = mount("/docs/wiki/guide/", { ...OPTIONS, endpoint: `/wiki/_svartz/${encodeURIComponent(_case)}` }, { base: "/docs", mountContent: async () => view });
     await page.getByRole("button", { name: "Edit" }).click();
     await page.getByRole("radio", { name: "Split" }).click();
     await expect.poll(() => titles.at(-1)).toBe(expected);

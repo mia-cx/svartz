@@ -3,8 +3,8 @@
  * Kept Effect-free for plugin authors.
  */
 
-import matter from "gray-matter";
 import GithubSlugger from "github-slugger";
+import yaml from "js-yaml";
 import type { TocEntry } from "@svartz/core";
 import { toString } from "mdast-util-to-string";
 import remarkParse from "remark-parse";
@@ -23,6 +23,7 @@ function sanitizeFrontmatterSource(frontmatterSource: string): string {
   return frontmatterSource.replace(TEMPLATER_TAG_REGEX, "svartz-templater");
 }
 
+/** A note's frontmatter and the body below it, for the build, servers and the browser alike. */
 export const extractFrontmatter = (
   content: string,
 ): { frontmatter?: Record<string, unknown>; bodyMarkdown: string } => {
@@ -41,9 +42,9 @@ export const extractFrontmatter = (
   try {
     const parsed: unknown = frontmatterMatch[1] === "+++"
       ? parseToml(frontmatterSource)
-      // With options, gray-matter parses afresh: without, it hands every caller of the same text one shared object,
-      // so what one build writes into a note's frontmatter would show in the next build in the same process.
-      : matter(`---\n${sanitizeFrontmatterSource(frontmatterSource)}\n---\n${bodyMarkdown}`, {}).data;
+      : yaml.safeLoad(sanitizeFrontmatterSource(frontmatterSource));
+    // Blank or only comments, it sets nothing.
+    if (parsed === undefined) return { frontmatter: {}, bodyMarkdown };
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid frontmatter object");
     return {
       frontmatter: parsed as Record<string, unknown>,

@@ -5,11 +5,9 @@
  * The Markdown pipeline runs in a worker, so keystrokes never wait on it, and only after a pause in typing. One render
  * runs at a time; when the reader wrote more meanwhile, its result is dropped and the newest source renders next.
  */
-import { Text } from "@codemirror/state";
 import type { ContentView } from "@svartz/core";
 import type { LinksResponse } from "./api";
 import type { PreviewReply, PreviewRequest } from "./preview-worker";
-import { textProperty } from "./properties";
 import { loadLinks } from "./wikilinks";
 
 /** What the preview shows: the Markdown, and the note it is, as a published page or a new note's vault path. */
@@ -42,8 +40,8 @@ export async function createPreview(
   // `.js`, as tsup emits it beside this module in dist; Vite bundles it as a worker.
   const worker = new Worker(new URL("./preview-worker.js", import.meta.url), { type: "module", name: "svartz-submissions-preview" });
   let latest: PreviewSource | undefined;
-  /** The title of the page being rendered: its draft's own, the published one's, or the one a new page is named by. */
-  let title: string | undefined;
+  /** What to call the page being rendered when its draft gives no title: the published one's, or a new page's name. */
+  let fallbackTitle: string | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let busy = false;
   /** Whether the source changed since the render in flight started. */
@@ -60,15 +58,15 @@ export async function createPreview(
     const { markdown, note } = latest;
     const published = links.notes.find(({ href, path }) => "path" in note ? path === note.path : href === note.page);
     const path = "path" in note ? note.path : published?.path ?? "index.md";
-    title = textProperty(Text.of(markdown.split(/\r\n?|\n/)), links.titleField ?? "title") ?? published?.title ?? path.slice(path.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "");
-    worker.postMessage({ markdown, options: { ...links, path, base } } satisfies PreviewRequest);
+    fallbackTitle = published?.title ?? path.slice(path.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "");
+    worker.postMessage({ markdown, options: { ...links, path, base }, titleField: links.titleField } satisfies PreviewRequest);
   }
 
   worker.addEventListener("message", ({ data }: MessageEvent<PreviewReply>) => {
     busy = false;
     if (stale) return render();
     if ("error" in data) console.error("[submissions] couldn't render the preview", data.error);
-    else view.render(data.html, { title });
+    else view.render(data.html, { title: data.title ?? fallbackTitle });
   });
 
   // Links open beside the editor, and a heading's anchor scrolls the preview, so following one never leaves the page.
