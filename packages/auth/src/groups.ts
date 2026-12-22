@@ -6,9 +6,9 @@
  * Every change runs in one batch with its audit entry. Each guards itself in SQL, the asker's ownership included, so a
  * change that raced another lands whole or not at all, and only a change that landed is audited.
  */
-import { auditIfChanged, auditStatement, type AuditEntry } from "./audit";
+import { auditDeletion, auditIfChanged, auditStatement, type AuditEntry } from "./audit";
 import { isHandle } from "./handle";
-import { STATIC_ACTORS, type Membership } from "./permissions";
+import { STATIC_ACTORS, type GrantValue, type Membership } from "./permissions";
 import { ADMIN_ROLE } from "./session";
 import type { Database, Statement } from "./store";
 
@@ -35,6 +35,13 @@ export interface GroupMember {
   readonly owner: boolean;
 }
 
+/** A grant of a permission on an object, as the group or role it was given to holds it. */
+export interface HeldGrant {
+  readonly object: string;
+  readonly permission: string;
+  readonly value: GrantValue;
+}
+
 /** Everything a group's own page shows its members. */
 export interface GroupDetail extends Group {
   /** Owners first, then by handle. */
@@ -45,10 +52,11 @@ export interface GroupDetail extends Group {
   readonly links: readonly string[];
 }
 
-/** A group as the moderators' Groups panel lists it: who owns it and where it is linked. */
+/** A group as the moderators' Groups panel lists it: who owns it, where it is linked, and whether it holds any grant. */
 export interface ListedGroup extends Group {
   readonly owners: readonly string[];
   readonly links: readonly string[];
+  readonly granted: boolean;
 }
 
 /** One step of a change: the statements that make it, guarded, and the audit entry that records it if it landed. */
@@ -135,18 +143,21 @@ export async function groupDetail(db: Database, name: string): Promise<GroupDeta
   };
 }
 
-/** Every group, by name, with its owners' handles and its links. */
+/** Every group, by name, with its owners' handles, its links, and whether it holds grants. */
 export async function listGroups(db: Database): Promise<ListedGroup[]> {
-  const [groups, owners, links] = await db.batch([
+  const [groups, owners, links, granted] = await db.batch([
     db.prepare("SELECT name, display_name FROM auth_groups ORDER BY name"),
     db.prepare(`SELECT m.group_name, a.handle FROM auth_group_members m JOIN auth_accounts a ON a.id = m.account_id
       WHERE m.owner = 1 ORDER BY a.handle`),
     db.prepare("SELECT group_name, object FROM auth_group_links ORDER BY object"),
+    db.prepare("SELECT DISTINCT actor_id FROM auth_grants WHERE actor_type = 'group'"),
   ]);
+  const holders = new Set((granted!.results as Array<{ actor_id: string }>).map(({ actor_id }) => actor_id));
   const of = (rows: unknown[], group: string, key: "handle" | "object") =>
     (rows as Array<Record<string, string>>).filter((row) => row.group_name === group).map((row) => row[key]!);
   return (groups!.results as Array<{ name: string; display_name: string }>).map(({ name, display_name }) => ({
     name, displayName: display_name, owners: of(owners!.results, name, "handle"), links: of(links!.results, name, "object"),
+    granted: holders.has(name),
   }));
 }
 
@@ -227,4 +238,40 @@ export function unlink(db: Database, actor: Actor, name: string, object: string)
   return change(db, [
     db.prepare("DELETE FROM auth_group_links WHERE group_name = ? AND object = ?").bind(name, object),
   ], { actor, action: "auth:group:unlink", target: object, detail: { group: name } });
+}
+
+/** The grants actor `id` holds, by object then permission. */
+export async function grantsOf(db: Database, actorType: "group" | "role", id: string): Promise<HeldGrant[]> {
+  const { results } = await db.prepare(`SELECT object, permission, value FROM auth_grants WHERE actor_type = ? AND actor_id = ?
+    ORDER BY object, permission`).bind(actorType, id).all<HeldGrant>();
+  return results;
+}
+
+/**
+ * Delete group `name` with its members, invitations, links and grants, recording how many and which in one entry. The
+ * log's earlier entries about it stay. With `grants` false, only a group that holds none, whatever the caller read
+ * before: `false`, changing nothing, otherwise, and when there is no such group.
+ */
+export async function deleteGroup(db: Database, actor: Actor, name: string, { grants }: { readonly grants: boolean }): Promise<boolean> {
+  const held = "SELECT 1 FROM auth_grants WHERE actor_type = 'group' AND actor_id = ?1";
+  const allowed = `EXISTS (SELECT 1 FROM auth_groups WHERE name = ?1) AND (?2 = 1 OR NOT EXISTS (${held}))`;
+  const values = [name, grants ? 1 : 0];
+  const remove = (from: string) => db.prepare(`DELETE FROM ${from} AND ${allowed}`).bind(...values);
+  const [recorded] = await db.batch([
+    // First, while what it counts is still there. Each statement checks the same condition, so all of them run or none.
+    auditDeletion(db, { actor, action: "auth:group:delete", target: name }, `json_object(
+        'displayName', (SELECT display_name FROM auth_groups WHERE name = ?1),
+        'owners', (SELECT json_group_array(a.handle) FROM auth_group_members m JOIN auth_accounts a ON a.id = m.account_id WHERE m.group_name = ?1 AND m.owner = 1),
+        'members', (SELECT COUNT(*) FROM auth_group_members WHERE group_name = ?1),
+        'invitations', (SELECT COUNT(*) FROM auth_group_invitations WHERE group_name = ?1),
+        'links', (SELECT json_group_array(object) FROM auth_group_links WHERE group_name = ?1),
+        'grants', (SELECT json_group_array(value || ' ' || permission || ' on ' || object) FROM auth_grants WHERE actor_type = 'group' AND actor_id = ?1))`,
+    allowed, values),
+    remove("auth_grants WHERE actor_type = 'group' AND actor_id = ?1"),
+    remove("auth_group_links WHERE group_name = ?1"),
+    remove("auth_group_invitations WHERE group_name = ?1"),
+    remove("auth_group_members WHERE group_name = ?1"),
+    remove("auth_groups WHERE name = ?1"),
+  ]);
+  return recorded!.results.length > 0;
 }

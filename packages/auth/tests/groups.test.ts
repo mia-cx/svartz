@@ -5,6 +5,7 @@
 import { createServer, type PermissionDeclaration, type PluginPage, type ServerHandler } from "@svartz/core";
 import { Miniflare } from "miniflare";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { setGrant } from "../src/people";
 import { can, readAccount } from "../src/server";
 
 const ORIGIN = "https://notes.test";
@@ -312,5 +313,83 @@ describe("a group's grants and links", () => {
     await rosarians(site, ada, []);
 
     expect(text(await site.page("/notes/-/groups/rosarians/?status=toString", ada))).toContain("The Rosarians");
+  });
+});
+
+describe("deleting a group", () => {
+  /** The rosarians, owned by ada, with member bob, an invitation to cy, a link and a grant; root is the admin. */
+  async function spam() {
+    const site = await createSite();
+    const people = { root: await signUp(site, ADMIN, "root"), ada: await signUp(site, 2, "ada"), bob: await signUp(site, 3, "bob"), cy: await signUp(site, 4, "cy") };
+    await rosarians(site, people.ada, [["bob", people.bob]]);
+    await site.post("rosarians/invite/", people.ada, { handle: "cy" });
+    await site.post("link/", people.root, { group: "rosarians", scope: "vault:notes", path: "alliances/" });
+    const grant = (form: Record<string, string>) => site.request(`${AUTH}/people/grant/`, {
+      method: "POST", cookies: people.root, body: new URLSearchParams({ permission: DELETE, scope: "site", path: "", value: "allow", ...form }),
+    });
+    await grant({ "actor-type": "group", actor: "rosarians", scope: "vault:notes", path: "kitchen/" });
+    return { site, grant, ...people };
+  }
+
+  // Proves a moderator sees what goes with a group before deleting it, that all of it goes at once and is on the
+  // record, and that whoever takes the name next gets none of what the old group held.
+  it("lists what goes, then takes it all and keeps the log", async () => {
+    const { site, root, ada, bob, cy } = await spam();
+    const before = await auditLog(site.db);
+
+    const asks = await site.page(`${PANEL}?delete=rosarians`, root);
+    expect(text(asks)).toBe("Dashboard Delete group The Rosarians? Deleted with it 2 members @ada, @bob 1 invitation @cy Link To folder notes/alliances/ "
+      + "Grant: allow Delete any entry On folder notes/kitchen/ Delete group Cancel");
+    expect(asks?.html).toContain(`<form method="post" action="${AUTH}/groups/delete/"><input type="hidden" name="group" value="rosarians">`);
+    expect(await auditLog(site.db)).toEqual(before);
+
+    expect(await location(site.post("delete/", root, { group: "rosarians" }))).toBe(`${PANEL}?status=group-deleted&group=rosarians#sv-dashboard-groups`);
+
+    expect(text(await site.page(`${PANEL}?status=group-deleted&group=rosarians`, root))).toContain("All groups rosarians is deleted. No groups yet.");
+    expect(await site.page("/notes/-/groups/rosarians/", ada)).toBeUndefined();
+    expect(text(await site.page(ACCOUNT, cy))).not.toContain("invited you");
+    expect(await auditLog(site.db)).toEqual([...before, `root auth:group:delete rosarians ${JSON.stringify({
+      displayName: "The Rosarians", owners: ["ada"], members: 2, invitations: 1, links: ["folder:notes/alliances/"], grants: [`allow ${DELETE} on folder:notes/kitchen/`],
+    })}`]);
+
+    await site.post("", bob, { name: "rosarians", "display-name": "New Rosarians" });
+    expect(await site.mayDelete(bob, "alliances/roses")).toBe(false);
+    expect(await site.mayDelete(bob, "kitchen/soup")).toBe(false);
+    expect(await location(site.post("delete/", root, { group: "nobody" }))).toMatch(/status=group-delete-unknown/);
+  });
+
+  // Proves who may: linking groups on one vault isn't enough for a group of the whole site, nor is linking on the site
+  // for one that holds grants, and nothing changes then, even in part.
+  it("takes the whole site's permission, and the one for grants when it holds any", async () => {
+    const { site, grant, root, bob, cy } = await spam();
+    await grant({ "actor-type": "account", actor: "bob", permission: "auth:group-links:write", scope: "vault:notes" });
+    await grant({ "actor-type": "account", actor: "cy", permission: "auth:group-links:write" });
+    const before = await auditLog(site.db);
+
+    expect((await site.post("delete/", bob, { group: "rosarians" })).status).toBe(403);
+    expect((await site.post("delete/", root, { group: "rosarians" }, "https://evil.test")).status).toBe(403);
+    expect(await location(site.post("delete/", cy, { group: "rosarians" }))).toMatch(/status=group-delete-granted/);
+    for (const cookies of [bob, cy]) {
+      expect(text(await site.page(`${PANEL}?delete=rosarians`, cookies))).toContain("Link a group");
+      expect((await site.page(PANEL, cookies))?.html).not.toContain("Delete group");
+    }
+    expect(await auditLog(site.db)).toEqual(before);
+    expect(text(await site.page("/notes/-/groups/rosarians/", bob))).toContain("@ada ada Owner @bob bob");
+
+    await grant({ "actor-type": "group", actor: "rosarians", scope: "vault:notes", path: "kitchen/", value: "unset" });
+    expect(await location(site.post("delete/", cy, { group: "rosarians" }))).toMatch(/status=group-deleted/);
+  });
+
+  // Proves a grant sent while its group is being deleted doesn't outlive it, waiting for the next group of that name.
+  it("leaves no grant behind for a name nobody holds", async () => {
+    const { site, root } = await spam();
+    await site.post("delete/", root, { group: "rosarians" });
+    const before = await auditLog(site.db);
+
+    const landed = await setGrant(site.db as never, { id: "x", handle: "root" }, { actorType: "group", actorId: "rosarians", actor: "rosarians", object: "site", permission: DELETE, value: "allow" });
+
+    expect(landed).toBe(false);
+    expect((await site.db.prepare("SELECT * FROM auth_grants WHERE actor_type = 'group'").bind().all()).results).toEqual([]);
+    expect(await auditLog(site.db)).toEqual(before);
   });
 });

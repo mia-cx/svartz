@@ -82,6 +82,9 @@ function withDefaults(stored: readonly Grant[], { slug, defaults = {} }: Permiss
 /** Every permission the site's plugins declare, in the order they registered. */
 export const permissionCatalogue = (): PermissionDeclaration[] => [...catalogue.values()];
 
+/** What `permission` is called, or the slug itself when no plugin declares it any more. */
+export const permissionName = (permission: string): string => catalogue.get(permission)?.name ?? permission;
+
 /** Whether a plugin on the site declares `permission`. */
 export const isDeclared = (permission: string): permission is PermissionSlug => catalogue.has(permission);
 
