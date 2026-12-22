@@ -49,18 +49,22 @@ const CONSEQUENCES = {
   hide_locked: "public lists leave the page out",
 } as const;
 
-/** Names each property of `file` that says who may see it in a way nobody can be sure of, and what comes of it. */
+/** Names what `file` says about who may see it that nobody can be sure of, or that promises more than it does. */
 function warnAboutAccess(config: ResolvedConfig, { path, frontmatter }: ProcessedFile, published: boolean): void {
   const warn = (name: string, value: unknown, problem: string) => {
     const shown = describeValue(value);
     console.warn(`[svartz:publication] ${path}: \`${name}\` is ${shown.length > LONGEST_SHOWN ? `${shown.slice(0, LONGEST_SHOWN)}…` : shown}, ${problem}`);
   };
-  for (const { key, name, value } of pageAccess(frontmatter, config.frontmatter.publishedField).unclear) {
+  const access = pageAccess(frontmatter, config.frontmatter.publishedField);
+  for (const { key, name, value } of access.unclear) {
     // A publication date publishes a draft, whatever the draft says.
     if (key !== "draft" || !published) warn(name, value, `which is neither true nor false, so ${CONSEQUENCES[key]}`);
   }
   const { unclear } = publicationOverride(frontmatter, config.frontmatter);
   if (unclear && !published) warn(unclear.field, unclear.value, "which is neither true nor a date, so it doesn't publish the page");
+  if (published && access.encrypted && !access.protected) {
+    console.warn(`[svartz:publication] ${path}: everyone can read this page. \`encrypted\` only keeps it out of feeds, sitemaps and llms.txt. Use \`password_group\` to protect it, or \`private: true\` to keep it out`);
+  }
 }
 
 /**

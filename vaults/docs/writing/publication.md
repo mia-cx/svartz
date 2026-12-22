@@ -30,6 +30,6 @@ Svartz skips dotfiles and dot folders such as `.obsidian` and `.trash`, plus ent
 
 `true`, `yes`, `on` and `1` all mean yes, and `false`, `no`, `off` and `0` mean no, quoted or not. A blank value counts as not set. When a value is neither, such as `private: maybe`, the note stays out, and the build warns with its name and the value. Capitals, spaces and hyphens in a property's name don't matter, so `Private: true` works too. If your vault takes its publication dates from a field called `publish`, a date there is a yes.
 
-Add `hidden: true` to leave a published note out of feeds, sitemaps, and `llms.txt`. It stays in search and lists, and anyone can open it.
+Add `hidden: true` to leave a published note out of feeds, sitemaps, and `llms.txt`. It stays in search and lists, and anyone can open it. `encrypted: true` does the same and **encrypts nothing**: everyone can read the note, and the build warns about it. To protect a note, give it a [[writing/encrypted-notes|`password_group`]]. To keep it out, use `private: true`.
 
 Only referenced attachments that pass discovery and exclusion are copied. [[writing/encrypted-notes|Encrypted notes]] are a separate choice and still have public URLs.

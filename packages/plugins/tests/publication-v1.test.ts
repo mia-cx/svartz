@@ -400,6 +400,27 @@ describe("v1 publication boundary", () => {
     warn.mockRestore();
   });
 
+  it("warns that `encrypted` protects nothing, on a page everyone can read", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("SVARTZ_TEST_PROTECTED_PASSWORD", "not-a-public-value");
+    try {
+      const ctx = context([
+        note("open.md", "", { Encrypted: "yes" }),
+        note("no.md", "", { encrypted: false }),
+        note("private.md", "", { encrypted: true, private: true }),
+        note("locked.md", "", { encrypted: true, password_group: "friends" }),
+      ]);
+      Object.assign(ctx.config.passwordGroups, { friends: { env: "SVARTZ_TEST_PROTECTED_PASSWORD" } });
+      ctx.meta.set("svartz:protectionReady", true);
+      filterUnpublished().filterUnpublished!.run(ctx);
+      expect(ctx.files.map(({ path }) => path)).toEqual(["open.md", "no.md", "locked.md"]);
+      expect(warn.mock.calls).toEqual([["[svartz:publication] open.md: everyone can read this page. `encrypted` only keeps it out of feeds, sitemaps and llms.txt. Use `password_group` to protect it, or `private: true` to keep it out"]]);
+    } finally {
+      vi.unstubAllEnvs();
+      warn.mockRestore();
+    }
+  });
+
   it("keeps a page out when its answer is unclear, and says so without quoting it at length", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const ctx = context([

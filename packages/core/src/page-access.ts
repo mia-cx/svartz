@@ -42,6 +42,8 @@ export interface PageAccess {
   readonly draft: boolean;
   /** Published, but left out of feeds, sitemaps and `llms.txt`: `hidden` or `encrypted`. */
   readonly unlisted: boolean;
+  /** Says it is `encrypted`, which protects nothing: only a password group does. */
+  readonly encrypted: boolean;
   /** Asks for a password, whether or not it names a group the site has. */
   readonly protected: boolean;
   /** What `password_group` holds, once for each spelling the page has of it. */
@@ -76,6 +78,7 @@ export function pageAccess(properties: Readonly<Record<string, unknown>> | undef
     private: said.has("private") || said.has("publish"),
     draft: said.has("draft"),
     unlisted: said.has("hidden") || said.has("encrypted"),
+    encrypted: said.has("encrypted"),
     protected: groups.length > 0 || said.has("hide_locked"),
     groups,
     hideLocked: said.has("hide_locked"),

@@ -10,7 +10,7 @@ When `site.url` exists, each vault emits `<mountPath>/rss.xml` and `<mountPath>/
 
 A publicly emitted vault asset named `rss.xml` or `sitemap.xml` conflicts with an enabled generated file. Rename the asset or disable that discovery output. Svartz fails the build instead of silently replacing either file. An attachment used only by protected notes stays encrypted and does not conflict.
 
-Sitemaps include published note URLs, tag and folder listings, the feed page, and the vault home page when Svartz owns it. They omit redirects, encrypted or hidden notes, and manually owned routes. Combined host sitemaps use the same rules for the selected vaults.
+Sitemaps include published note URLs, tag and folder listings, the feed page, and the vault home page when Svartz owns it. They omit redirects, notes with `hidden` or `encrypted`, and manually owned routes. `encrypted` protects nothing by itself: without a [password group](encrypted-notes.md) everyone can read the note, and the build warns. Combined host sitemaps use the same rules for the selected vaults.
 
 ```ts
 {
