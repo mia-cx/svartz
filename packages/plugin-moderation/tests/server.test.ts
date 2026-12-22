@@ -162,7 +162,8 @@ describe("a report's life", () => {
     const queue = await panel(site, alan);
 
     expect(queue).toContain("@alan");
-    expect(queue).not.toMatch(/ada|Lovelace/i);
+    // Whole words: the page also holds random IDs, and hex can spell "ada".
+    expect(queue).not.toMatch(/\bada\b|Lovelace/i);
   });
 
   it("escapes everything readers wrote", async () => {
