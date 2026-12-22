@@ -16,6 +16,13 @@ const OPTIONS: PreviewOptions = {
 const render = (markdown: string, options: Partial<PreviewOptions> = {}) => renderPreview(markdown, { ...OPTIONS, ...options });
 
 describe("renderPreview", () => {
+  // Proves the editor shows the links the build will publish, and a wikilink straight after a bare URL still resolves.
+  it("ends a bare URL at full-width punctuation, as the build does", async () => {
+    expect(await render("http://localhost:9090，[[Ada]]")).toBe(
+      '<p><a href="http://localhost:9090">http://localhost:9090</a>，<a href="/docs/wiki/people/ada-lovelace/">Ada</a></p>',
+    );
+  });
+
   it.each(["Ada", "diagram.png", "missing"])("keeps %s embed examples verbatim in inline, fenced and indented code", async (target) => {
     const embed = `![[${target}]]`;
     const html = await render([

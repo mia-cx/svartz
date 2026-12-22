@@ -5,11 +5,11 @@
 
 import type { RawLink } from "@svartz/core";
 import { toString } from "mdast-util-to-string";
-import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { SKIP, visit } from "unist-util-visit";
 import { splitAlias } from "./attachments";
+import remarkGfm from "./gfm";
 
 // The renderer's grammar, GFM tables included, so a backtick in one table cell never pairs with one in the next.
 const markdownParser = unified().use(remarkParse).use(remarkGfm);

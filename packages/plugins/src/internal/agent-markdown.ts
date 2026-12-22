@@ -7,12 +7,12 @@ import GithubSlugger from "github-slugger";
 import matter from "gray-matter";
 import { posix } from "node:path";
 import type { ProcessedFile } from "@svartz/core";
-import remarkGfm from "remark-gfm";
 import { parseFragment, type DefaultTreeAdapterMap } from "parse5";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { visit } from "unist-util-visit";
 import { hiddenCommentSpans, htmlAssetSpans, maskHiddenComments, referenceDefinitionSpans } from "./asset-references";
+import remarkGfm from "./gfm";
 import { findLinkSpans } from "./parse";
 import { IMAGE_EXTENSIONS, splitEmbedInner } from "./attachments";
 

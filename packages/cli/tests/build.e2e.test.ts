@@ -370,6 +370,42 @@ describe("svartz CLI", () => {
     expect(registry).toContain('basePath: "/site"');
   }, 240_000);
 
+  // Proves #450: redirects to and from non-ASCII titles, and bare URLs in Chinese prose, publish below a base and a
+  // mount, while a broken URL the author wrote still fails the build.
+  it("publishes non-ASCII redirects and bare URLs beside full-width punctuation", async () => {
+    const vault = await mkdtemp(resolve(os.tmpdir(), "svartz-non-ascii-"));
+    const build = () => buildFixture({
+      path: vault, mountPath: "/wiki", target: { type: "static", basePath: "/site" }, site: { title: "Wiki", url: "https://example.test/site" },
+    });
+    const page = (path: string) => readFile(resolve(DIST_ROOT, "wiki", path, "index.html"), "utf8");
+    try {
+      await writeFile(resolve(vault, "index.md"), "# Home\n\n[[Nación Polarix]] [[Nacion Polarix]] [[ANØNYMØUS]]\n");
+      await writeFile(resolve(vault, "Nación Polarix.md"), "---\naliases: [Nacion Polarix]\n---\nPolarix article.\n");
+      await writeFile(resolve(vault, "ANONYMOUS.md"), "---\naliases: [ANØNYMØUS]\n---\nAnonymous article.\n");
+      await writeFile(resolve(vault, "常青笔记.md"), "---\naliases: ['+-∑ 笔记']\n---\n可视化（http://localhost:9090），然后\n");
+      await writeFile(resolve(vault, "Sum.md"), "---\naliases: [Total]\nslug: '+-∑, sum'\n---\nSum article.\n");
+      await build();
+
+      for (const [alias, location, target, text] of [
+        ["nacion-polarix", "/site/wiki/naci%C3%B3n-polarix/", "nación-polarix", "Polarix article."],
+        ["anønymøus", "/site/wiki/anonymous/", "anonymous", "Anonymous article."],
+        ["+-∑-笔记", "/site/wiki/%E5%B8%B8%E9%9D%92%E7%AC%94%E8%AE%B0/", "常青笔记", "可视化"],
+        // `+` and `,` stay as written: SvelteKit's crawler would take `%2B` for another page.
+        ["total", "/site/wiki/+-%E2%88%91,-sum/", "+-∑,-sum", "Sum article."],
+      ] as const) {
+        expect(await page(alias)).toContain(`content="0;url=${location}"`);
+        expect(await page(target)).toContain(text);
+      }
+      expect((await readdir(resolve(DIST_ROOT, "wiki"))).filter((name) => name.includes("%"))).toEqual([]);
+      expect(await page("常青笔记")).toContain('<a href="http://localhost:9090" ');
+
+      await writeFile(resolve(vault, "Broken.md"), "[Broken](http://localhost:port/)\n");
+      await expect(build()).rejects.toThrow(/http:\/\/localhost:port\//);
+    } finally {
+      await rm(vault, { recursive: true, force: true });
+    }
+  }, 240_000);
+
   it("publishes a post's previous versions from git on a static vault, and nothing until a post opts in", async () => {
     const repo = await mkdtemp(resolve(os.tmpdir(), "svartz-versions-e2e-"));
     const vault = resolve(repo, "content");

@@ -2,11 +2,13 @@
  * core:transform-gfm — register GitHub Flavored Markdown compilation.
  *
  * GFM is an mdsvex/remark concern rather than a safe text rewrite. This stage
- * contributes remark-gfm to the compiler options consumed by emit-artifacts.
+ * contributes remark-gfm, with bare URLs that end at full-width punctuation, to
+ * the compiler options consumed by emit-artifacts.
  */
 
 import { definePlugin, getCompilerContributions } from "@svartz/core";
-import remarkGfm, { type Options as GfmOptions } from "remark-gfm";
+import type { Options as GfmOptions } from "remark-gfm";
+import remarkGfm from "./internal/gfm";
 
 /** Register GFM parsing only while this plugin is active. */
 export const transformGfm = (options: (GfmOptions & { disabled?: boolean }) = {}) => {
