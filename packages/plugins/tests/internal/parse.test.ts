@@ -155,6 +155,9 @@ describe("extractDescription", () => {
     { name: "keeps inline code and hyphenated words", markdown: "Run `pnpm dev` for a well-known server.", description: "Run pnpm dev for a well-known server." },
     { name: "keeps a space at a hard break", markdown: "First line.  \nSecond line.\\\nThird line.", description: "First line. Second line. Third line." },
     { name: "gives a note that is only an embed none", markdown: "![[diagram.png]]", description: "" },
+    { name: "leaves out footnote marks", markdown: "It opened[^1] in May.[^note]\n\n[^1]: A leaflet.\n[^note]: Another.", description: "It opened in May." },
+    { name: "skips tables", markdown: "| Tide | |\n| - | - |\n| Size | 4[^1] |\n\nFour teams, one arena.\n\n[^1]: Why.", description: "Four teams, one arena." },
+    { name: "gives a note that is only a table its words", markdown: "| Tide | |\n| :- | -: |\n| Size | well-known[^1] |\n\n[^1]: Why.", description: "Tide Size well-known" },
     { name: "falls back to a list when there is no paragraph", markdown: "- Only a list item.\n- Another.", description: "Only a list item." },
   ])("$name", ({ markdown, description }) => {
     expect(extractDescription(markdown)).toBe(description);
