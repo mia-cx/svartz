@@ -115,6 +115,12 @@ async function preview(markdown: string, title?: string, entries: IndexEntry[] =
 	return pane;
 }
 
+it('names the page an embedded section comes from, not the one that embeds it', async () => {
+	const embed = '<div class="svartz-embed" data-embed="siege">\n\n> [!outdated]\n\n</div>\n\n> [!outdated]';
+	const pane = await preview(embed, 'War', [entry('Siege.md', 'The siege')]);
+	expect([...pane.querySelectorAll('[role="note"]')].map(seen)).toEqual(['Outdated The siege has changed since this was written.', 'Outdated War has changed since this was written.']);
+});
+
 it.each([
 	['> [!stub]', "Stub There's more to say about War."],
 	['> [!needs-sources]', "Needs sources Some of this doesn't say where it comes from."],

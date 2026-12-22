@@ -6,13 +6,13 @@ const key = Symbol('svartz.content-page');
 /** The site and page a content component is on, for one that shows more than its own Markdown, as a wiki's notices do. */
 export interface ContentPage {
 	readonly vault: VaultView;
-	/** The page's title; absent on a page that isn't a published note. */
+	/** The page's title, in an embed the embedded note's; absent on a page that isn't a published note. */
 	readonly title?: string;
 }
 
 type ReadPage = () => ContentPage | undefined;
 
-/** Called by a Svartz runtime page, once, for every content component on it. */
+/** Called by a Svartz runtime page for every content component on it, and by an embed for those inside it. */
 export function setContentPage(read: ReadPage): void {
 	setContext(key, read);
 }
