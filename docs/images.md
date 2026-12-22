@@ -2,7 +2,7 @@
 
 Svartz creates a PNG preview for each published note when `site.url` exists and the theme supplies `socialImage`. The theme function receives only the note title, description, and site title. It returns a complete SVG document; Svartz rasterizes it to a 1200 × 630 PNG during the build. Protected notes use the configured site image instead of a generated preview. No unpublished note produces an image.
 
-An authored note can set `socialImage`, `image`, or `cover` in frontmatter. The first nonempty value wins. Use an HTTP(S) URL, a host-root path, or a note-relative attachment. Svartz retains referenced attachments from published notes and fails the build when a note-relative image is missing or excluded. `site.image` is the fallback when generation is disabled, the theme has no template, or a note is protected.
+An authored note can set `socialImage`, `image`, or `cover` in frontmatter. The first nonempty value wins. Use an HTTP(S) URL, a host-root path, or a note-relative attachment. Svartz retains referenced attachments from published notes and fails the build when a note-relative image is missing or excluded. On a wiki page whose page type defines that field, the build warns instead and uses the generated preview. `site.image` is the fallback when generation is disabled, the theme has no template, or a note is protected.
 
 ```ts
 {

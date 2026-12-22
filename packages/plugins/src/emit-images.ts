@@ -31,13 +31,20 @@ function mountedAsset(ctx: PluginContext, name: string): string {
   return `${ctx.config.mountPath}/${OWNED_PATH}/${name}`;
 }
 
-function noteImage(ctx: PluginContext, path: string, raw: string): string {
+/**
+ * Paths of notes whose image a plugin checks and warns about itself, as theme-wiki does for page types' fields. One it
+ * can't resolve falls back to the generated preview there, where any other note's fails the build.
+ */
+const CHECKED_IMAGES = "svartz:checkedImages";
+
+function noteImage(ctx: PluginContext, path: string, raw: string): string | undefined {
   if (/^https?:\/\//i.test(raw)) return raw;
   const assets = ctx.files.filter((file) => ![".md", ".mdx", ".svx"].includes(file.extension ?? ""));
   const note = ctx.files.find((file) => file.path === path)!;
   const asset = createAssetResolver(assets)(note, raw);
   if (asset) return `${ctx.config.mountPath}/${asset.split("/").map(encodeURIComponent).join("/")}`;
   if (raw.startsWith("/")) return raw;
+  if ((ctx.meta.get(CHECKED_IMAGES) as ReadonlySet<string> | undefined)?.has(path)) return undefined;
   throw new Error(`Social image "${raw}" in "${path}" is not a published attachment.`);
 }
 
@@ -55,7 +62,8 @@ async function emitSocialImages(ctx: PluginContext, theme: SvartzTheme): Promise
     const override = ["socialImage", "image", "cover"]
       .map((field) => entry.properties[field])
       .find((value): value is string => typeof value === "string" && value.trim().length > 0);
-    if (override) return { ...entry, socialImage: noteImage(ctx, entry.path, override.trim()) };
+    const image = override && noteImage(ctx, entry.path, override.trim());
+    if (image) return { ...entry, socialImage: image };
     if (!enabled) return { ...entry, socialImage: ctx.config.site.image };
 
     const svg = theme.socialImage!({
