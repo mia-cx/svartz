@@ -78,6 +78,26 @@ describe("the Submissions panel", () => {
     expect(await site.page("mod", `${REVIEW_PANEL}?page=0`)).toBeNull();
   });
 
+  // Proves the mirror follows a pull request out of the content branch and back: it leaves the list while it targets
+  // another branch, whatever that branch does with it.
+  it("drops a submission retargeted to another branch, until it comes back", async () => {
+    const site = await seeded();
+    const { json } = site.github.pulls.get(guide.number)!;
+    const retarget = (ref: string, at: string) => site.deliver("pull_request", {
+      action: "edited", number: guide.number, changes: { base: { ref: { from: "main" } } }, pull_request: { ...json, base: { ...json.base, ref }, updated_at: at },
+    });
+    const later = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+
+    await retarget("release", later(1));
+    const away = text(await site.page("mod", REVIEW_PANEL));
+    await retarget("main", later(2));
+    const returned = text(await site.page("mod", REVIEW_PANEL));
+
+    expect(away).toContain("Pull request #44");
+    expect(away).not.toContain("#43");
+    expect(returned).toContain("#43");
+  });
+
   // Proves the detail: the conversation, GitHub's diff with a form to comment on any line, the page rendered at the
   // head through the build's Markdown steps, and the forms that decide it, Close among them for the site's own.
   it("shows a submission's diff, rendered page and decisions", async () => {

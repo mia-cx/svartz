@@ -44,6 +44,7 @@ import {
   writeCommit,
   writeDeployment,
   writePull,
+  writeRetarget,
   writeReview,
   writeRun,
   type AncestryRow,
@@ -121,8 +122,12 @@ function targeting(value: unknown, branch: string) {
 const EVENTS: Readonly<Record<string, Event>> = {
   push: (payload, mirror, branch, root) =>
     payload.ref === `refs/heads/${branch}` ? list(payload.commits).flatMap((value) => writes(pushedCommit(value, root), (commit) => writeCommit(mirror, commit))) : [],
-  pull_request: (payload, mirror, branch, root) =>
-    writes(targeting(payload.pull_request, branch), (pull) => writePull(mirror, pull, root === "" ? 1 : null)),
+  pull_request: (payload, mirror, branch, root) => {
+    const pull = pullRequest(payload.pull_request);
+    if (pull?.baseRef === branch) return [writePull(mirror, pull, root === "" ? 1 : null)];
+    // Into another branch it isn't the content's, but it may have been until this delivery.
+    return pull && payload.action === "edited" ? [writeRetarget(mirror, pull)] : [];
+  },
   pull_request_review: (payload, mirror, branch, root) => {
     const pull = targeting(payload.pull_request, branch);
     if (!pull) return [];

@@ -2,11 +2,11 @@
  * The Reports panel, at `/-/dashboard/moderation/reports/`: the vault's open reports, oldest first, each with what it's
  * about and the reader's reason, or with `?view=closed` the closed ones. Plain HTML forms post to this plugin's routes
  * to resolve or dismiss a report, and to the owning plugin's own routes to act on what was reported: annotations' to
- * hide a comment, submissions' to close a submission. Each action shows only to a viewer holding the owning plugin's
- * permission, which its route checks again. A report about an account, a comment one wrote, or an edit one saved (a
- * direct commit or a submission, as submissions' records name who saved it) links viewers holding
- * `moderation:accounts:write` to the Suspensions panel's form for that account. With history on the vault, a report
- * about a commit links viewers holding `history:reverts:write` on a page it changed to that page's diff for the
+ * hide a comment or unhide it, submissions' to close a submission. Each action shows only to a viewer holding the
+ * owning plugin's permission, which its route checks again. A report about an account, a comment one wrote, or an edit
+ * one saved (a direct commit, a submission or its merge commit, as submissions' records name who saved it) links
+ * viewers holding `moderation:accounts:write` to the Suspensions panel's form for that account. With history on the
+ * vault, a report about a commit links viewers holding `history:reverts:write` on a page it changed to that page's diff for the
  * commit, where history's Revert form is. Reporters are never shown.
  *
  * A view reads what its reports are about in a fixed number of D1 calls, however many it lists: a free Worker gets 50
@@ -44,7 +44,9 @@ const STATUSES: ReadonlyMap<string, { text: string; error?: true }> = new Map([
   ["dismissed", { text: "Report dismissed." }],
   ["already-closed", { text: "Another moderator closed this report first.", error: true }],
   ["hidden", { text: "Comment hidden." }],
+  ["unhidden", { text: "Comment unhidden." }],
   ["submission-closed", { text: "Submission closed." }],
+  ["submission-gone", { text: "This submission now goes to another branch, or is gone from GitHub, so it can't be closed here.", error: true }],
 ]);
 
 /** The panel's path, which every form here goes back to. */
@@ -83,8 +85,8 @@ interface Known {
   readonly accounts: ReadonlyMap<string, PublicProfile> | undefined;
   /** Reported comments, by id. */
   readonly comments: ReadonlyMap<string, ReportedComment> | undefined;
-  /** The open comments the viewer may hide. */
-  readonly hides: ReadonlySet<string>;
+  /** The comments the viewer may hide or show again. */
+  readonly moderates: ReadonlySet<string>;
   /** The accounts behind open comments, by their author's sign-in; read only for a viewer who may suspend. */
   readonly authors: ReadonlyMap<string, PublicProfile>;
   /** Which reported commits and submissions the site saved for this vault, and the account behind each. */
@@ -98,7 +100,7 @@ interface Known {
 }
 
 const unique = <T>(values: readonly T[]) => [...new Set(values)];
-const NO_EDITS: SavedEdits = { commits: new Map(), pulls: new Map() };
+const NO_EDITS: SavedEdits = { commits: new Map(), pulls: new Map(), closable: new Set() };
 const NO_PROFILES: ReadonlyMap<string, PublicProfile> = new Map();
 const NO_FILES: ReadonlyMap<string, readonly string[]> = new Map();
 
@@ -114,7 +116,8 @@ async function settle<T, F>(source: string, read: Promise<T>, fallback: F): Prom
 
 /**
  * Everything `reports` need from auth, annotations and submissions, in two rounds of lookups that each take a list:
- * a fixed number of D1 calls, however many reports there are. Actions are looked up for open reports only.
+ * a fixed number of D1 calls, however many reports there are. Actions are looked up for open reports only, but for
+ * showing a hidden comment again: its report is usually closed by then.
  */
 async function lookUp(context: PageContext, data: BuildData, viewer: Account | null, reports: readonly Report[]): Promise<Known> {
   const { env } = context;
@@ -138,23 +141,24 @@ async function lookUp(context: PageContext, data: BuildData, viewer: Account | n
   const pagesOf = (sha: string) => unique((changed.get(sha) ?? []).flatMap((path) => (Object.hasOwn(paths, path) ? [paths[path]!] : [])));
   const revertible = unique(asked.commits.flatMap(pagesOf));
 
-  const openComments = ids("annotation", open).flatMap((id) => comments?.get(id) ?? []);
+  const shownComments = ids("annotation").flatMap((id) => comments?.get(id) ?? []);
+  const openComments = new Set(ids("annotation", open));
   // Every listed comment's author shows with its reputation, a closed report's too.
-  const commentAuthors = unique(ids("annotation").flatMap((id) => comments?.get(id)?.author.id ?? []));
-  // Annotations hides a comment only when it keeps them in the accounts database, beside the audit log.
-  const hideable = commentsDatabase === ACCOUNTS_DATABASE_ENV ? openComments.filter((comment) => !comment.hidden) : [];
+  const commentAuthors = unique(shownComments.map(({ author }) => author.id));
+  // Annotations hides comments only when it keeps them in the accounts database, beside the audit log.
+  const changeable = commentsDatabase === ACCOUNTS_DATABASE_ENV ? shownComments.filter(({ id, hidden }) => hidden || openComments.has(id)) : [];
   const editAccounts = unique([...edits.commits.values(), ...edits.pulls.values()].flatMap((account) => account ?? []));
-  const [hiding, authors, editors, reverting] = await Promise.all([
-    hideable.length === 0 ? [] : settle("who may hide", canEach(viewer, HIDE_COMMENTS, hideable.map(({ page }) => ({ vault, page })), env), []),
+  const [moderating, authors, editors, reverting] = await Promise.all([
+    changeable.length === 0 ? [] : settle("who may hide", canEach(viewer, HIDE_COMMENTS, changeable.map(({ page }) => ({ vault, page })), env), []),
     // Comments name their author by sign-in; the account it's linked to carries the reputation, and is the one to suspend.
     commentAuthors.length === 0 ? NO_PROFILES : settle("comments' authors", findProfilesByIdentity(commentAuthors, env), NO_PROFILES),
     suspends ? settle("edits' accounts", findProfiles(editAccounts, env), NO_PROFILES) : NO_PROFILES,
     revertible.length === 0 ? [] : settle("who may revert", canEach(viewer, REVERT_PAGES, revertible.map((page) => ({ vault, page })), env), []),
   ]);
-  const hides = new Set(hideable.filter((_, index) => hiding[index]).map(({ id }) => id));
+  const moderates = new Set(changeable.filter((_, index) => moderating[index]).map(({ id }) => id));
   const mayRevert = new Set(revertible.filter((_, index) => reverting[index]));
   const reverts = new Map(asked.commits.map((sha) => [sha, pagesOf(sha).filter((slug) => mayRevert.has(slug))]));
-  return { accounts, comments, hides, authors, edits, editors, reverts, suspends, closes };
+  return { accounts, comments, moderates, authors, edits, editors, reverts, suspends, closes };
 }
 
 /** Says what each report is about, with what this vault knows of it now, and offers the owning plugins' actions. */
@@ -176,8 +180,8 @@ function describer(context: PageContext, data: BuildData, known: Known) {
 
   return (report: Report, describedBy: string): Shown => {
     const { kind, id } = report.target;
-    const back = (status: string) => `${reportsPath(context)}?status=${status}#report-${report.id}`;
     const open = report.state === "open";
+    const back = (status: string) => `${reportsPath(context)}?${open ? "" : "view=closed&"}status=${status}#report-${report.id}`;
     switch (kind) {
       case "page":
         return { what: pageLink(id), actions: [] };
@@ -199,8 +203,10 @@ function describer(context: PageContext, data: BuildData, known: Known) {
         const account = known.authors.get(comment.author.id);
         const badge = account ? ` ${reputationBadgeHtml(account.reputation)}` : "";
         const what = `${escape(comment.author.name)}${badge} on ${pageLink(comment.page)}${comment.hidden ? ' <span class="sv-account-tag">Hidden</span>' : ""}`;
-        const actions = open && known.hides.has(id)
-          ? [button(`${root}/_svartz/annotations/${encodeURIComponent(id)}/hide/`, { returnTo: back("hidden") }, "Hide comment", describedBy)]
+        const [change, done, label] = comment.hidden ? ["unhide", "unhidden", "Unhide comment"] : ["hide", "hidden", "Hide comment"];
+        // Hiding is for an open report; a comment hidden for one stays unhideable once it's closed.
+        const actions = known.moderates.has(id) && (open || comment.hidden)
+          ? [button(`${root}/_svartz/annotations/${encodeURIComponent(id)}/${change}/`, { returnTo: back(done) }, label, describedBy)]
           : [];
         if (open) actions.push(...suspendLink(account, report.id, describedBy));
         // A page that's since gone unpublished or protected takes its comments out of sight, here too.
@@ -211,10 +217,10 @@ function describer(context: PageContext, data: BuildData, known: Known) {
         const what = submissions
           ? `<a href="${escape(`https://github.com/${submissions.repo}/pull/${id}`)}">Pull request #${escape(id)}</a>`
           : `Pull request #${escape(id)}`;
-        // Submissions closes only the vault's own pull requests, the saves its records hold, so Close shows only for those.
+        // Submissions closes only the vault's own pull requests, while they're open into its content branch.
         const number = Number(id);
-        const actions = open && known.closes && known.edits.pulls.has(number)
-          ? [button(`${root}/_svartz/submissions/close/`, { number: id, returnTo: back("submission-closed") }, "Close submission", describedBy)]
+        const actions = open && known.closes && known.edits.closable.has(number)
+          ? [button(`${root}/_svartz/submissions/close/`, { number: id, returnTo: back("submission-closed"), goneTo: back("submission-gone") }, "Close submission", describedBy)]
           : [];
         if (open) actions.push(...suspendLink(editor(known.edits.pulls.get(number)), report.id, describedBy));
         return { what, actions };
@@ -237,16 +243,18 @@ function describer(context: PageContext, data: BuildData, known: Known) {
   };
 }
 
-/** One report: what it's about, the reason, and the actions, or who closed it. */
+/** One report: what it's about, the reason, who closed it, and the actions. */
 function reportItem(report: Report, shown: Shown, context: PageContext): string {
   const id = `report-${report.id}`;
   const base = `${context.base}/reports/${encodeURIComponent(report.id)}`;
   const closed = report.state === "open" ? "" : `<p class="sv-account-muted">${report.state === "resolved" ? "Resolved" : "Dismissed"}${report.closedBy ? ` by @${escape(report.closedBy)}` : ""}${report.closedAt ? `, ${time(report.closedAt)}` : ""}</p>`;
-  const actions = report.state !== "open" ? "" : `<div class="sv-moderation-actions">${[
+  const buttons = [
     ...shown.actions,
-    button(`${base}/resolve/`, {}, "Resolve", `${id}-target`, true),
-    button(`${base}/dismiss/`, {}, "Dismiss", `${id}-target`),
-  ].join("")}</div>`;
+    ...report.state === "open"
+      ? [button(`${base}/resolve/`, {}, "Resolve", `${id}-target`, true), button(`${base}/dismiss/`, {}, "Dismiss", `${id}-target`)]
+      : [],
+  ];
+  const actions = buttons.length === 0 ? "" : `<div class="sv-moderation-actions">${buttons.join("")}</div>`;
   return `<li class="sv-moderation-report" id="${id}">
 <p class="sv-moderation-meta"><span class="sv-moderation-kind">${KIND_LABELS[report.target.kind]}</span> <span class="sv-account-muted">reported ${time(report.createdAt)}</span></p>
 <p class="sv-moderation-target" id="${id}-target">${shown.what}</p>

@@ -358,6 +358,15 @@ export function hideStatement(db: Database, vault: string, annotation: string, a
     ON CONFLICT (annotation_id) DO NOTHING`).bind(at, annotation, vault);
 }
 
+/**
+ * The statement that shows hidden `annotation` of `vault` again, for the batch that records who did, right after it. On
+ * a comment that isn't hidden, or is gone, it changes nothing, so the record after it is skipped.
+ */
+export function unhideStatement(db: Database, vault: string, annotation: string): Statement {
+  return db.prepare("DELETE FROM hidden_annotations WHERE annotation_id = (SELECT id FROM annotations WHERE id = ? AND vault = ?)")
+    .bind(annotation, vault);
+}
+
 /** Every annotation on `page` of `vault` that isn't hidden, oldest first, with its author and agreements. */
 export async function listPage(db: Database, vault: string, page: string): Promise<Annotation[]> {
   const [annotationRows, agreementRows] = await db.batch([

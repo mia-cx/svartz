@@ -24,7 +24,7 @@ import { MAX_MARKDOWN_BYTES, PLUGIN_ID } from "./api";
 import { appTokens } from "./app";
 import { misconfigured } from "./errors";
 import { requestGitHub } from "./github";
-import { isDatabase, migrate, readBranch, scopeOf, type Mirror } from "./mirror";
+import { isDatabase, MADE_BY_ACCOUNT, MADE_BY_SITE, migrate, readBranch, scopeOf, type Mirror } from "./mirror";
 import { hasNextPage, pause, readPause, reconcile, resumeAt } from "./reconcile";
 import { inVault, list, listedCommit, object, text, type CommitRecord } from "./records";
 import type { RouteClaims } from "./claims";
@@ -212,32 +212,6 @@ interface Made {
   owner: string | null;
   kind: "commit" | "pull-request";
 }
-
-/**
- * The saves the site recorded as each of the commits `?2` (a JSON array): a direct commit by its sha, a submission by
- * its pull request's merge commit, as the mirror knows it from GitHub's signed deliveries. Earliest save first.
- */
-const MADE_BY_SITE = `SELECT sha, owner, kind FROM (
-    SELECT e.commit_sha AS sha, e.owner, e.kind, e.saved_at, e.id FROM submissions_edits e
-      WHERE e.scope = ?1 AND e.kind = 'commit' AND e.commit_sha IN (SELECT value FROM json_each(?2))
-    UNION ALL
-    SELECT p.merge_commit AS sha, e.owner, e.kind, e.saved_at, e.id FROM submissions_edits e
-      JOIN submissions_pulls p ON p.scope = e.scope AND p.number = e.pull_number
-      WHERE e.scope = ?1 AND e.kind = 'pull-request' AND p.merged_at IS NOT NULL
-        AND p.merge_commit IN (SELECT value FROM json_each(?2))
-  ) ORDER BY saved_at, id`;
-
-/**
- * The commits {@link MADE_BY_SITE} credits to `?2` (`account:<id>`): its direct commits, and the merge commits of the
- * pull requests whose first recorded save is its own. Its parameters are `?1`, the scope, and `?2`.
- */
-const MADE_BY_ACCOUNT = `SELECT e.commit_sha FROM submissions_edits e
-    WHERE e.scope = ?1 AND e.owner = ?2 AND e.kind = 'commit' AND e.commit_sha IS NOT NULL
-  UNION
-  SELECT p.merge_commit FROM submissions_edits e JOIN submissions_pulls p ON p.scope = e.scope AND p.number = e.pull_number
-    WHERE e.scope = ?1 AND e.owner = ?2 AND e.kind = 'pull-request' AND p.merged_at IS NOT NULL AND p.merge_commit IS NOT NULL
-      AND NOT EXISTS (SELECT 1 FROM submissions_edits o WHERE o.scope = ?1 AND o.kind = 'pull-request'
-        AND o.pull_number = e.pull_number AND (o.saved_at, o.id) < (e.saved_at, e.id))`;
 
 /** The note a saved edit's message carries between its title and its trailers. */
 function savedNote(message: string): string {

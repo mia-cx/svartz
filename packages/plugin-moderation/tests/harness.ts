@@ -165,6 +165,22 @@ export async function seedSubmission(db: Database, number: number, root: string 
     ).run();
 }
 
+/**
+ * Mirror pull request `number`, as submissions' sync records GitHub's deliveries: into `base`, the repository's default
+ * branch being `main`, and with `mergeCommit`, merged as that commit.
+ */
+export async function seedPull(db: Database, number: number, { state = "open", base = "main", mergeCommit }: { state?: string; base?: string; mergeCommit?: string } = {}): Promise<void> {
+  const scope = `${SUBMISSIONS.repo}:${SUBMISSIONS.root}`;
+  const at = "2026-11-03T00:00:00.000Z";
+  await isVaultSubmission({ DB: db }, { database: "DB", repo: SUBMISSIONS.repo, root: SUBMISSIONS.root }, number);
+  await db.batch([
+    db.prepare("INSERT INTO submissions_sync (scope, branch) VALUES (?, 'main') ON CONFLICT DO NOTHING").bind(scope),
+    db.prepare(`INSERT OR REPLACE INTO submissions_pulls (scope, number, state, title, head_ref, head_sha, base_ref, url, created_at, updated_at, merged_at, merge_commit)
+      VALUES (?, ?, ?, 'Edit', 'svartz/submission/edit/garden', ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(scope, number, mergeCommit ? "closed" : state, "f".repeat(40), base, `https://github.com/${SUBMISSIONS.repo}/pull/${number}`, at, at, mergeCommit ? at : null, mergeCommit ?? null),
+  ]);
+}
+
 /** Mirror commit `sha` on the content branch, changing `files` (paths in the vault), as submissions' sync records it. */
 export async function seedCommit(db: Database, sha: string, files: readonly string[]): Promise<void> {
   await isVaultSubmission({ DB: db }, { database: "DB", repo: SUBMISSIONS.repo, root: SUBMISSIONS.root }, 1);

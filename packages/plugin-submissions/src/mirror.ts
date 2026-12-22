@@ -346,6 +346,22 @@ export function writePull({ db, scope }: Mirror, pull: PullRecord, known: 1 | nu
 }
 
 /**
+ * That a pull request the mirror holds now targets another branch, unless the mirror holds a newer update. Its state
+ * stays as it was: what happens to it from then on, a merge included, doesn't happen to the content.
+ */
+export function writeRetarget({ db, scope }: Mirror, pull: PullRecord): Statement {
+  return db.prepare("UPDATE submissions_pulls SET base_ref = ?, updated_at = ? WHERE scope = ? AND number = ? AND updated_at <= ?")
+    .bind(pull.baseRef, pull.updatedAt, scope, pull.number, pull.updatedAt);
+}
+
+/**
+ * SQL true when pull request `p`, of the scope bound as `?1`, targets the content branch: the configured one, bound as
+ * `branch`, else the default branch as deliveries or a poll last named it. While neither is known, every one does.
+ */
+export const targetsContent = (branch: string) =>
+  `p.base_ref = COALESCE(${branch}, (SELECT branch FROM submissions_sync WHERE scope = ?1), p.base_ref)`;
+
+/**
  * A review; once dismissed, it stays dismissed. A review carries no time to order its edits by, so a delivery that
  * writes one also needs {@link rereadReviews}.
  */
@@ -515,6 +531,32 @@ export async function savedPull({ db, scope }: Mirror, number: number): Promise<
 export async function markLive({ db, scope }: Mirror, id: string, at: string): Promise<void> {
   await db.prepare("UPDATE submissions_edits SET live_at = ? WHERE id = ? AND scope = ? AND live_at IS NULL").bind(at, id, scope).run();
 }
+
+/**
+ * The saves the site recorded as each of the commits `?2` (a JSON array): a direct commit by its sha, a submission by
+ * its pull request's merge commit, as the mirror knows it from GitHub's signed deliveries. Earliest save first.
+ */
+export const MADE_BY_SITE = `SELECT sha, owner, kind FROM (
+    SELECT e.commit_sha AS sha, e.owner, e.kind, e.saved_at, e.id FROM submissions_edits e
+      WHERE e.scope = ?1 AND e.kind = 'commit' AND e.commit_sha IN (SELECT value FROM json_each(?2))
+    UNION ALL
+    SELECT p.merge_commit AS sha, e.owner, e.kind, e.saved_at, e.id FROM submissions_edits e
+      JOIN submissions_pulls p ON p.scope = e.scope AND p.number = e.pull_number
+      WHERE e.scope = ?1 AND e.kind = 'pull-request' AND p.merged_at IS NOT NULL
+        AND p.merge_commit IN (SELECT value FROM json_each(?2))
+  ) ORDER BY saved_at, id`;
+
+/**
+ * The commits {@link MADE_BY_SITE} credits to `?2` (`account:<id>`): its direct commits, and the merge commits of the
+ * pull requests whose first recorded save is its own. Its parameters are `?1`, the scope, and `?2`.
+ */
+export const MADE_BY_ACCOUNT = `SELECT e.commit_sha FROM submissions_edits e
+    WHERE e.scope = ?1 AND e.owner = ?2 AND e.kind = 'commit' AND e.commit_sha IS NOT NULL
+  UNION
+  SELECT p.merge_commit FROM submissions_edits e JOIN submissions_pulls p ON p.scope = e.scope AND p.number = e.pull_number
+    WHERE e.scope = ?1 AND e.owner = ?2 AND e.kind = 'pull-request' AND p.merged_at IS NOT NULL AND p.merge_commit IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM submissions_edits o WHERE o.scope = ?1 AND o.kind = 'pull-request'
+        AND o.pull_number = e.pull_number AND (o.saved_at, o.id) < (e.saved_at, e.id))`;
 
 /** What the mirror knows of pull request `number`. */
 export async function readPull({ db, scope }: Mirror, number: number) {

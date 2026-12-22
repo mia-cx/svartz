@@ -93,7 +93,12 @@ export function moderation(options: ModerationOptions = {}): NormalizedSvartzPlu
           pages,
           ...typeof annotations?.env === "string" && { annotations: { database: annotations.env } },
           ...typeof submissions?.repo === "string" && {
-            submissions: { repo: submissions.repo, ...typeof records === "string" && typeof root === "string" && { records: { database: records, root } } },
+            submissions: {
+              repo: submissions.repo,
+              ...typeof records === "string" && typeof root === "string" && {
+                records: { database: records, root, ...typeof submissions.branch === "string" && { branch: submissions.branch } },
+              },
+            },
           },
           ...history && { history },
         };
