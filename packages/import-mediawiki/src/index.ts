@@ -5,8 +5,9 @@ import { Effect, Either } from "effect";
 import { importWikiEffect, type ImportOptions, type ImportResult } from "./import";
 
 export type { Licence } from "./client";
-export { MappingInvalid, VaultWriteFailed, WikiNotFound, WikiRequestFailed, type ImportError } from "./errors";
+export { MappingInvalid, StorageFailed, VaultWriteFailed, WikiNotFound, WikiRequestFailed, type ImportError } from "./errors";
 export type { HistoryCounts } from "./report";
+export type { FileOffer, FileStorage, NewFile, StayingFile } from "./file-moves";
 export { importWikiEffect, type ImportOffer, type ImportOptions, type ImportResult } from "./import";
 
 /**

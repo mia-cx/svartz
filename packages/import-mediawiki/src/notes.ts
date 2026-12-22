@@ -1,21 +1,39 @@
 /** The notes an import writes: what's in one, and how a later import knows them again. */
+import { Effect } from "effect";
 import { articleAddress, readRevisionAddress, type Wiki, type WikiPage } from "./client";
 import type { Fields } from "./fields";
 import { frontmatter, ORIGIN_FIELD, readFrontmatter } from "./frontmatter";
 import type { Note } from "./plan";
 import { wikiOrigin } from "./report";
 
-/** What an import puts in a note. */
-export interface NoteContent {
-  readonly title?: string;
+/** What a note says of its article. */
+export interface NoteWords {
   /** Its page type and that type's fields. */
   readonly fields: Fields;
+  readonly body: string;
+}
+
+/** What an import puts in a note. */
+export interface NoteContent extends NoteWords {
+  readonly title?: string;
   readonly aliases: readonly string[];
   readonly tags: readonly string[];
   /** The address of the revision it holds. */
   readonly from: string;
-  readonly body: string;
 }
+
+/** All of it as one text, to look for something in. */
+export const wordsOf = ({ fields, body }: NoteWords): string => [...Object.values(fields).flat().map(String), body].join("\n");
+
+/** Puts the text and each value of a field through `change`. */
+export const changeWords = <E>({ fields, body }: NoteWords, change: (text: string) => Effect.Effect<string, E>): Effect.Effect<NoteWords, E> =>
+  Effect.gen(function* () {
+    const changed: Record<string, Fields[string]> = {};
+    for (const [name, value] of Object.entries(fields)) {
+      changed[name] = typeof value === "string" ? yield* change(value) : typeof value === "number" ? value : yield* Effect.forEach(value, change);
+    }
+    return { fields: changed, body: yield* change(body) };
+  });
 
 export const writeNote = ({ title, fields, aliases, tags, from, body }: NoteContent): string =>
   [frontmatter({ title, ...fields, aliases, tags, [ORIGIN_FIELD]: from }), body].join("\n");
