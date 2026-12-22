@@ -9,7 +9,7 @@
  * plugin is absent can't be reported.
  */
 import { fileURLToPath } from "node:url";
-import { definePlugin, getCompilerContributions, type NormalizedSvartzPlugin, type SvartzPlugin } from "@svartz/core";
+import { definePlugin, getCompilerContributions, type NormalizedSvartzPlugin, type SiteVaults, type SvartzPlugin } from "@svartz/core";
 import { PLUGIN_ID, type BrowserOptions } from "./api";
 import type { NoticeList } from "./notices-panel";
 import { PERMISSIONS } from "./permissions";
@@ -59,16 +59,21 @@ function serverOptionsOf(plugins: readonly SvartzPlugin[] | undefined, id: strin
   return server ? (server.options ?? {}) as Record<string, unknown> : undefined;
 }
 
+/** Whether a vault of the site besides `vault` has the media plugin, whose files all of them share. */
+const othersHaveMedia = ({ vault, vaults }: SiteVaults): boolean =>
+  vaults.some(({ id, plugins }) => id !== vault.id && (plugins as readonly SvartzPlugin[]).some((plugin) => plugin.id === "media" && !plugin.disabled));
+
 /** The `moderation` plugin: its routes and Reports panel on the server, and the Report action in the browser. */
-export function moderation(options: ModerationOptions = {}): NormalizedSvartzPlugin {
-  const serverOptions = resolve(options);
+export const moderation = (options: ModerationOptions = {}): NormalizedSvartzPlugin => moderationPlugin(resolve(options), false);
+
+function moderationPlugin(serverOptions: ModerationServerOptions, sharesMedia: boolean): NormalizedSvartzPlugin {
   const plugin: NormalizedSvartzPlugin = definePlugin(() => ({
     id: PLUGIN_ID,
     server: { module: SERVER_MODULE, options: serverOptions },
     permissions: PERMISSIONS,
-    forVault({ vault }) {
-      checkVault(vault);
-      return plugin;
+    forVault(site) {
+      checkVault(site.vault);
+      return othersHaveMedia(site) ? moderationPlugin(serverOptions, true) : plugin;
     },
     emitArtifacts: {
       // After submissions', whose build data says where in the repository the vault is.
@@ -107,7 +112,7 @@ export function moderation(options: ModerationOptions = {}): NormalizedSvartzPlu
           },
           ...history && { history },
           ...notices?.length && { notices },
-          ...serverOptionsOf(ctx.plugins, "media") && { media: true as const },
+          ...serverOptionsOf(ctx.plugins, "media") && { media: true as const, ...sharesMedia && { sharesMedia: true as const } },
         };
         compiler.serverData.set(PLUGIN_ID, data);
         compiler.browserResources.set(PLUGIN_ID, {

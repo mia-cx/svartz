@@ -315,7 +315,7 @@
 	justify-items: start;
 }
 
-.sv-moderation-look a {
+.sv-moderation-look a:not(.sv-account-button) {
 	display: inline-flex;
 	align-items: center;
 	min-block-size: 2.25rem;
@@ -398,6 +398,20 @@
 
 .sv-moderation .sv-moderation-field {
 	max-inline-size: 32rem;
+}
+
+/* An account's uploads, below the form. */
+.sv-moderation-uploads {
+	margin-block-start: var(--sv-space-6, 2rem);
+	scroll-margin-block-start: var(--sv-space-6, 2rem);
+}
+
+.sv-moderation-uploads > form {
+	margin-block-start: var(--sv-space-4, 1rem);
+}
+
+.sv-moderation-target .sv-moderation-when {
+	font-weight: 400;
 }
 
 /* The Audit log panel. */

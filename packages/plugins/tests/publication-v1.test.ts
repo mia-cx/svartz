@@ -79,7 +79,9 @@ describe("v1 publication boundary", () => {
       [{ password_group: null }, "needs the name of a password group"],
       [{ password_group: ["friends"] }, "needs the name of a password group"],
       [{ hide_locked: true }, "sets hide_locked without a password_group"],
-      [{ password_group: "friends", hide_locked: "yes" }, "needs true or false in hide_locked"],
+      [{ hide_locked: "maybe" }, "sets hide_locked without a password_group"],
+      [{ "Password-Group": "staff" }, 'names the password group "staff"'],
+      [{ passwordGroup: "family", password_group: "friends" }, "names two password groups"],
     ] as const) {
       const ctx = context([note("locked.md", "SECRET", frontmatter)]);
       Object.assign(ctx.config.passwordGroups, { friends: { env: "SVARTZ_TEST_PROTECTED_PASSWORD" } });
@@ -362,7 +364,7 @@ describe("v1 publication boundary", () => {
         note("excluded.md", "", { draft: true, published_at: "2099-01-01", private: false }),
         note("private.md", "", { published_at: "2099-01-01", private: true }),
         note("draft.md", "", { draft: true }),
-        note("not-a-draft.md", "", { draft: "true", private: "true" }),
+        note("not-a-draft.md", "", { draft: "false", private: "no" }),
       ],
       "exclusion",
       [],
@@ -401,6 +403,58 @@ describe("v1 publication boundary", () => {
     Object.assign(ctx.config.frontmatter, { publishedField: "go_live" });
     filterUnpublished().filterUnpublished!.run(ctx);
     expect(ctx.files.map((file) => file.path)).toEqual(["note.md"]);
+  });
+
+  it("releases a draft for a yes or a date, and for nothing else", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const published = (value: unknown, dateFormat?: string) => {
+      const ctx = context([note("draft.md", "", { draft: true, published_at: value })]);
+      Object.assign(ctx.config.frontmatter, { dateFormat });
+      filterUnpublished().filterUnpublished!.run(ctx);
+      return ctx.files.length === 1;
+    };
+    for (const value of [true, "yes", "2026-01-02", new Date("2026-01-02"), "April 1, 2026", "Wed, 01 Apr 2026 10:00:00 GMT", "2 May 2026", "31 May 2026", "Tue, 31 Mar 2026 22:30:00 -0500", "03/31/2026"]) {
+      expect([value, published(value)]).toEqual([value, true]);
+    }
+    expect(published("30.01.2026", "DD.MM.YYYY")).toBe(true);
+    for (const value of [false, "no", "Off", 0, "", null]) expect([value, published(value)]).toEqual([value, false]);
+    // Moment has its own say about dates such as "April 1, 2026".
+    expect(warn.mock.calls.filter(([message]) => String(message).startsWith("[svartz"))).toEqual([]);
+    for (const value of ["never", "maybe 2027", "2026-02-30", "February 30, 2026", "31 Apr 2026", "2026/02/30", "02/30/2026", 2026, ["2026-01-02"]]) expect([value, published(value), published(value, "DD.MM.YYYY")]).toEqual([value, false, false]);
+    expect(warn).toHaveBeenCalledWith('[svartz:publication] draft.md: `published_at` is "never", which is neither true nor a date, so it doesn\'t publish the page');
+    warn.mockRestore();
+  });
+
+  it("reads a vault's own `publish` field as the date it is there for, and as a no", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const ctx = context(["2026-04-01", true, "no", "later", ""].map((publish, index) => note(`${index}.md`, "", { publish })));
+    Object.assign(ctx.config.frontmatter, { publishedField: "publish" });
+    ctx.files.push(note("draft.md", "", { draft: true, publish: "2026-04-01" }), note("private.md", "", { private: true, publish: "2026-04-01" }));
+    filterUnpublished().filterUnpublished!.run(ctx);
+    expect(ctx.files.map(({ path }) => path)).toEqual(["0.md", "1.md", "4.md", "draft.md"]);
+    expect(warn.mock.calls.flat()).toEqual(['[svartz:publication] 3.md: `publish` is "later", which is neither true nor a date, so it doesn\'t publish the page']);
+    warn.mockRestore();
+  });
+
+  it("keeps a page out when its answer is unclear, and says so without quoting it at length", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const ctx = context([
+      note("yes.md", "", { private: "yes" }),
+      note("maybe.md", "", { Private: "maybe" }),
+      note("long.md", "", { draft: "x".repeat(200) }),
+      note("released.md", "", { draft: "nearly", published_at: "2026-01-02" }),
+      note("not.md", "", { publish: "no" }),
+      note("listed.md", "", { hidden: "sort of" }),
+      note("open.md", "", { private: "no", draft: "", publish: true }),
+    ]);
+    filterUnpublished().filterUnpublished!.run(ctx);
+    expect(ctx.files.map(({ path }) => path)).toEqual(["released.md", "listed.md", "open.md"]);
+    expect(warn.mock.calls.flat()).toEqual([
+      '[svartz:publication] maybe.md: `Private` is "maybe", which is neither true nor false, so the page isn\'t published',
+      `[svartz:publication] long.md: \`draft\` is "${"x".repeat(39)}…, which is neither true nor false, so the page isn't published`,
+      '[svartz:publication] listed.md: `hidden` is "sort of", which is neither true nor false, so feeds and sitemaps leave the page out',
+    ]);
+    warn.mockRestore();
   });
 
   it("does not publish a draft whose custom publication field is false", () => {

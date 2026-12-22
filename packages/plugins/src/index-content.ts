@@ -8,7 +8,7 @@
  * Postcondition: ctx.index is populated with the canonical Index artifact.
  */
 
-import { definePlugin, matchThemeRoute } from "@svartz/core";
+import { definePlugin, matchThemeRoute, pageAccess } from "@svartz/core";
 import type {
   DateSource,
   FolderIndexEntry,
@@ -25,7 +25,7 @@ import { countWords, extractDescription, stripMarkdownToText } from "./internal/
 import { hasImpossibleDay } from "./internal/calendar";
 import { normalizeDateTime, publicationOverride } from "./internal/datetime";
 import { allocateRedirects, alternateNames, hiddenSlugs, markdownHref, routeHref } from "./internal/routes";
-import { folderNoteRank, isFolderNote, normalizeSlugSegment, tagFromTitle } from "./internal/slug";
+import { folderNoteRank, isFolderNote, normalizeSlugSegment, tagAddress, tagFromTitle } from "./internal/slug";
 import { portableMarkdown } from "./internal/agent-markdown";
 import { createAssetResolver } from "./internal/asset-references";
 import { targetFinder } from "./internal/embeds";
@@ -151,8 +151,7 @@ export const indexContent = definePlugin(() => ({
       const categoryTitles = new Map<string, string>();
       // Every title that makes each tag, whatever its case: two of them share one page.
       const spellings = new Map<string, Map<string, string>>();
-      const readTitle = (title: string, isPublic: boolean): string => {
-        const tag = tagFromTitle(title);
+      const readTitle = (title: string, isPublic: boolean, tag = tagFromTitle(title)): string => {
         if (!tag) return tag;
         const titles = spellings.get(tag) ?? new Map<string, string>();
         const key = title.toLowerCase().replace(/\s+/g, " ");
@@ -169,8 +168,9 @@ export const indexContent = definePlugin(() => ({
       const readTag = (authored: string, isPublic: boolean): string => {
         const tag = authored.trim().replace(/^#/, "");
         // A tag has no spaces, so this is a title. Others keep their spelling: `c++` and `c#` are two tags.
-        if (!readsTitles || !/\s/.test(tag)) return tag.toLowerCase();
-        return readTitle(tag, isPublic);
+        if (readsTitles && /\s/.test(tag)) return readTitle(tag, isPublic);
+        const address = tagAddress(tag);
+        return address === tag.toLowerCase() ? address : readTitle(tag, isPublic, address);
       };
       const folderMembers = new Map<string, string[]>();
       const folderNotes = new Map<string, { slug: string; rank: number; title?: string }>();
@@ -237,13 +237,8 @@ export const indexContent = definePlugin(() => ({
 
         let publishedAt: Date | undefined;
         if (fm.publishedField) {
-          const pubVal = publicationOverride(frontmatter, fm.publishedField);
-          if (pubVal === true) {
-            publishedAt = createdAt;
-          } else if (pubVal && pubVal !== false && pubVal !== "") {
-            publishedAt =
-              normalizeDateTime(pubVal, fm.dateFormat) ?? undefined;
-          }
+          const { date } = publicationOverride(frontmatter, fm);
+          publishedAt = date === true ? createdAt : date;
         }
 
         const wc = countWords(file.content);
@@ -271,7 +266,7 @@ export const indexContent = definePlugin(() => ({
           ...(isDescriptionGenerated && { isDescriptionGenerated }),
           // Protected notes never get a plain-text copy; emit-discovery writes one for each href set here.
           // The encrypted and hidden properties match what the feed and sitemap leave out, and a host route keeps its URL.
-          ...(ctx.config.discovery?.llms?.enabled && !file.protection && !frontmatter.encrypted && !frontmatter.hidden &&
+          ...(ctx.config.discovery?.llms?.enabled && !file.protection && !pageAccess(frontmatter).unlisted &&
             !reservedPaths.has(markdownHref(file.slug).slice(1))
             ? { markdownHref: markdownHref(file.slug, mountPath) }
             : {}),

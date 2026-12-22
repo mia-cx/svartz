@@ -4,6 +4,7 @@
  */
 
 // pathe, not node:path: the editor preview runs this in the browser.
+import { tagAddress } from "./slug";
 import { relative as relativePath } from "pathe";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -155,7 +156,7 @@ export function transformInlineTags(markdown: string, sourceSlug: string, tagsRo
     for (const match of markdown.slice(start, end).matchAll(INLINE_TAG)) {
       const rawTag = match[2]!;
       if (/^[\d/]+$/.test(rawTag)) continue;
-      const tag = rawTag.toLowerCase();
+      const tag = tagAddress(rawTag);
       const target = `/${tagsRoute.replace(/^\/+|\/+$/g, "")}/${tag}/`;
       const from = sourceSlug === "index" ? "/" : `/${sourceSlug}/`;
       const relative = relativePath(from, target);

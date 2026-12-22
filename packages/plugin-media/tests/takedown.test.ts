@@ -98,6 +98,60 @@ describe("taking a file down", () => {
   });
 });
 
+describe("taking several files down at once", () => {
+  const removeAll = (names: readonly string[], cookie: string, origin = ORIGIN) => site.fetch(`${MEDIA}/remove/`, {
+    method: "POST", headers: { cookie, origin, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams([...names.map((name) => ["file", name]), ["returnTo", REPORT]]).toString(),
+  });
+
+  it("takes just those, bytes and all, with an entry each, and one that was down already gets none", async () => {
+    const [first, second, down, kept] = [await stored(), await stored(), await stored(), await stored()];
+    await site.post(`${down.name}/remove`, moderator, { returnTo: REPORT });
+    const before = (await site.audited()).length;
+
+    const answer = await removeAll([first.name, second.name, down.name, first.name, `${"0".repeat(64)}.png`, "nonsense"], moderator);
+
+    expect([answer.status, answer.headers.get("location")]).toEqual([303, REPORT]);
+    expect(await Promise.all([first, second, down, kept].map(async ({ url }) => (await site.fetch(url)).status))).toEqual([410, 410, 410, 200]);
+    const left = await site.stored();
+    expect([first, second, kept].map(({ name }) => left.includes(name))).toEqual([false, false, true]);
+    const entries = (await site.audited()).slice(before);
+    expect(entries).toHaveLength(2);
+    expect(entries).toEqual(expect.arrayContaining([first, second].map(({ name }) => ({ by: "alan", action: "media:file:remove", target: `media:${name}` }))));
+  });
+
+  it("leaves alone a file it was asked for that finishes uploading only after it looked", async () => {
+    const { name, url } = await stored();
+    const late = await png();
+    const db: Database = {
+      prepare: (query) => site.db.prepare(query),
+      // Between looking the files up and taking them down.
+      batch: async (statements) => {
+        expect((await site.upload(late, moderator)).status).toBe(201);
+        return site.db.batch(statements);
+      },
+    };
+
+    const result = await takeDown(db, [site.bucket], "wiki", [name.split(".")[0]!, sha256(late)], { id: "alan", handle: "alan" });
+
+    expect(result).toBe("removed");
+    expect((await site.fetch(url)).status).toBe(410);
+    expect((await site.fetch(`${MEDIA}/${sha256(late)}.png/`)).status).toBe(200);
+  });
+
+  it("takes the permission, a session, this site, and files the site has, up to a hundred", async () => {
+    const { name, url } = await stored();
+
+    expect((await removeAll([name], "")).status).toBe(401);
+    expect((await removeAll([name], ada)).status).toBe(403);
+    expect((await removeAll([name], moderator, "https://evil.test")).status).toBe(403);
+    expect((await removeAll([], moderator)).status).toBe(404);
+    expect((await removeAll([name, ...Array.from({ length: 100 }, (_, n) => `${String(n).padStart(64, "0")}.png`)], moderator)).status).toBe(400);
+    expect((await site.fetch(`${MEDIA}/remove/`)).status).toBe(405);
+    expect((await site.fetch(url)).status).toBe(200);
+  });
+});
+
 /** Queue `count` deletions due at `at` in bucket `bucket`, answering their keys. */
 async function queue(bucket: string, at: number, count = 150) {
   const keys = Array.from({ length: count }, () => `old/${crypto.randomUUID()}`);
@@ -308,7 +362,7 @@ describe("uploads, takedowns and deletions in any order", () => {
     const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
     const broken: Bucket = { ...real(), delete: () => Promise.reject(new Error("R2 is down")) };
 
-    expect(await takeDown(site.db, [broken], "wiki", sha256(bytes), { id: "alan-id", handle: "alan" })).toBe("pending");
+    expect(await takeDown(site.db, [broken], "wiki", [sha256(bytes)], { id: "alan-id", handle: "alan" })).toBe("pending");
     expect(await status(name, MEDIA, { headers: { accept: "application/json" } })).toBe(410);
     await vi.waitFor(async () => expect(await copies(name)).toBe(0));
     quiet.mockRestore();

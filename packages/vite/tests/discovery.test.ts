@@ -13,7 +13,7 @@ const vaults = [
           { href: "/blog/secret/", title: "Secret", description: "Hidden", path: "secret.md", properties: { encrypted: true }, createdAt: new Date("2028-01-01"), modifiedAt: new Date("2028-01-01") },
           { href: "/blog/hidden/", title: "Hidden", description: "Unlisted", path: "hidden.md", properties: { hidden: true }, createdAt: new Date("2028-01-01"), modifiedAt: new Date("2028-01-01") },
         ],
-        routes: { mountPath: "/blog", tags: ["/blog/tags/"], folders: [], feed: ["/blog/feed/"], theme: ["/blog/about/"], all: ["/blog/", "/blog/feed/", "/blog/about/"] },
+        routes: { mountPath: "/blog", tags: ["/blog/tags/"], folders: ["/blog/hidden/"], feed: ["/blog/feed/"], theme: ["/blog/about/"], all: ["/blog/", "/blog/feed/", "/blog/about/"] },
       },
     },
   },

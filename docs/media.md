@@ -146,7 +146,7 @@ The database is changed first, in one transaction with the audit entry, and then
 
 A takedown can't be undone, since the bytes are gone. **Allow image again** on the report, open or closed, lifts the refusal: the file can be uploaded again, and its address answers 404 until it is. A vault with a bucket of its own shows it once it's uploaded there. The audit log records it as `media:file:allow`.
 
-Suspending an account leaves its uploads up.
+Suspending an account leaves its uploads up. A moderator can find them, and remove several at once, on [the account's page](moderation.md#an-accounts-uploads) in the Suspensions panel.
 
 ## Caching
 
@@ -166,6 +166,7 @@ Under `<base><mount>/_svartz/media/`. Failures answer `{ error, message }`, wher
 | `PUT <hash>/` | Stores the request's body and answers `{ media }`: 201, or 200 when the site already knew the file. |
 | `GET <hash>.<extension>/` | Serves the file, whole or by range. For one taken down, a 410: a picture that says so where a page shows it, words where a reader opens it, JSON otherwise. |
 | `POST <hash>.<extension>/remove/` | A form post: takes the file down and redirects to `returnTo`, or to `pendingTo` when its bytes couldn't be deleted yet. |
+| `POST remove/` | The same for every file the form names as `file`, up to 100, in one transaction with an audit entry each. |
 | `POST <hash>.<extension>/allow/` | A form post: lets a file taken down be uploaded again, and redirects to `returnTo`. |
 
 `<hash>` is the SHA-256 of the file being sent. Naming it first lets the site answer for a file it already has without reading it, and lets R2 check the bytes as they stream in, so a large video never sits in the Worker's memory. In a browser:

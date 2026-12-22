@@ -12,7 +12,7 @@
 	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { tick } from 'svelte';
-	import type { IndexEntry } from '@svartz/core';
+	import { pageAccess, type IndexEntry } from '@svartz/core';
 	import {
 		buildExplorerTree,
 		Comments,
@@ -199,7 +199,7 @@
 	 * A protected note stays unmarked, locked or unlocked, so nothing quotes it where its password doesn't reach.
 	 */
 	const noteKey = $derived(
-		props.entry && !props.entry.locked && props.entry.properties.password_group === undefined ? props.entry.slug : undefined
+		props.entry && !props.entry.locked && !pageAccess(props.entry.properties).protected ? props.entry.slug : undefined
 	);
 </script>
 

@@ -17,7 +17,7 @@ import { resolve } from "node:path";
 import { getCompilerContributions, matchThemeRoute, PluginAggregateError, type IndexEntry, type PluginContext, type ProcessedFile, type SvartzTheme } from "@svartz/core";
 import { buildFingerprint, fileFingerprints, mayReadNotes, VersionCache, versionKey } from "./cache";
 import { compileNoteVersion, keepsAttachment, publishedAttachments, publishesNote } from "@svartz/plugins";
-import { extractFrontmatter } from "@svartz/plugins/routes";
+import { extractFrontmatter, pageAccess } from "@svartz/plugins/routes";
 import { diffLines } from "./diff";
 import { commitsOf, filesAt, filesChanged, readFiles, repositoryOf, type Commit, type Repository } from "./git";
 import { versionPage, versionsPage, type Version, type VersionsPage } from "./versions-pages";
@@ -56,7 +56,7 @@ function isPublic(ctx: PluginContext, path: string, markdown: string): boolean {
   if (!/\.md$/i.test(path)) return false;
   try {
     const { frontmatter } = extractFrontmatter(markdown);
-    return publishesNote(ctx.config, path, frontmatter) && frontmatter?.password_group === undefined;
+    return publishesNote(ctx.config, path, frontmatter) && !pageAccess(frontmatter).protected;
   } catch {
     return false;
   }

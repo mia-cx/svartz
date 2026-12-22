@@ -406,20 +406,62 @@ describe("svartz CLI", () => {
     }
   }, 240_000);
 
-  it("publishes every page when one of them has dead links, a missing image and a taken slug", async () => {
+  it("publishes every page when one of them has dead links, a missing image, a taken slug, a strange tag and an unknown theme", async () => {
     const vault = await mkdtemp(resolve(os.tmpdir(), "svartz-mistakes-"));
     try {
       await writeFile(resolve(vault, "index.md"), "# Home\n");
       await writeFile(resolve(vault, "Taken.md"), "---\nslug: setup\n---\nFirst.\n");
-      await writeFile(resolve(vault, "Wrong.md"), "---\nslug: setup\nimage: missing.png\n---\n[Gone](/gone/page/) [Broken](http://localhost:port/) ![](/none.png)\n\nStill here.\n");
+      await writeFile(resolve(vault, "Wrong.md"), "---\nslug: setup\nimage: missing.png\ntags: [\"100%\"]\ntheme: nope\n---\n[Gone](/gone/page/) [Undecodable](/%E0%A4%A) <a name=\"50%\"></a> [Half](#50%) [Broken](http://localhost:port/) ![](/none.png)\n\nStill here.\n");
       const log = await buildFixture({ path: vault, site: { title: "Wiki", url: "https://example.test" } });
 
       expect(await readFile(resolve(DIST_ROOT, "wrong/index.html"), "utf8")).toContain("Still here.");
       expect(await readFile(resolve(DIST_ROOT, "setup/index.html"), "utf8")).toContain("First.");
+      expect(await readFile(resolve(DIST_ROOT, "tags/100-percent/index.html"), "utf8")).toContain("100%");
       expect(log).toContain("[svartz] /wrong/ links to /gone/page/, which this site doesn't have");
+      expect(log).toMatch(/\[svartz\] \/wrong\/ has the address \/%E0%A4%\S*A, which can't be read/);
+      expect(log).toContain("[svartz:theme] Wrong.md: `theme: nope` isn't one of this site's themes");
       expect(log).toContain("http://localhost:port/");
       expect(log).toContain('[svartz:images] Wrong.md: `image` names "missing.png"');
       expect(log).toContain("[svartz:routes] Wrong.md: `slug` gives the address /setup/, which Taken.md already has");
+    } finally {
+      await rm(vault, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it("publishes nothing of a page that says in any spelling that it isn't public", async () => {
+    const vault = await mkdtemp(resolve(os.tmpdir(), "svartz-private-"));
+    const held = [
+      "private: true", "private: yes", 'private: "true"', "private: on", "private: 1", "private: maybe", "private: [true]", "Private: true", "PRIVATE: Yes",
+      "draft: yes", 'draft: "True"', "draft: soon", "Draft: true", "draft: true\npublished_at: no", "draft: true\npublished_at: never",
+      "publish: false", "publish: no", 'publish: "off"', "publish: later",
+    ];
+    try {
+      const names = held.map((_, index) => `Zebrafish ${index}`);
+      await writeFile(resolve(vault, "index.md"), "# Home\n\n[[Open]]\n");
+      await writeFile(resolve(vault, "Open.md"), "---\nprivate: no\ndraft: \"false\"\npublish: yes\n---\nEveryone reads about herring.\n");
+      await Promise.all(held.flatMap((properties, index) => [
+        writeFile(resolve(vault, `${names[index]}.md`), `---\ntitle: Zebrafish title ${index}\ndescription: Zebrafish summary\ntags: [zebrafish-tag]\naliases: [zebrafish-alias-${index}]\n${properties}\n---\nZebrafish text. [[Open]] ![](zebrafish-file-${index}.svg)\n`),
+        writeFile(resolve(vault, `zebrafish-file-${index}.svg`), "<svg xmlns=\"http://www.w3.org/2000/svg\"><title>Zebrafish</title></svg>"),
+      ]));
+      const log = await buildFixture({ path: vault, site: { title: "Wiki", url: "https://example.test" }, discovery: { llms: { enabled: true }, feed: { enabled: true, content: "full" } }, index: { markdown: true } });
+
+      expect(await readFile(resolve(DIST_ROOT, "open/index.html"), "utf8")).toContain("Everyone reads about herring.");
+      const leaks: string[] = [];
+      const found: string[] = [];
+      for (const directory of [DIST_ROOT, resolve(VAULT_ROOT, "artifacts"), resolve(VAULT_ROOT, ".svelte-kit/output")]) {
+        for (const file of await readdir(directory, { recursive: true, withFileTypes: true })) {
+          if (!file.isFile()) continue;
+          const path = resolve(file.parentPath, file.name);
+          const held = `${path.slice(directory.length)}\n${await readFile(path, "utf8")}`;
+          if (/zebrafish/i.test(held)) leaks.push(path);
+          if (held.includes("herring")) found.push(path);
+        }
+      }
+      expect(leaks).toEqual([]);
+      // The same search finds the public page, so it would have found the others.
+      expect(found.length).toBeGreaterThan(3);
+      expect(log).toContain('[svartz:publication] Zebrafish 5.md: `private` is "maybe", which is neither true nor false, so the page isn\'t published');
+      expect(log).not.toContain("Zebrafish 1.md");
     } finally {
       await rm(vault, { recursive: true, force: true });
     }

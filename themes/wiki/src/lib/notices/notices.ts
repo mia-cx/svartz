@@ -11,6 +11,7 @@
  * text: "{page} is still being fought, so this may change from day to day."
  * ```
  */
+import { pageAccess } from '@svartz/core';
 import { isEmpty, plainText, type Properties } from '../page-types/kinds.js';
 import type { PageSource, Problem } from '../page-types/page-types.js';
 
@@ -93,7 +94,7 @@ export function readNotices(pages: readonly NoticeSource[]): { notices: Notices;
 		if (!builtIn && [icon, tone, text].every(isEmpty)) continue;
 		const problem = (message: string, field?: string) => problems.push({ path, field, message });
 
-		if (properties.password_group !== undefined) {
+		if (pageAccess(properties).protected) {
 			problem(`is password-protected, so it doesn't define the notice "${id}"`);
 			continue;
 		}

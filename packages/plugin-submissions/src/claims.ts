@@ -29,7 +29,9 @@ export function routeClaims({ routes, aliases, aliasesField }: RouteClaims) {
       return undefined;
     }
     const holdersOf = (route: string) => [held.get(route), redirects.get(route)].filter((holder) => holder !== undefined);
-    const objects = new Set(holdersOf(pathRoute(vaultPath)).map(({ slug }) => slug).filter((slug) => slug !== self));
+    // A slug that puts the page where it is now has won, so the address of its file name can't come up.
+    const fallback = claimed[0] === self ? [] : holdersOf(pathRoute(vaultPath));
+    const objects = new Set(fallback.map(({ slug }) => slug).filter((slug) => slug !== self));
     for (const route of claimed) {
       const holders = holdersOf(route);
       if (!holders.some(({ slug }) => slug === self)) objects.add(route);

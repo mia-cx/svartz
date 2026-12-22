@@ -231,10 +231,10 @@ describe("previous versions from git", () => {
     await repo.move("drafts/hello.md", "posts/hello.md");
     await repo.write("posts/hello.md", post("Public one.\n\n![Excluded](../drafts/secret.svg)"));
     await repo.commit("Publish it");
-    await repo.write("posts/hello.md", post("SECRET draft wording.\n\n![Draft](../media/draft-only.svg)", "versions: true\ndraft: true"));
+    await repo.write("posts/hello.md", post("SECRET draft wording.\n\n![Draft](../media/draft-only.svg)", "versions: true\ndraft: yes"));
     await repo.write("media/draft-only.svg", "<svg>SECRET-ASSET-DRAFT</svg>");
     await repo.commit("Draft SECRET-SUMMARY");
-    await repo.write("posts/hello.md", post("SECRET private wording.", "versions: true\nprivate: true"));
+    await repo.write("posts/hello.md", post("SECRET private wording.", "versions: true\nPrivate: yes"));
     await repo.commit("Hide it");
     await repo.write("posts/hello.md", post("SECRET protected wording.", "versions: true\npassword_group: friends"));
     await repo.commit("Protect it");

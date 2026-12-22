@@ -99,6 +99,22 @@ describe("the moderation plugin", () => {
     });
   });
 
+  it("tells the server whether another vault of the site has uploads, which a removal reaches too", async () => {
+    const media = { id: "media", server: { module: "/m.js", options: {} } };
+    const vault = (id: string, plugins: unknown[]) => ({ id, mountPath: `/${id}`, target: { type: "host" }, plugins: [signIn, ...plugins] }) as unknown as ResolvedConfig;
+    const told = async (...others: ResolvedConfig[]) => {
+      const garden = vault("garden", [media, moderation()]);
+      const plugin = moderation().forVault!({ vault: garden, vaults: [garden, ...others] }) as NormalizedSvartzPlugin;
+      const ctx = { config: { mountPath: "/garden" }, plugins: [plugin, media], index: { entries: [] }, files: [], meta: new Map() } as unknown as PluginContext;
+      await plugin.emitArtifacts!.run(ctx);
+      return ctx.compiler!.serverData.get("moderation");
+    };
+
+    expect(await told()).toEqual({ pages: {}, media: true });
+    expect(await told(vault("docs", []), vault("old", [{ ...media, disabled: true }]))).toEqual({ pages: {}, media: true });
+    expect(await told(vault("blog", [media]))).toEqual({ pages: {}, media: true, sharesMedia: true });
+  });
+
   it("tells the server the lists of the theme's notices", async () => {
     const notices = [{ title: "Stub", href: "/garden/notices/stub/", count: 2 }];
 

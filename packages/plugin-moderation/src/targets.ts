@@ -33,6 +33,8 @@ export interface BuildData {
   readonly notices?: readonly NoticeList[];
   /** Set when the vault has the media plugin, which tells the server about its files as {@link Uploads}. */
   readonly media?: true;
+  /** Set when another vault of the site has it too: they share their files' records, so removing a file reaches both. */
+  readonly sharesMedia?: true;
 }
 
 /** An uploaded file, as the media plugin tells it. */
@@ -40,12 +42,20 @@ export interface UploadedFile {
   readonly kind: "image" | "video" | "file";
   /** The id of the account that uploaded it. */
   readonly uploader: string;
+  /** When the site first got it, as an ISO time. */
+  readonly uploadedAt: string;
   /** Whether a moderator took it down. */
   readonly removed: boolean;
   /** Whether it was taken down but its stored copy isn't deleted yet. */
   readonly pending: boolean;
   /** The slugs of the published pages that show it. */
   readonly pages: readonly string[];
+}
+
+/** One of an account's uploads. */
+export interface AccountUpload extends UploadedFile {
+  /** Whether only other vaults store it, so it can't be shown here. */
+  readonly elsewhere: boolean;
 }
 
 /**
@@ -55,15 +65,29 @@ export interface UploadedFile {
 export interface Uploads {
   /** The files with these names that the site knows, by name, in one database call. */
   files(context: ServerContext, names: readonly string[]): Promise<ReadonlyMap<string, UploadedFile>>;
+  /**
+   * The first `limit` files, by name, the account with id `uploader` was the first to upload, removed ones included,
+   * newest first, in one database call. `next`, when older ones follow, is the `after` that asks for them. Answers
+   * `undefined` for an `after` it never gave.
+   */
+  uploadsOf(context: ServerContext, uploader: string, limit: number, after?: string): Promise<{ readonly files: ReadonlyMap<string, AccountUpload>; readonly next?: string } | undefined>;
+}
+
+/** What the vault's media plugin provides. Throws when it provides nothing. */
+async function uploadsFrom(context: ServerContext): Promise<Uploads> {
+  const uploads = await context.provided<Uploads>("media");
+  if (!uploads) throw new Error("[svartz:moderation] the media plugin provides no files");
+  return uploads;
 }
 
 /** The files `names` name, read through the vault's media plugin. Throws when it can't tell. */
 export async function uploadedFiles(context: ServerContext, names: readonly string[]): Promise<ReadonlyMap<string, UploadedFile>> {
-  if (names.length === 0) return new Map();
-  const uploads = await context.provided<Uploads>("media");
-  if (!uploads) throw new Error("[svartz:moderation] the media plugin provides no files");
-  return uploads.files(context, names);
+  return names.length === 0 ? new Map() : (await uploadsFrom(context)).files(context, names);
 }
+
+/** A page of what an account uploaded, as {@link Uploads.uploadsOf} answers it. Throws when it can't tell. */
+export const accountUploads = async (context: ServerContext, uploader: string, limit: number, after?: string) =>
+  (await uploadsFrom(context)).uploadsOf(context, uploader, limit, after);
 
 /** Why a target can't be reported, as the route answers it. */
 export interface Refusal {

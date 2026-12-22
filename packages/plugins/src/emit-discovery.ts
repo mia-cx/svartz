@@ -1,6 +1,6 @@
 /** Generate adapter-independent discovery files from the published vault index. */
 import { posix, resolve } from "node:path";
-import { definePlugin, type Artifact, type Index, type IndexEntry, type PluginContext } from "@svartz/core";
+import { definePlugin, pageAccess, type Artifact, type Index, type IndexEntry, type PluginContext } from "@svartz/core";
 import { compareExplorerNodes, orderOf, type ExplorerSortable } from "./explorer";
 import { agentMarkdown, rebaseLinks, selfContained } from "./internal/agent-markdown";
 import { createAssetResolver } from "./internal/asset-references";
@@ -206,7 +206,7 @@ function emitLlms(ctx: PluginContext, base: string | undefined): void {
     const format = (url: URL) => (base ? url.href : `${url.pathname}${url.search}${url.hash}`);
     // A host route may own a page's `.md` URL; the page is still public, so its content belongs here.
     const pages = reading.flatMap((section) => section.entries)
-      .filter((entry) => !entry.locked && !entry.properties.encrypted && !entry.properties.hidden)
+      .filter((entry) => !entry.locked && !pageAccess(entry.properties).unlisted)
       .flatMap((entry) => {
         const copyHref = entry.markdownHref ?? markdownHref(entry.slug, mountPath);
         const markdown = copyOf(entry, copyHref, false);
@@ -222,7 +222,7 @@ function sortedEntries(ctx: PluginContext): IndexEntry[] {
   const sort = ctx.config.discovery.feed.sort;
   const sources = new Map(ctx.files.map((file) => [file.path, file]));
   return [...(ctx.index?.entries ?? [])]
-    .filter((entry) => !entry.locked && !entry.properties.encrypted && !entry.properties.hidden && sources.get(entry.path)?.extension !== ".svx")
+    .filter((entry) => !entry.locked && !pageAccess(entry.properties).unlisted && sources.get(entry.path)?.extension !== ".svx")
     .sort((left, right) => {
       const leftDate = sort === "modified" ? left.modifiedAt : left.publishedAt ?? left.createdAt;
       const rightDate = sort === "modified" ? right.modifiedAt : right.publishedAt ?? right.createdAt;
@@ -267,12 +267,14 @@ function sitemap(ctx: PluginContext, base: string): string {
   const index = ctx.index;
   const entries = index?.entries ?? [];
   const pages = new Map<string, Date | undefined>(entries
-    .filter((entry) => !entry.properties.encrypted && !entry.properties.hidden)
+    .filter((entry) => !pageAccess(entry.properties).unlisted)
     .map((entry) => [entry.href, entry.modifiedAt]));
+  // A folder's or the vault's home address serves the note that has it, so an unlisted one keeps it out.
+  const unlisted = new Set(entries.map(({ href }) => href).filter((href) => !pages.has(href)));
   const home = `${index?.routes.mountPath ?? ""}/`;
-  if (index?.routes.all.includes(home) && !pages.has(home)) pages.set(home, undefined);
-  for (const href of [...(index?.routes.tags ?? []), ...(index?.routes.folders ?? []), ...(index?.routes.feed ?? []), ...(index?.routes.theme ?? [])]) {
-    if (!pages.has(href)) pages.set(href, undefined);
+  const listings = index?.routes.all.includes(home) ? [home] : [];
+  for (const href of [...listings, ...(index?.routes.tags ?? []), ...(index?.routes.folders ?? []), ...(index?.routes.feed ?? []), ...(index?.routes.theme ?? [])]) {
+    if (!pages.has(href) && !unlisted.has(href)) pages.set(href, undefined);
   }
   const urls = [...pages].sort(([left], [right]) => left.localeCompare(right)).map(([href, modified]) =>
     `<url><loc>${xml(absoluteUrl(base, href))}</loc>${modified ? `<lastmod>${modified.toISOString()}</lastmod>` : ""}</url>`);

@@ -11,7 +11,7 @@ function context(config: Partial<ResolvedConfig> = {}): PluginContext {
   ];
   const index = {
     entries,
-    routes: { mountPath: "/blog", tags: ["/blog/tags/"], folders: ["/blog/folders/", "/blog/earlier/"], feed: ["/blog/feed/"], theme: ["/blog/about/"], all: ["/blog/", "/blog/feed/", "/blog/about/"] },
+    routes: { mountPath: "/blog", tags: ["/blog/tags/"], folders: ["/blog/folders/", "/blog/earlier/", "/blog/hidden/"], feed: ["/blog/feed/"], theme: ["/blog/about/"], all: ["/blog/", "/blog/feed/", "/blog/about/"] },
   } as unknown as Index;
   return {
     config: {
