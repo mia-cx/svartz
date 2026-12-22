@@ -37,6 +37,7 @@ const index: Index = {
     folders: [],
     feed: [],
     theme: [],
+    pluginPages: ["/blog/-/changes/"],
     all: ["/blog/hello/", "/blog/world/", "/blog/hi/", "/blog/tags/"],
   },
   assets: [],
@@ -63,6 +64,7 @@ describe("vault view", () => {
     expect(vault.search[0]?.href).toBe("/site/blog/hello/");
     expect(vault.tags[0]?.href).toBe("/site/blog/tags/news/");
     expect(vault.routes.redirects).toEqual({ "/site/blog/hi/": "/site/blog/hello/" });
+    expect(vault.routes.pluginPages).toEqual(["/site/blog/-/changes/"]);
     expect(index.entries[0]?.href).toBe("/blog/hello/");
   });
 

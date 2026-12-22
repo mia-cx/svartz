@@ -36,7 +36,7 @@ Add `history()` alongside [[plugins/submissions|submissions]] with `sync` enable
 | Route below the vault mount | Shows |
 | --- | --- |
 | `/-/history/<slug>/` | Revisions and comparisons for a published Markdown page. |
-| `/-/changes/` | Recent changes from the mirror. Link it from navigation if you want readers to find it there. |
+| `/-/changes/` | Recent changes from the mirror. The wiki theme links it from its navigation; link it yourself on other themes. |
 | `/-/contributions/<handle>/` | Changes the site attributes to an account, when the accounts database is bound. |
 
 History does not show drafts, private revisions, or protected pages. Live mode follows the file at its current path; it does not follow renames. It lists up to 1,000 revisions for one page, 100 at a time (`?page=1` to `?page=10`), then links to the rest on GitHub. The mirror's backfill limits how far Recent changes and account contributions reach. Account attribution comes from site save records, not commit authorship or trailers.

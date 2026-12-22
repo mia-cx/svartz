@@ -52,6 +52,7 @@ export function createVaultView(index: Index, id: string, basePath = ""): VaultV
     folders: index.routes.folders.map(withBase),
     feed: index.routes.feed.map(withBase),
     theme: (index.routes.theme ?? []).map(withBase),
+    ...(index.routes.pluginPages ? { pluginPages: index.routes.pluginPages.map(withBase) } : {}),
     all: index.routes.all.map(withBase),
   };
 

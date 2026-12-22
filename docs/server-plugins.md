@@ -71,6 +71,8 @@ A plugin page is a page a server plugin renders on every request, inside the the
 
 Claim page names with `server.pages`. Each name owns `<base><mount>/-/<name>/` and every path below it, so `history` covers `/-/history/notes/intro/` too. A name follows the plugin id rules, and no two plugins on a vault may claim the same one; the build fails naming both. A vault may not publish a note under a name one of its plugins claims, such as `-/account/settings.md` beside `account`; the build fails naming the note. Every other note under `<mount>/-/`, such as `-/guide.md`, stays a note.
 
+A theme finds the pages a vault's plugins claim in `vault.routes.pluginPages`, with the deployment base and mount applied. The wiki theme's **Recent changes** link goes to `/-/changes/` when it is there.
+
 ```ts
 plugins: [{
   id: "greeter",

@@ -42,10 +42,10 @@ const vault = createVaultView(index, 'wiki');
 const theme = composeThemes(extensions);
 const SiteLayout = (theme.layouts.notePage as { default: Component<ThemePageProps> }).default;
 
-function renderPage(slug: string) {
-	const entry = vault.entries.find((candidate) => candidate.slug === slug)!;
+function renderPage(slug: string, shown = vault) {
+	const entry = shown.entries.find((candidate) => candidate.slug === slug)!;
 	render(SiteLayout, {
-		vault,
+		vault: shown,
 		entry,
 		site: { title: 'Lanternfall' } as ResolvedSiteConfig,
 		match: { route: { id: 'note', pattern: '/:slug' }, pathname: entry.href, params: { slug } },
@@ -101,4 +101,16 @@ it('reaches New page in the phone drawer, after Random page', async () => {
 	const names = controls.map((control) => control.textContent?.trim());
 	expect(names.indexOf('New page')).toBe(names.indexOf('Random page') + 1);
 	await expect.element(page.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
+});
+
+// Proves Recent changes leads to the history plugin's page where the vault has one, below its mount and the deployment
+// base, and to the theme's own list where it doesn't.
+it.each([
+	{ pluginPages: ['/wiki/-/account/', '/wiki/-/changes/'], href: '/site/wiki/-/changes/' },
+	{ pluginPages: ['/wiki/-/account/'], href: '/site/wiki/feed/' },
+	{ pluginPages: undefined, href: '/site/wiki/feed/' }
+])('links Recent changes to $href with plugin pages $pluginPages', async ({ pluginPages, href }) => {
+	await page.viewport(1280, 900);
+	renderPage('plain', createVaultView({ ...index, routes: { ...index.routes, mountPath: '/wiki', pluginPages } }, 'wiki', '/site'));
+	await expect.element(page.getByRole('link', { name: 'Recent changes' })).toHaveAttribute('href', href);
 });
