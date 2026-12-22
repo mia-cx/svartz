@@ -6,12 +6,13 @@
  * What the site knows about each file is in auth's accounts database, `SVARTZ_DB`.
  */
 import { fileURLToPath } from "node:url";
-import { definePlugin, getCompilerContributions, type NormalizedSvartzPlugin, type SvartzPlugin } from "@svartz/core";
+import { definePlugin, getCompilerContributions, type NormalizedSvartzPlugin, type PluginContext, type SvartzPlugin } from "@svartz/core";
 import { mediaEmbeds } from "@svartz/plugins";
-import { MEDIA_TYPES, rehypeMedia } from "@svartz/plugins/media";
+import { MEDIA_TYPES, parseMediaName, rehypeMedia } from "@svartz/plugins/media";
+import type { BrowserOptions } from "./browser";
 import { DEFAULT_LIMITS } from "./limits";
 import { PERMISSIONS } from "./permissions";
-import type { MediaOptions, MediaServerOptions } from "./server";
+import type { MediaData, MediaOptions, MediaServerOptions } from "./server";
 
 export { DEFAULT_LIMITS } from "./limits";
 export type { KindLimits, MediaOptions, RoleLimits } from "./server";
@@ -24,6 +25,9 @@ export const DEFAULT_UPLOADS_PER_HOUR = 60;
 
 // Beside this module in dist.
 const SERVER_MODULE = fileURLToPath(new URL("./server.js", import.meta.url));
+const BROWSER_MODULE = fileURLToPath(new URL("./browser.js", import.meta.url));
+
+const NOTE = /\.(?:md|mdx|svx)$/i;
 
 const KINDS: ReadonlySet<string> = new Set(Object.values(MEDIA_TYPES).map(({ kind }) => kind));
 
@@ -55,6 +59,22 @@ function checkVault(vault: { readonly id: string; readonly target: { readonly ty
   if (!auth?.server || auth.disabled) fail(`vault "${vault.id}" enables media without auth; add auth({ providers: … }) to the same vault`);
 }
 
+/**
+ * The slugs of the pages that name each file, in their text or a field, for a moderator deciding what to do with it.
+ * Protected pages stay out: that they use a file is theirs to tell.
+ */
+function usesOf(ctx: PluginContext): MediaData["uses"] {
+  const sources = ctx.meta.get("sourceBodies") as ReadonlyMap<string, string> | undefined;
+  const uses: Record<string, string[]> = {};
+  for (const file of ctx.files) {
+    if (!NOTE.test(file.path) || file.protection) continue;
+    const text = `${JSON.stringify(file.frontmatter ?? {})}\n${sources?.get(file.path) ?? file.content}`;
+    const names = new Set([...text.matchAll(/\bmedia:([\da-f]{64}\.[a-z\d]+)/g)].map(([, name]) => name!));
+    for (const name of names) if (parseMediaName(name)) (uses[name] ??= []).push(file.slug);
+  }
+  return uses;
+}
+
 /** The `media` plugin: its routes on the server, and in the build, the step that shows uploads where notes name them. */
 export function media(options: MediaOptions): NormalizedSvartzPlugin {
   const serverOptions = resolve(options);
@@ -70,11 +90,21 @@ export function media(options: MediaOptions): NormalizedSvartzPlugin {
       // Before core reads `![[…]]` as a note or an attachment, in the notes and in the sources other notes embed.
       options: { fatal: true, enforce: "pre" },
       run(ctx) {
-        for (const file of ctx.files) if (/\.(?:md|mdx|svx)$/i.test(file.path)) file.content = mediaEmbeds(file.content);
+        for (const file of ctx.files) if (NOTE.test(file.path)) file.content = mediaEmbeds(file.content);
         const sources = ctx.meta.get("sourceBodies") as Map<string, string> | undefined;
         for (const [path, body] of sources ?? []) sources!.set(path, mediaEmbeds(body));
         const base = (ctx.meta.get("svartz:deploymentBase") as string | undefined) ?? "";
         getCompilerContributions(ctx).rehypePlugins.push([rehypeMedia, { root: `${base}${ctx.config.mountPath ?? ""}` }]);
+      },
+    },
+    emitArtifacts: {
+      options: { fatal: true },
+      run(ctx) {
+        const compiler = getCompilerContributions(ctx);
+        compiler.serverData.set(MEDIA_PLUGIN_ID, { uses: usesOf(ctx) } satisfies MediaData);
+        compiler.browserResources.set(MEDIA_PLUGIN_ID, {
+          id: MEDIA_PLUGIN_ID, kind: "script", importId: BROWSER_MODULE, options: { mountPath: ctx.config.mountPath ?? "" } satisfies BrowserOptions,
+        });
       },
     },
   }))();

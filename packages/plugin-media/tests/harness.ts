@@ -67,7 +67,19 @@ export async function startSite() {
   const upload = (bytes: Uint8Array, cookie: string, { hash = sha256(bytes), headers = {} as Record<string, string>, media = MEDIA } = {}) =>
     fetch(`${media}/${hash}/`, { method: "PUT", headers: { cookie, origin: ORIGIN, "content-length": String(bytes.byteLength), ...headers }, body: bytes });
 
-  const stored = async () => (await bucket.list()).objects.map(({ key }) => key);
+  const stored = async (among = bucket) => (await among.list()).objects.map(({ key }) => key);
+  const blogBucket = await miniflare.getR2Bucket("BLOG_MEDIA");
 
-  return { fetch, signIn, upload, stored, db, bucket: bucket as unknown as Bucket, dispose: () => miniflare.dispose() };
+  /** Let `login`'s account hold `permission` on the wiki, as an admin grants it on the dashboard. */
+  const grant = (login: string, permission: string) => db.prepare(`INSERT INTO auth_grants (actor_type, actor_id, object, permission, value, updated_at)
+    SELECT 'account', id, 'vault:wiki', ?, 'allow', '2026-12-01T00:00:00.000Z' FROM auth_accounts WHERE handle = ?`).bind(permission, login).run();
+
+  /** Send the panel's form to `path` below the wiki's uploads as `cookie`'s account. */
+  const post = (path: string, cookie: string, form: Record<string, string> = {}, origin = ORIGIN) =>
+    fetch(`${MEDIA}/${path}/`, { method: "POST", headers: { cookie, origin, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form).toString() });
+
+  /** The audit log's entries about uploads, oldest first. */
+  const audited = async () => (await db.prepare("SELECT actor_handle AS by, action, target FROM auth_audit WHERE action LIKE 'media:%' ORDER BY id").all()).results;
+
+  return { fetch, signIn, upload, stored, grant, post, audited, blogBucket, db, bucket: bucket as unknown as Bucket, dispose: () => miniflare.dispose() };
 }

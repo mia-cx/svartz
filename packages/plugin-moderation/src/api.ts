@@ -8,9 +8,10 @@ export const REASON_MAX_LENGTH = 1000;
 
 /**
  * What a report can be about, and how each is named: a page by its slug, a commit by its full SHA, a submission by its
- * pull request number, an annotation by its id, and an account by its handle.
+ * pull request number, an annotation by its id, an account by its handle, and an uploaded file (`media`) by its name,
+ * `<sha-256>.<extension>`.
  */
-export const TARGET_KINDS = ["page", "commit", "submission", "annotation", "account"] as const;
+export const TARGET_KINDS = ["page", "commit", "submission", "annotation", "account", "media"] as const;
 export type TargetKind = (typeof TARGET_KINDS)[number];
 
 /** `POST <endpoint>/reports/` takes this JSON body and answers 201 with `{ report: { id } }`. */

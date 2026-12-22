@@ -110,6 +110,16 @@ describe("a note that names uploads", () => {
     expect(contents("pages/html.svelte")).not.toContain("_svartz/media");
   });
 
+  it("tells the server which published pages name each file, in their text or a field, and leaves protected ones out", async () => {
+    const { ctx } = await build({
+      "mural.md": `![[media:${IMAGE}.png|A mural]] ![again](media:${IMAGE}.png#640x480)\n`,
+      "deep/er/field.md": `---\nimage: media:${IMAGE}.png\nbox: { map: "media:${PDF}.pdf" }\n---\n`,
+      "draft.md": `---\ndraft: true\n---\n![A mural](media:${IMAGE}.png)\n`,
+    });
+
+    expect(ctx.compiler!.serverData.get("media")).toEqual({ uses: { [`${IMAGE}.png`]: ["deep/er/field", "mural"], [`${PDF}.pdf`]: ["deep/er/field"] } });
+  });
+
   it("leaves anything that isn't a stored file's name alone", async () => {
     const { contents } = await build({ "page.md": `![x](media:short.png) ![y](media:${IMAGE}.svg) ![z](media:${IMAGE}.png/../../auth)\n` });
 

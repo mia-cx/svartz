@@ -70,6 +70,29 @@ const MIGRATIONS: readonly (readonly string[])[] = [
       PRIMARY KEY (window_start, account_id)
     )`,
   ],
+  [
+    // SQLite can't change a CHECK, so the table is copied into one that leaves the kinds to `checkTarget`: the next kind
+    // then needs no copy. Safe to rerun: a second run copies the copy.
+    `CREATE TABLE IF NOT EXISTS moderation_reports_copy (
+      id TEXT PRIMARY KEY,
+      vault TEXT NOT NULL,
+      target_kind TEXT NOT NULL,
+      target_id TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      reporter_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'resolved', 'dismissed')),
+      closed_at TEXT,
+      closed_by TEXT
+    )`,
+    `INSERT INTO moderation_reports_copy (id, vault, target_kind, target_id, reason, reporter_id, created_at, state, closed_at, closed_by)
+      SELECT id, vault, target_kind, target_id, reason, reporter_id, created_at, state, closed_at, closed_by FROM moderation_reports`,
+    `DROP TABLE moderation_reports`,
+    `ALTER TABLE moderation_reports_copy RENAME TO moderation_reports`,
+    `CREATE INDEX IF NOT EXISTS moderation_reports_queue ON moderation_reports (vault, state, created_at)`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS moderation_reports_once
+      ON moderation_reports (vault, target_kind, target_id, reporter_id) WHERE state = 'open'`,
+  ],
 ];
 
 const migrated = new WeakMap<Database, Promise<void>>();

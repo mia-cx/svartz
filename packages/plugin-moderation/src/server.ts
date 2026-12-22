@@ -18,12 +18,12 @@
  * `SVARTZ_DB` every route answers 503. The first request that reaches the database migrates it to the plugin's schema.
  */
 import { ACCOUNTS_DATABASE_ENV, audit, can, liftSuspension, readAccount, readSignIn, suspend, type Account } from "@svartz/auth/server";
-import type { ServerContext, ServerModuleFactory } from "@svartz/core";
+import { sameSitePath, type ServerContext, type ServerModuleFactory } from "@svartz/core";
 import { REASON_MAX_LENGTH } from "./api";
 import { auditPanel } from "./audit-panel";
 import { noticesPanel } from "./notices-panel";
 import { reportsPanel, reportsPath } from "./panel";
-import { sameSitePath, withStatus } from "./paths";
+import { withStatus } from "./paths";
 import { READ_REPORTS, WRITE_ACCOUNTS, WRITE_REPORTS } from "./permissions";
 import { closeStatement, fileReport, findReport, migrate, spendReport, type Database } from "./store";
 import { DURATIONS, suspensionPath, suspensionsPanel } from "./suspensions";

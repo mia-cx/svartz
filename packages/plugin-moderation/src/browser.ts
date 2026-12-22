@@ -1,6 +1,7 @@
 /**
  * The Report action. The `moderation` plugin mounts this script on every page of its vault: a note gets **Report** in
- * its page actions (on a user page, `users/<handle>`, it reports the page or the account), and any element marked
+ * its page actions, for the page or any uploaded file it shows (on a user page, `users/<handle>`, for the account too),
+ * and any element marked
  * `data-svartz-report="<kind>:<id>"` opens the same dialog for that target, named by `data-svartz-report-label`.
  * Annotations marks its comment cards this way; other plugins can mark their own views. On a user page, a reader who
  * may suspend accounts also gets **Suspend**, a link to the Suspensions panel's form for that account.
@@ -9,6 +10,7 @@
  */
 import { openSignIn } from "@svartz/auth/browser";
 import type { BrowserScriptContext } from "@svartz/core";
+import { parseMediaName } from "@svartz/plugins/media";
 import { PLUGIN_ID, REASON_MAX_LENGTH, TARGET_KINDS, type BrowserOptions, type ReportRequest, type TargetKind } from "./api";
 
 /** One thing the dialog can report, and how it names it. */
@@ -16,13 +18,15 @@ interface Choice {
   readonly kind: TargetKind;
   readonly id: string;
   readonly label: string;
+  /** The URL of an image to show beside the label. */
+  readonly picture?: string;
 }
 
 const TRIGGER = "[data-svartz-report]";
 const SVG_NS = "http://www.w3.org/2000/svg";
 const SEND_FAILED = "Couldn't send your report. Try again.";
 const TITLES: Readonly<Record<TargetKind, string>> = {
-  page: "Report page", commit: "Report commit", submission: "Report submission", annotation: "Report comment", account: "Report account",
+  page: "Report page", commit: "Report commit", submission: "Report submission", annotation: "Report comment", account: "Report account", media: "Report upload",
 };
 
 // Lucide "flag", "x" and "ban", as the theme's other actions draw their icons.
@@ -82,6 +86,11 @@ function render(choices: readonly Choice[], endpoint: string): HTMLDialogElement
       const radio = element("input", "");
       Object.assign(radio, { type: "radio", name: "target", value: String(index), id: `${prefix}-choice-${index}`, checked: index === 0 });
       const label = element("label", "", choice.label);
+      if (choice.picture) {
+        const picture = element("img", "sv-moderation-picture");
+        Object.assign(picture, { src: choice.picture, alt: "" });
+        label.prepend(picture);
+      }
       label.htmlFor = radio.id;
       subject.append(element("div", "sv-moderation-choice", radio, label));
     }
@@ -210,6 +219,27 @@ async function openReport(
   return dialog;
 }
 
+/**
+ * The uploaded files the page shows below `root`, `<base><mount>/_svartz/media/`, in page order and each once: images,
+ * videos and links to files, named as the page describes them, or else counted. A dialog, such as the editor or a
+ * gallery's viewer, isn't the page.
+ */
+function uploadsOn(root: string): Choice[] {
+  const found = new Map<string, Choice>();
+  const counts = { Image: 0, Video: 0, File: 0 };
+  for (const shown of document.querySelectorAll<HTMLImageElement | HTMLVideoElement | HTMLAnchorElement>("img[src], video[src], a[href]")) {
+    const url = shown.getAttribute(shown instanceof HTMLAnchorElement ? "href" : "src")!;
+    const id = url.startsWith(root) ? parseMediaName(url.slice(root.length).replace(/\/$/, ""))?.name : undefined;
+    if (!id || found.has(id) || shown.closest("dialog")) continue;
+    const [kind, words] = shown instanceof HTMLImageElement ? ["Image", shown.alt] as const
+      : shown instanceof HTMLVideoElement ? ["Video", shown.ariaLabel] as const
+        : ["File", shown.textContent] as const;
+    const count = ++counts[kind];
+    found.set(id, { kind: "media", id, label: words?.trim() || `${kind} ${count}`, ...kind === "Image" && { picture: url } });
+  }
+  return [...found.values()];
+}
+
 const NOTE = "[data-svartz-note-content], [data-svartz-note]";
 
 /**
@@ -269,14 +299,20 @@ export function mount(_pathname: string, { mountPath, userPages }: BrowserOption
   let suspend: HTMLAnchorElement | undefined;
   if (note && region) {
     const handle = note.startsWith(`${userPages}/`) ? note.slice(userPages.length + 1) : "";
-    // A user page is about its account: report either, the page as "This page" beside the account.
+    // A user page is about its account: report either.
     const account = handle && !handle.includes("/");
     const title = document.querySelector("h1")?.textContent?.trim();
-    const choices: Choice[] = [{ kind: "page", id: note, label: account || !title ? "This page" : title }];
-    if (account) choices.push({ kind: "account", id: handle, label: `@${handle}'s account` });
     action = element("button", "", icon(FLAG), "Report");
     action.type = "button";
-    action.addEventListener("click", () => open(choices, action!));
+    action.addEventListener("click", () => {
+      // Read now, as the page may have shown more since: a note unlocked, a section opened.
+      const others: Choice[] = [
+        ...account ? [{ kind: "account", id: handle, label: `@${handle}'s account` } as const] : [],
+        ...uploadsOn(`${home}/_svartz/media/`),
+      ];
+      // Beside others the page is "This page": its title may be an image's description too.
+      open([{ kind: "page", id: note, label: others.length > 0 || !title ? "This page" : title }, ...others], action!);
+    });
     region.append(action);
     if (account) {
       // Moderators who may suspend get Suspend beside Report, leading to the form, which comes back to this page.

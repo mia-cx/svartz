@@ -1,6 +1,6 @@
 /**
- * What a report can be about, checked against this vault before it's stored. Pages, comments and accounts must exist
- * now, and a comment must be on a published page. Commits and submissions live on GitHub, which this plugin doesn't
+ * What a report can be about, checked against this vault before it's stored. Pages, comments, accounts and uploaded
+ * files must exist now, and a comment must be on a published page. Commits and submissions live on GitHub, which this plugin doesn't
  * call: they need the submissions plugin on the vault and a well-formed SHA or number, and nothing checks that the
  * repository holds them. The owning plugin checks the rest when a
  * moderator acts: closing a submission refuses a pull request that isn't one.
@@ -31,6 +31,38 @@ export interface BuildData {
   readonly history?: { readonly paths: Readonly<Record<string, string>> };
   /** The lists of pages that carry each of the theme's notices, when it has any. */
   readonly notices?: readonly NoticeList[];
+  /** Set when the vault has the media plugin, which tells the server about its files as {@link Uploads}. */
+  readonly media?: true;
+}
+
+/** An uploaded file, as the media plugin tells it. */
+export interface UploadedFile {
+  readonly kind: "image" | "video" | "file";
+  /** The id of the account that uploaded it. */
+  readonly uploader: string;
+  /** Whether a moderator took it down. */
+  readonly removed: boolean;
+  /** Whether it was taken down but its stored copy isn't deleted yet. */
+  readonly pending: boolean;
+  /** The slugs of the published pages that name it. */
+  readonly pages: readonly string[];
+}
+
+/**
+ * What the media plugin provides, stated here rather than imported: moderation works on vaults without that plugin, so
+ * it doesn't depend on its package.
+ */
+export interface Uploads {
+  /** The files with these names that the site knows, by name, in one database call. */
+  files(context: ServerContext, names: readonly string[]): Promise<ReadonlyMap<string, UploadedFile>>;
+}
+
+/** The files `names` name, read through the vault's media plugin. Throws when it can't tell. */
+export async function uploadedFiles(context: ServerContext, names: readonly string[]): Promise<ReadonlyMap<string, UploadedFile>> {
+  if (names.length === 0) return new Map();
+  const uploads = await context.provided<Uploads>("media");
+  if (!uploads) throw new Error("[svartz:moderation] the media plugin provides no files");
+  return uploads.files(context, names);
 }
 
 /** Why a target can't be reported, as the route answers it. */
@@ -72,6 +104,12 @@ export async function checkTarget(input: unknown, context: ServerContext, data: 
     case "account": {
       const profile = await findProfile(id, context.env);
       return profile ? { kind, id: profile.handle } : refuse(404, "not_found", "No account has this handle.");
+    }
+    case "media": {
+      if (!data.media) return refuse(400, "invalid_target", "This site has no uploads to report.");
+      const file = (await uploadedFiles(context, [id])).get(id);
+      if (!file) return refuse(404, "not_found", "This file isn't on the site.");
+      return file.removed ? refuse(404, "not_found", "This file has already been removed.") : { kind, id };
     }
     case "commit":
     case "submission":

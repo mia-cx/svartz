@@ -5,8 +5,10 @@
  */
 import type { Identity } from "@svartz/auth";
 import { createServer, type PageResult, type PermissionDeclaration } from "@svartz/core";
+import { storeUpload, type Bucket } from "@svartz/plugin-media/server";
 import { isVaultSubmission } from "@svartz/plugin-submissions/server";
 import { Miniflare } from "miniflare";
+import { createHash } from "node:crypto";
 import { DEFAULT_REPORTS_PER_HOUR } from "../src/index";
 import { PERMISSIONS } from "../src/permissions";
 import type { BuildData, ModerationServerOptions } from "../src/server";
@@ -34,11 +36,11 @@ interface Statement {
   run(): Promise<unknown>;
 }
 
-/** A fresh, empty D1 database. */
+/** A fresh, empty D1 database, and an empty R2 bucket for uploads. */
 export async function createDatabase() {
-  const miniflare = new Miniflare({ modules: true, script: "export default {}", d1Databases: ["DB"] });
+  const miniflare = new Miniflare({ modules: true, script: "export default {}", d1Databases: ["DB"], r2Buckets: ["MEDIA"] });
   const db = await miniflare.getD1Database("DB") as unknown as Database;
-  return { db, dispose: () => miniflare.dispose() };
+  return { db, bucket: async () => await miniflare.getR2Bucket("MEDIA") as unknown as Bucket, dispose: () => miniflare.dispose() };
 }
 
 export interface SiteOptions {
@@ -60,7 +62,14 @@ export interface SiteOptions {
   readonly admins?: readonly string[];
   /** Put the history plugin on the vault, with `garden.md` and `users/grace.md` as its Markdown pages. */
   readonly history?: boolean;
+  /** Put the media plugin on the vault, keeping files in this bucket, with the published pages that name each. */
+  readonly media?: { readonly bucket: Bucket; readonly uses?: Readonly<Record<string, readonly string[]>> };
 }
+
+/** What media declares, as auth collects it when media is on the vault. */
+const MEDIA_PERMISSIONS: PermissionDeclaration[] = [
+  { slug: "media:uploads:delete", name: "Remove uploaded files", description: "Remove uploaded files.", administrative: true },
+];
 
 /** What history declares, as auth collects it when history is on the vault. */
 const HISTORY_PERMISSIONS: PermissionDeclaration[] = [
@@ -73,7 +82,7 @@ const HISTORY_PERMISSIONS: PermissionDeclaration[] = [
  */
 export function createSite(db: Database, {
   vault = "notes", annotations = true, submissions = true, reportsPerHour = DEFAULT_REPORTS_PER_HOUR, accounts = true, comments = "SVARTZ_DB", pages = PAGES,
-  admins = [], history = false, notices,
+  admins = [], history = false, notices, media,
 }: SiteOptions = {}) {
   const data: BuildData = {
     pages,
@@ -81,6 +90,7 @@ export function createSite(db: Database, {
     ...submissions && { submissions: { repo: SUBMISSIONS.repo, records: { database: "DB", root: SUBMISSIONS.root } } },
     ...history && { history: { paths: { "garden.md": "garden", "users/grace.md": "users/grace" } } },
     ...notices && { notices },
+    ...media && { media: true as const },
   };
   const options: ModerationServerOptions = { limits: { reportsPerHour } };
   const server = createServer({
@@ -91,17 +101,18 @@ export function createSite(db: Database, {
         id: "auth", eager: true, pages: ["account", "dashboard"], load: () => import("@svartz/auth/server"),
         options: {
           providers: { github: { clientId: "fake-client-id", clientSecret: { env: "PRIVATE_GITHUB_SECRET" } } },
-          permissions: [...PERMISSIONS, ...OTHERS, ...history ? HISTORY_PERMISSIONS : []],
+          permissions: [...PERMISSIONS, ...OTHERS, ...history ? HISTORY_PERMISSIONS : [], ...media ? MEDIA_PERMISSIONS : []],
           admins,
         },
         data: { permissions: [], paths: [] },
       },
       ...annotations ? [{ id: "annotations", load: () => import("@svartz/plugin-annotations/server"), options: { database: { env: comments }, reactions: [], moderators: [], limits: { writesPerHour: 30 } } }] : [],
+      ...media ? [{ id: "media", load: () => import("@svartz/plugin-media/server"), options: { bucket: { env: "MEDIA" }, limits: {}, uploadsPerHour: 1 }, data: { uses: media.uses ?? {} } }] : [],
       { id: "moderation", load: () => import("../src/server"), options, data },
     ],
   }, {
     privateEnv: {
-      PRIVATE_SVARTZ_SESSION_SECRET: SECRET, PRIVATE_GITHUB_SECRET: "fake-client-secret", DB: db, ...accounts && { SVARTZ_DB: db },
+      PRIVATE_SVARTZ_SESSION_SECRET: SECRET, PRIVATE_GITHUB_SECRET: "fake-client-secret", DB: db, ...accounts && { SVARTZ_DB: db }, ...media && { MEDIA: media.bucket },
     },
     building: false,
     dev: false,
@@ -191,6 +202,15 @@ export async function seedCommit(db: Database, sha: string, files: readonly stri
     VALUES (?, ?, 'Edit', 'Grace Hopper', 'grace@example.com', 'noreply@github.com', '2026-11-02T00:00:00Z', ?, ?)`)
     .bind(`${SUBMISSIONS.repo}:${SUBMISSIONS.root}`, sha, `https://github.com/${SUBMISSIONS.repo}/commit/${sha}`, JSON.stringify(files.map((file) => `${SUBMISSIONS.root}/${file}`)))
     .run();
+}
+
+/** Files as media stores them, each told apart by `seed`: the start of a PNG, which is all it reads, or a PDF. Answers its name. */
+export async function seedUpload(db: Database, bucket: Bucket, uploader: string, seed: number, extension: "png" | "pdf" = "png"): Promise<string> {
+  const start = extension === "pdf" ? "%PDF-1.7\n" : "\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x28\0\0\0\x1e";
+  const bytes = Buffer.from(`${start}${seed}`, "latin1");
+  const hash = createHash("sha256").update(bytes).digest("hex");
+  await storeUpload({ database: db, bucket }, { hash, bytes: bytes.byteLength, body: new Blob([bytes]).stream(), uploader, limits: { image: 1, file: 1 } });
+  return `${hash}.${extension}`;
 }
 
 /** The id of `handle`'s account, as plugins' records name it. */

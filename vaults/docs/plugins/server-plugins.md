@@ -60,6 +60,7 @@ Pass plain JSON in `server.options`. Refer to secrets as `{ env: "PRIVATE_HELLO_
 | `base` | Answering plugin's route prefix, without a trailing slash |
 | `waitUntil(promise)` | Continue work after sending the response |
 | `dashboard()` | Registered panels; does not check permission |
+| `provided(id)` | What another of the vault's plugins returns as `provides`, or `undefined` |
 | `path` | Path relative to the page or panel root |
 
 In dev, Workers use the target's Wrangler bindings. Pages and Cloudflare hosts read `wrangler.json`, `wrangler.jsonc`, or `wrangler.toml` beside the config. Put local secrets in `.dev.vars` there. `CLOUDFLARE_ENV` selects named Wrangler bindings and `.dev.vars.<name>` when present. Data in local Wrangler state survives restarts. See [[reference/wrangler|Wrangler settings]].

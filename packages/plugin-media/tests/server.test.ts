@@ -201,7 +201,7 @@ describe("serving", () => {
 
 it("says which binding is missing", async () => {
   const { default: mediaServer } = await import("../src/server");
-  const handle = mediaServer({ bucket: { env: "MEDIA" }, limits: {}, uploadsPerHour: 1 }, undefined) as (request: Request, context: unknown) => Promise<Response>;
+  const { handle } = mediaServer({ bucket: { env: "MEDIA" }, limits: {}, uploadsPerHour: 1 }, undefined) as { handle: (request: Request, context: unknown) => Promise<Response> };
   const answer = await handle(new Request(`${ORIGIN}${MEDIA}/${"0".repeat(64)}.png/`), { env: { SVARTZ_DB: site.db }, base: MEDIA, vault: { id: "wiki" } });
 
   expect(answer.status).toBe(503);

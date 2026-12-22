@@ -332,6 +332,25 @@ describe("dashboard panels", () => {
     });
   });
 
+  // Proves a plugin reaches another's functions without importing it, started or not, and can tell when it isn't there.
+  it("hands a plugin what another one provides", async () => {
+    const server = createServer({
+      basePath: "/docs", vault,
+      servers: [
+        { id: "asker", load: async () => ({ default: () => async (_: Request, context: ServerContext) => {
+          const clock = await context.provided<{ now(): string }>("clock");
+          return Response.json([clock?.now(), await context.provided("hello") ?? null, await context.provided("missing") ?? null]);
+        } }) },
+        { id: "clock", load: async () => ({ default: () => ({ handle: () => undefined, provides: { now: () => "noon" } }) }) },
+        { id: "hello", load: async () => ({ default: () => () => new Response("hello") }) },
+      ],
+    }, { privateEnv: {}, building: false, dev: false });
+
+    const answer = await server.handle({ event: event("/docs/_svartz/asker/"), resolve: async () => new Response("page") });
+
+    expect(await answer.json()).toEqual(["noon", null, null]);
+  });
+
   // Proves a contribution the dashboard couldn't route fails loudly, naming the plugin and the panel.
   it("names a plugin whose panels the dashboard couldn't route", async () => {
     const dashboardOf = (contribution: unknown) => createServer({

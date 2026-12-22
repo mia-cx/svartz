@@ -25,6 +25,6 @@ const wiki = vault("wiki", "MEDIA");
 const blog = vault("blog", "BLOG_MEDIA");
 
 export default {
-  fetch: (request: Request, env: Record<string, unknown>) =>
-    (new URL(request.url).pathname.startsWith("/blog/") ? blog : wiki)({ event: { request, url: new URL(request.url), getClientAddress: () => "203.0.113.7", platform: { env } }, resolve: async () => new Response("page") }),
+  fetch: (request: Request, env: Record<string, unknown>, ctx: unknown) =>
+    (new URL(request.url).pathname.startsWith("/blog/") ? blog : wiki)({ event: { request, url: new URL(request.url), getClientAddress: () => "203.0.113.7", platform: { env, ctx } }, resolve: async () => new Response("page") }),
 };

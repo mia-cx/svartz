@@ -62,6 +62,7 @@ The handler receives a `context`:
 | `base` | The path the plugin answers under, without a trailing slash, such as `/_svartz/hello`. |
 | `waitUntil(promise)` | Keeps work running after the response. On Cloudflare it is the Worker's `waitUntil`; on Node the promise runs on and a failure is logged. |
 | `dashboard()` | Every [dashboard panel](#dashboard-panels) the vault's plugins contribute. |
+| `provided(id)` | What the vault's plugin `id` [provides](#working-with-another-plugin), or `undefined`. |
 
 Errors the handler throws reach SvelteKit's `handleError` and answer 500.
 
@@ -155,6 +156,26 @@ const moderation: ServerModuleFactory = () => ({
 The dashboard lists a plugin only when the viewer may open one of its panels, and checks the panel's permission before every render, so `render` runs only for viewers who hold it. That is the gate for showing the panel, not for changing anything: every route its forms post to checks with `can()` itself, as above. A malformed `dashboard` fails the plugin's first request, naming the plugin and the panel.
 
 Any server code can list the vault's panels with `context.dashboard()`, which answers each plugin's `{ plugin, title, panels }` in registry order, every panel with a `render(request, path)` bound to its own plugin. It checks no permission; auth's dashboard does.
+
+## Working with another plugin
+
+A server plugin can offer functions to the vault's other plugins. Its factory returns them as `provides`:
+
+```ts
+const clock: ServerModuleFactory = () => ({
+  handle: () => undefined,
+  provides: { now: (context: ServerContext) => new Date().toISOString() },
+});
+```
+
+Another plugin asks for them by id, and states the type it expects:
+
+```ts
+const clock = await context.provided<{ now(context: ServerContext): string }>("clock");
+const time = clock?.now(context);
+```
+
+Neither package depends on the other, so a plugin can work with one that may not be installed: `provided` answers `undefined` then. The moderation plugin reads what an uploaded file is this way. A provided function checks no permission. Whoever calls it decides who may.
 
 ## Options and secrets
 

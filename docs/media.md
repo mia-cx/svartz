@@ -97,8 +97,24 @@ Cloudflare caps a request's body by plan, at 100 MB on Free and Pro, whatever th
 | Permission | Allows | Default |
 | --- | --- | --- |
 | `media:uploads:write` | Uploading files, within the account's limits | `signed-in` |
+| `media:uploads:delete` | Taking files down, and allowing them again | Nobody but admins |
 
-It is checked on the vault. Guests can't upload, since a file belongs to an account.
+Both are checked on the vault. Guests can't upload, since a file belongs to an account. Taking files down is [administrative](auth.md#grants), so owning a page never gives it. A file has one record for the whole site, so host vaults that share accounts share its takedown: someone who may take files down on one takes them down on all.
+
+## Taking a file down
+
+With [`@svartz/plugin-moderation`](moderation.md) on the vault, readers report a file from **Report** on the page that shows it, and a moderator removes it from the report. From the next request on:
+
+- Its address answers 410, wherever it was cached, with no deploy.
+- Pages show **Image removed** or **Video removed** in the space it had, in the text and in an infobox alike.
+- Uploading the same file is refused. Changing a single byte makes another file, so this stops a repeat, not a determined person.
+- The audit log has `media:file:remove` on `media:<hash>.<extension>`, with no picture and no link to one.
+
+The database is changed first, in one transaction with the audit entry, and the bytes are deleted from R2 after. When that fails, the takedown stands and the report says the stored copy is still being deleted. The site tries again on requests for uploads, at most once a minute, and whenever the removed file itself is asked for. A vault with a bucket of its own deletes its copy the same way, the next time it answers for uploads. Until then the copy sits in a private bucket that nothing serves.
+
+A takedown can't be undone, since the bytes are gone. **Allow image again** on the report, open or closed, lifts the refusal: the file can be uploaded again, and its address answers 404 until it is. The audit log records it as `media:file:allow`.
+
+Suspending an account leaves its uploads up.
 
 ## Caching
 
@@ -106,7 +122,7 @@ Files are served with `Cache-Control: private, no-cache` and an `ETag`. A browse
 
 They aren't `immutable`, though a file's bytes never change, because whether the site still shows it can. An immutable file taken down would stay in every browser that had seen it, and in Cloudflare's cache on SvelteKit 2 sites, for as long as a year. Asking each time is what makes a takedown work on the next request, wherever the file was cached. Don't add a Cloudflare cache rule that overrides these headers for `/_svartz/media/`.
 
-A file is served only while its row in the database says so. A row with `removed_at` set makes its address answer 410 and refuses the same file if it's uploaded again. Nothing sets it yet: taking files down from the dashboard is [#486](https://github.com/mia-cx/svartz/issues/486).
+A file is served only while its row in the database says so, which is what a [takedown](#taking-a-file-down) changes.
 
 ## Routes
 
@@ -115,7 +131,9 @@ Under `<base><mount>/_svartz/media/`. Failures answer `{ error, message }`, wher
 | Route | Does |
 | --- | --- |
 | `PUT <hash>/` | Stores the request's body and answers `{ media }`: 201, or 200 when the site already knew the file. |
-| `GET <hash>.<extension>/` | Serves the file, whole or by range. |
+| `GET <hash>.<extension>/` | Serves the file, whole or by range. For one taken down, a 410: a picture that says so where a page shows it, words where a reader opens it, JSON otherwise. |
+| `POST <hash>.<extension>/remove/` | A form post: takes the file down and redirects to `returnTo`, or to `pendingTo` when its bytes couldn't be deleted yet. |
+| `POST <hash>.<extension>/allow/` | A form post: lets a file taken down be uploaded again, and redirects to `returnTo`. |
 
 `<hash>` is the SHA-256 of the file being sent. Naming it first lets the site answer for a file it already has without reading it, and lets R2 check the bytes as they stream in, so a large video never sits in the Worker's memory. In a browser:
 
@@ -132,8 +150,8 @@ const { media } = await response.json();
 | 400 | `wrong_hash`, `empty` | The bytes aren't the file the address names, or there are none. |
 | 401 | `signed_out` | Nobody is signed in, or their account is suspended. |
 | 403 | `cross_origin` | The `Origin` header is missing or names another site. |
-| 403 | `forbidden`, `type_not_allowed` | The account lacks `media:uploads:write`, or none of its roles may upload this kind. |
-| 404 | `not_found` | A GET for a file the site doesn't have. |
+| 403 | `forbidden`, `type_not_allowed` | The account lacks the permission, or none of its roles may upload this kind. |
+| 404 | `not_found` | A file the site doesn't have. |
 | 410 | `removed` | The file was taken down. |
 | 411 | `length_required` | No `Content-Length`. |
 | 413 | `too_large` | The file is over the account's limit, which `message` names. |

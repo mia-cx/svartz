@@ -504,7 +504,13 @@ importers:
       '@svartz/plugin-submissions':
         specifier: workspace:*
         version: link:../plugin-submissions
+      '@svartz/plugins':
+        specifier: workspace:*
+        version: link:../plugins
     devDependencies:
+      '@svartz/plugin-media':
+        specifier: workspace:*
+        version: link:../plugin-media
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.13

@@ -55,6 +55,16 @@ const MIGRATIONS: readonly (readonly string[])[] = [
       PRIMARY KEY (window_start, account_id)
     )`,
   ],
+  [
+    // The taken-down files each vault's bucket no longer holds. `removed_at` is the takedown's own, so a file allowed
+    // again, stored again and taken down again is deleted again.
+    `CREATE TABLE IF NOT EXISTS media_purges (
+      hash TEXT NOT NULL,
+      vault TEXT NOT NULL,
+      removed_at TEXT NOT NULL,
+      PRIMARY KEY (hash, vault)
+    )`,
+  ],
 ];
 
 const migrated = new WeakMap<Database, Promise<void>>();
@@ -113,6 +123,29 @@ export async function findFile(db: Database, hash: string): Promise<StoredFile |
   if (!row) return undefined;
   const { extension, bytes, width, height, removed_at } = row;
   return { hash, extension, bytes, ...width !== null && height !== null && { size: { width, height } }, removed: removed_at !== null };
+}
+
+/** What a moderator is told about a file. */
+export interface FileDetails extends StoredFile {
+  /** The id of the account that uploaded it. */
+  readonly uploader: string;
+  /** Whether it was taken down but `vault`'s bucket still holds its bytes. */
+  readonly pending: boolean;
+}
+
+/** The files with these SHA-256s that the site knows, by hash, in one query. `vault` is the one asking. */
+export async function findFiles(db: Database, hashes: readonly string[], vault: string): Promise<Map<string, FileDetails>> {
+  const { results } = await db.prepare(`SELECT hash, extension, bytes, uploader_id, removed_at, removed_at IS NOT NULL AND NOT EXISTS
+        (SELECT 1 FROM media_purges p WHERE p.hash = f.hash AND p.vault = ? AND p.removed_at = f.removed_at) AS pending
+      FROM media_files f WHERE hash IN (SELECT value FROM json_each(?))`).bind(vault, JSON.stringify(hashes))
+    .all<{ hash: string; extension: MediaExtension; bytes: number; uploader_id: string; removed_at: string | null; pending: number }>();
+  return new Map(results.map(({ hash, extension, bytes, uploader_id, removed_at, pending }) =>
+    [hash, { hash, extension, bytes, uploader: uploader_id, removed: removed_at !== null, pending: pending === 1 }]));
+}
+
+/** Record that no bucket is known to be clear of a taken-down file, so every vault deletes it again. */
+export async function forgetPurges(db: Database, hash: string): Promise<void> {
+  await db.prepare("DELETE FROM media_purges WHERE hash = ?").bind(hash).run();
 }
 
 /** Record a file whose bytes are in R2. Answers whether this call recorded it: a file has one row, whoever sends it again. */

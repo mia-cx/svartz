@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  accountId, ADA, ALAN, createDatabase, createSite, grant, GRACE, ORIGIN, PAGES, seedComment, seedCommit, seedPull, seedSubmission, signIn, type Database, type Site, type SiteOptions,
+  accountId, ADA, ALAN, createDatabase, createSite, grant, GRACE, ORIGIN, PAGES, seedComment, seedCommit, seedPull, seedSubmission, seedUpload, signIn, type Database, type Site, type SiteOptions,
 } from "./harness";
+import type { Bucket } from "@svartz/plugin-media/server";
+import { fileReport, migrate } from "../src/store";
 
 const ENDPOINT = "/notes/_svartz/moderation";
 const PANEL = "/notes/-/dashboard/moderation/reports/";
@@ -597,5 +599,156 @@ describe("the Page notices panel", () => {
     const { site, alan } = await moderated();
 
     expect(await site.page(LISTS, alan)).toBeUndefined();
+  });
+});
+
+describe("a report about an upload", () => {
+  const MEDIA = "/notes/_svartz/media";
+
+  /** A site with media, where Grace uploaded an image that garden shows, and Alan may remove files. */
+  async function withUpload(extension: "png" | "pdf" = "png") {
+    const { db, bucket: getBucket, dispose } = await createDatabase();
+    disposers.push(dispose);
+    const real = await getBucket();
+    // Miniflare's bucket is a proxy, which nothing can spy on.
+    const bucket: Bucket = { head: (key) => real.head(key), get: (key, options) => real.get(key, options), put: (...put) => real.put(...put), delete: (keys) => real.delete(keys) };
+    const uses: Record<string, string[]> = {};
+    const site = createSite(db, { media: { bucket, uses } });
+    const [ada, alan] = [await signIn(site, ADA), await signIn(site, ALAN)];
+    await signIn(site, GRACE);
+    const name = await seedUpload(db, bucket, await accountId(db, "grace"), 1, extension);
+    uses[name] = ["garden", "gone"];
+    await grant(db, "alan", "moderation:reports:read");
+    return { db, site, ada, alan, name, bucket };
+  }
+  const row = async (site: Site, cookie: string, query = "") => (await panel(site, cookie, query))!.split('<li class="sv-moderation-report"')[1]!;
+
+  // Proves what a moderator sees: who uploaded it, the pages that show it, and the picture only once asked for.
+  it("names the uploader and the pages that show it, and keeps the picture folded away", async () => {
+    const { site, ada, alan, name } = await withUpload();
+    expect((await report(site, ada, { kind: "media", id: name })).status).toBe(201);
+
+    const html = await row(site, alan);
+
+    expect(html).toMatch(/Image uploaded by @grace/);
+    expect(html).toContain('Used on <a href="/notes/garden/">Garden</a>');
+    expect(html).not.toContain("gone");
+    const [folded] = /<details[^>]*>.*?<\/details>/s.exec(html)!;
+    expect(folded).toMatch(/^<details class="[^"]*">/);
+    expect(folded).toContain(`<img src="${MEDIA}/${name}/" alt="The reported image" loading="lazy">`);
+    expect(html.replace(folded, "")).not.toContain("<img");
+    // Alan may handle reports, but not remove files.
+    expect(html).not.toContain("Remove image");
+  });
+
+  // Proves the takedown from the queue: it asks first, then the file is gone, the report stays open to resolve, and
+  // neither it, the closed report nor the audit log shows the picture again.
+  it("removes the file once a moderator who may confirms, and never shows it again", async () => {
+    const { db, site, ada, alan, name } = await withUpload();
+    await grant(db, "alan", "media:uploads:delete");
+    await grant(db, "alan", "moderation:audit:read");
+    const { report: { id } } = await (await report(site, ada, { kind: "media", id: name })).json() as { report: { id: string } };
+    expect(await row(site, alan)).toContain(`href="${PANEL}?remove=${id}"`);
+
+    const asking = (await panel(site, alan, `?remove=${id}`))!;
+    expect(asking).toContain("<h1>Remove this image?</h1>");
+    expect(asking).toContain('<a href="/notes/garden/">Garden</a>');
+    expect(asking).not.toContain("<img");
+    const fields = Object.fromEntries([...asking.matchAll(/name="(\w+)" value="([^"]*)"/g)].map(([, field, value]) => [field, value!.replaceAll("&#38;", "&")]));
+    const answer = await post(site, alan, `${MEDIA}/${name}/remove/`, fields);
+
+    expect(answer.headers.get("location")).toBe(`${PANEL}?status=file-removed#report-${id}`);
+    expect((await site.fetch(`${MEDIA}/${name}/`)).status).toBe(410);
+    const open = await panel(site, alan, "?status=file-removed");
+    expect(open).toContain("File removed from the site.");
+    expect(open).toContain('<span class="sv-account-tag">Removed</span>');
+    await post(site, alan, `${ENDPOINT}/reports/${id}/resolve/`);
+    const audit = await site.page("/notes/-/dashboard/moderation/audit/", alan);
+    for (const html of [open!, (await panel(site, alan, "?view=closed"))!, "html" in audit! ? audit.html : ""]) {
+      expect(html).not.toMatch(/<img|<video|<details class="sv-moderation-preview/);
+      expect(html).not.toContain(`${MEDIA}/${name}/"`);
+    }
+  });
+
+  it("says when a removed file's stored copy is still there", async () => {
+    const { db, site, ada, alan, name, bucket } = await withUpload();
+    await grant(db, "alan", "media:uploads:delete");
+    const { report: { id } } = await (await report(site, ada, { kind: "media", id: name })).json() as { report: { id: string } };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const down = vi.spyOn(bucket, "delete").mockRejectedValue(new Error("R2 is down"));
+
+    const pendingTo = `${PANEL}?status=file-pending#report-${id}`;
+    const answer = await post(site, alan, `${MEDIA}/${name}/remove/`, { returnTo: PANEL, pendingTo });
+
+    expect(answer.headers.get("location")).toBe(pendingTo);
+    expect(await row(site, alan)).toContain("Removed, stored copy still being deleted");
+    down.mockRestore();
+    await site.fetch(`${MEDIA}/${name}/`);
+    await vi.waitFor(async () => expect(await row(site, alan)).toContain('<span class="sv-account-tag">Removed</span>'));
+  });
+
+  it("lets a moderator allow a removed file again, from its closed report too, and only one who may remove it", async () => {
+    const { db, site, ada, alan, name } = await withUpload();
+    await grant(db, "alan", "media:uploads:delete");
+    const { report: { id } } = await (await report(site, ada, { kind: "media", id: name })).json() as { report: { id: string } };
+    await post(site, alan, `${MEDIA}/${name}/remove/`);
+    await post(site, alan, `${ENDPOINT}/reports/${id}/resolve/`);
+
+    const closed = await row(site, alan, "?view=closed");
+    expect(closed).toContain("Allow image again");
+    const [, returnTo] = /name="returnTo" value="([^"]*)"/.exec(closed)!;
+    const answer = await post(site, alan, `${MEDIA}/${name}/allow/`, { returnTo: returnTo!.replaceAll("&#38;", "&") });
+
+    expect(answer.headers.get("location")).toBe(`${PANEL}?view=closed&status=file-allowed#report-${id}`);
+    expect((await site.fetch(`${MEDIA}/${name}/`)).status).toBe(404);
+    const after = await row(site, alan, "?view=closed");
+    expect(after).toContain("A file that's no longer on the site");
+    expect(after).not.toContain("Allow image again");
+  });
+
+  it("refuses a file the site doesn't have, one already removed, and any on a vault without media", async () => {
+    const { db, site, ada, alan, name } = await withUpload();
+    await grant(db, "alan", "media:uploads:delete");
+    await post(site, alan, `${MEDIA}/${name}/remove/`);
+
+    expect((await report(site, ada, { kind: "media", id: name })).status).toBe(404);
+    expect((await report(site, ada, { kind: "media", id: `${"0".repeat(64)}.png` })).status).toBe(404);
+    expect((await report(site, ada, { kind: "media", id: "__proto__" })).status).toBe(404);
+    const plain = await moderated();
+    expect((await report(plain.site, plain.ada, { kind: "media", id: name })).status).toBe(400);
+  });
+
+  it("offers a PDF as a download, not a preview", async () => {
+    const { site, ada, alan, name } = await withUpload("pdf");
+    await report(site, ada, { kind: "media", id: name });
+
+    const html = await row(site, alan);
+
+    expect(html).toContain(`<a href="${MEDIA}/${name}/" download>Download file</a>`);
+    expect(html).not.toContain("<details");
+  });
+
+  it("keeps the reports a site already has when it learns the new kind", async () => {
+    const { db, dispose } = await createDatabase();
+    disposers.push(dispose);
+    // The schema 2.7.0 created, which refused every kind but its own five.
+    await db.batch([
+      db.prepare("CREATE TABLE moderation_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"),
+      db.prepare("INSERT INTO moderation_migrations VALUES (1, '2026-11-01T00:00:00.000Z')"),
+      db.prepare(`CREATE TABLE moderation_reports (id TEXT PRIMARY KEY, vault TEXT NOT NULL,
+        target_kind TEXT NOT NULL CHECK (target_kind IN ('page', 'commit', 'submission', 'annotation', 'account')), target_id TEXT NOT NULL, reason TEXT NOT NULL,
+        reporter_id TEXT NOT NULL, created_at TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'resolved', 'dismissed')), closed_at TEXT, closed_by TEXT)`),
+      db.prepare("CREATE TABLE moderation_report_counts (window_start INTEGER NOT NULL, account_id TEXT NOT NULL, reports INTEGER NOT NULL, PRIMARY KEY (window_start, account_id))"),
+      db.prepare("INSERT INTO moderation_reports VALUES ('00000000-0000-4000-8000-000000000001', 'notes', 'page', 'garden', 'Old one.', 'someone', '2026-11-01T00:00:00.000Z', 'open', NULL, NULL)"),
+    ]);
+
+    // Isolates of the new version racing through their first requests.
+    const isolate = (): Database => ({ prepare: (query) => db.prepare(query), batch: (statements) => db.batch(statements) });
+    await Promise.all([migrate(isolate()), migrate(isolate()), migrate(isolate())]);
+    await fileReport(isolate(), { vault: "notes", target: { kind: "media", id: "x.png" }, reason: "New one.", reporter: "someone" });
+
+    expect(await reports(db)).toMatchObject([{ target_id: "garden", reason: "Old one." }, { target_id: "x.png", reason: "New one." }]);
+    expect((await db.prepare("SELECT name FROM sqlite_schema WHERE name LIKE 'moderation_reports%' ORDER BY name").all()).results)
+      .toEqual([{ name: "moderation_reports" }, { name: "moderation_reports_once" }, { name: "moderation_reports_queue" }]);
   });
 });

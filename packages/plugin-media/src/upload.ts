@@ -5,7 +5,7 @@
 import { MEDIA_TYPES, mediaReference, type MediaKind } from "@svartz/plugins/media";
 import { identify } from "./identify";
 import { MEGABYTE, type KindLimits } from "./limits";
-import { findFile, migrate, recordFile, type Database, type StoredFile } from "./store";
+import { findFile, forgetPurges, migrate, recordFile, type Database, type StoredFile } from "./store";
 
 /** The slice of Cloudflare's `R2Bucket` the plugin uses. */
 export interface Bucket {
@@ -13,7 +13,7 @@ export interface Bucket {
   get(key: string, options: { readonly range?: { readonly offset: number; readonly length: number } }): Promise<{ readonly body: ReadableStream } | null>;
   /** The object without its bytes, or `null` when there is none. */
   head(key: string): Promise<unknown>;
-  delete(key: string): Promise<void>;
+  delete(keys: string | string[]): Promise<void>;
 }
 
 /** Where files go: the accounts database and the R2 bucket, as a Worker's bindings or Wrangler's `getPlatformProxy()` give them. */
@@ -170,7 +170,9 @@ export async function storeUpload({ database, bucket }: MediaStorage, upload: Up
 
     const created = await recordFile(database, file, upload.uploader);
     if (!created && (await findFile(database, hash))?.removed) {
-      // Taken down while these bytes were on their way, so the put above brought them back.
+      // Taken down while these bytes were on their way, so the put above brought them back. If deleting them fails
+      // here, a sweep does it, now that nothing says the bucket is clear.
+      await forgetPurges(database, hash);
       await bucket.delete(fileName(file));
       return takenDown();
     }

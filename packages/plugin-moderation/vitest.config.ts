@@ -4,7 +4,7 @@ import type { Plugin } from "vite";
 import type { BrowserCommand } from "vitest/node";
 import { defineConfig } from "vitest/config";
 import type { Identity } from "@svartz/auth";
-import { ADA, ALAN, createDatabase, createSite, grant, GRACE, seedComment, signIn, type Database, type Site } from "./tests/harness";
+import { accountId, ADA, ALAN, createDatabase, createSite, grant, GRACE, seedComment, seedUpload, signIn, type Database, type Site } from "./tests/harness";
 
 /**
  * Browser tests report through the real plugins on a real D1, same-origin as the test page: the middleware serves the
@@ -17,20 +17,24 @@ interface Running {
   readonly site: Site;
   readonly db: Database;
   readonly sessions: Readonly<Record<string, string>>;
+  /** The name of the image Grace uploaded. */
+  readonly upload: string;
   readonly dispose: () => Promise<void>;
 }
 let running: Promise<Running> | undefined;
 
 async function start(): Promise<Running> {
-  const { db, dispose } = await createDatabase();
-  const site = createSite(db);
+  const { db, bucket: openBucket, dispose } = await createDatabase();
+  const bucket = await openBucket();
+  const site = createSite(db, { media: { bucket } });
   const sessions: Record<string, string> = {};
   for (const person of [ADA, ALAN, GRACE]) sessions[person.handle!] = await signIn(site, person);
   for (const permission of ["moderation:reports:read", "moderation:accounts:write", "moderation:audit:read", "annotations:comments:delete"]) {
     await grant(db, "alan", permission);
   }
   await seedComment(site, db, GRACE);
-  return { site, db, sessions, dispose };
+  const upload = await seedUpload(db, bucket, await accountId(db, "grace"), 1);
+  return { site, db, sessions, upload, dispose };
 }
 const current = () => running ??= start();
 
@@ -56,6 +60,9 @@ const storedReports: BrowserCommand<[]> = async () => {
   const { results: [table] } = await db.prepare("SELECT name FROM sqlite_schema WHERE name = 'moderation_reports'").all();
   return table ? (await db.prepare("SELECT target_kind, target_id, reason FROM moderation_reports ORDER BY created_at").all()).results : [];
 };
+
+/** The name of the image Grace uploaded. */
+const uploadedImage: BrowserCommand<[]> = async () => (await current()).upload;
 
 /** The Reports panel as `person` sees it, or `null` for the 404. */
 const reportsPanel: BrowserCommand<[person: Identity]> = async (_context, person) => {
@@ -136,7 +143,7 @@ export default defineConfig({
             headless: true,
             instances: [{ browser: "chromium" }],
             viewport: { width: 1280, height: 800 },
-            commands: { resetSite, signInAs, storedReports, reportsPanel, pageAs, postAs },
+            commands: { uploadedImage, resetSite, signInAs, storedReports, reportsPanel, pageAs, postAs },
           },
         },
       },
