@@ -12,6 +12,7 @@ import { ADA, ALAN } from "./data";
 declare module "vitest/browser" {
   interface BrowserCommands {
     resetSite(): Promise<void>;
+    uploadedImage(): Promise<string>;
     signInAs(origin: string, person: Identity | null): Promise<void>;
     storedReports(): Promise<Array<{ target_kind: string; target_id: string; reason: string }>>;
     reportsPanel(person: Identity): Promise<string | null>;
@@ -57,6 +58,24 @@ describe("the Report action", () => {
     await page.getByRole("button", { name: "Close" }).click();
     expect(document.querySelector("dialog")).toBeNull();
     await expect.element(page.getByRole("button", { name: "Report" })).toHaveFocus();
+  });
+
+  it("on a page with uploads, reports the page or any of them, told apart by their descriptions", async () => {
+    const name = await commands.uploadedImage();
+    const other = "b".repeat(64);
+    note("garden", `<img src="/notes/_svartz/media/${name}/" alt="A mural"> <img src="/notes/_svartz/media/${name}/" alt="Again"> <video src="/notes/_svartz/media/${other}.mp4/"></video>
+      <a href="/notes/_svartz/media/${other}.pdf/" download>The report</a> <img src="/elsewhere.png" alt="Not an upload">`);
+    await page.getByRole("button", { name: "Report" }).click();
+
+    const dialog = page.getByRole("dialog", { name: "Report" });
+    await expect.element(dialog.getByRole("radio", { name: "This page" })).toBeChecked();
+    expect(dialog.getByRole("radio").elements().map((radio) => (radio as HTMLInputElement).labels![0]!.textContent)).toEqual(["This page", "A mural", "Video 1", "The report"]);
+    await dialog.getByRole("radio", { name: "A mural" }).click();
+    await dialog.getByLabelText("What's wrong?").fill("Not suitable here.");
+    await dialog.getByRole("button", { name: "Send report" }).click();
+
+    await expect.element(page.getByRole("status").getByText("Thanks. A moderator will look at it.")).toBeVisible();
+    expect(await commands.storedReports()).toEqual([{ target_kind: "media", target_id: name, reason: "Not suitable here." }]);
   });
 
   it("asks for a reason before sending, in its own words", async () => {

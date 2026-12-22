@@ -1,6 +1,6 @@
 import type { PermissionDeclaration } from "@svartz/core";
 
-/** Report a page, an edit, a submission, a comment or an account. Every signed-in reader may, unless a grant says otherwise. */
+/** Report a page, an edit, a submission, a comment, an account or an uploaded file. Every signed-in reader may, unless a grant says otherwise. */
 export const WRITE_REPORTS = "moderation:reports:write";
 /** Open the Reports panel, and resolve or dismiss reports. */
 export const READ_REPORTS = "moderation:reports:read";
@@ -17,7 +17,7 @@ export const PERMISSIONS = [
   {
     slug: WRITE_REPORTS,
     name: "Report",
-    description: "Report a page, an edit, a submission, a comment or an account to the moderators.",
+    description: "Report a page, an edit, a submission, a comment, an account or an uploaded file to the moderators.",
     defaults: { "signed-in": "allow" },
   },
   {

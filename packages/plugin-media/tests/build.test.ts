@@ -4,29 +4,31 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { auth } from "@svartz/auth";
 import { resolveConfig } from "@svartz/config";
-import { runStages, type PluginContext } from "@svartz/core";
+import { runStages, type PluginContext, type SvartzPlugin } from "@svartz/core";
 import { createCorePlugins } from "@svartz/plugins";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { media, type MediaOptions } from "../src/index";
 
 const roots: string[] = [];
+afterEach(() => vi.unstubAllEnvs());
 afterEach(() => Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))));
 
 const signIn = auth({ providers: { github: { clientId: "fake-client-id", clientSecret: { env: "PRIVATE_GITHUB_SECRET" } } } });
 const BUCKET = { bucket: { env: "MEDIA" } };
 
-async function build(notes: Record<string, string>, plugins: unknown[] = [signIn, media(BUCKET)], target = "cloudflare-workers") {
+async function build(notes: Record<string, string>, plugins: unknown[] = [signIn, media(BUCKET)], target = "cloudflare-workers", options: Record<string, unknown> = {}) {
   const root = await mkdtemp(join(tmpdir(), "svartz-media-"));
   roots.push(root);
   await mkdir(join(root, "vault/deep/er"), { recursive: true });
   for (const [path, text] of Object.entries(notes)) await writeFile(join(root, "vault", path), text);
   const { vaults: [config] } = await resolveConfig({
     version: "1.0.0",
+    ...options,
     vaults: [{ id: "wiki", path: join(root, "vault"), mountPath: "/wiki", target: { type: target }, site: { title: "Wiki", url: "https://wiki.test/docs" }, plugins }],
   }, root);
   const ctx: PluginContext = {
     config: config!, plugins: [...createCorePlugins(), ...config!.plugins], files: [], artifacts: new Map(),
-    meta: new Map<string, unknown>([["svartz:protectionReady", true], ["svartz:deploymentBase", "/docs"]]),
+    meta: new Map<string, unknown>([["svartz:protectionReady", true], ["svartz:deploymentBase", "/docs"], ["svartz:protectedGroupTokens", new Map([["friends", "token"]])]]),
   };
   await runStages(ctx.plugins!, ctx);
   return { ctx, contents: (key: string) => String(ctx.artifacts.get(key)?.contents) };
@@ -110,6 +112,32 @@ describe("a note that names uploads", () => {
     expect(contents("pages/html.svelte")).not.toContain("_svartz/media");
   });
 
+  it("tells the server which published pages show each file, in their text, a field or a note they embed, and leaves protected ones out", async () => {
+    const { ctx } = await build({
+      "mural.md": `![[media:${IMAGE}.png|A mural]] ![again](media:${IMAGE}.png#640x480)\n`,
+      "deep/er/field.md": `---\nimage: media:${IMAGE}.png\nbox: { map: "media:${PDF}.pdf" }\n---\n`,
+      "draft.md": `---\ndraft: true\n---\n![A mural](media:${IMAGE}.png)\n`,
+      "tour.md": "![[mural]]\n",
+      "raw.md": `<img src="media:${IMAGE}.png">\n`,
+      "leftover.md": `The mural went.\n\n[photo]: media:${PDF}.pdf\n`,
+      "reference.md": `![A mural][photo]\n\n[photo]: media:${IMAGE}.png\n[photo]: media:${PDF}.pdf\n`,
+      "help.md": `Write \`![A mural](media:${IMAGE}.png)\`.\n`,
+    });
+
+    expect(ctx.compiler!.serverData.get("media")).toEqual({ uses: { [`${IMAGE}.png`]: ["deep/er/field", "mural", "raw", "reference", "tour"], [`${PDF}.pdf`]: ["deep/er/field"] } });
+  });
+
+  it("doesn't tell that a protected page shows a file, even when a public page embeds it", async () => {
+    vi.stubEnv("FRIENDS_PASSWORD", "correct horse battery staple");
+    const { ctx, contents } = await build({
+      "locked.md": `---\npassword_group: friends\n---\n![A plan](media:${PDF}.pdf)\n`,
+      "open.md": `![[locked]]\n\n![A mural](media:${IMAGE}.png)\n`,
+    }, undefined, undefined, { passwordGroups: { friends: { env: "FRIENDS_PASSWORD" } } });
+
+    expect(contents("pages/open.svelte")).toContain("svartz-embed-locked");
+    expect(ctx.compiler!.serverData.get("media")).toEqual({ uses: { [`${IMAGE}.png`]: ["open"] } });
+  });
+
   it("leaves anything that isn't a stored file's name alone", async () => {
     const { contents } = await build({ "page.md": `![x](media:short.png) ![y](media:${IMAGE}.svg) ![z](media:${IMAGE}.png/../../auth)\n` });
 
@@ -118,6 +146,17 @@ describe("a note that names uploads", () => {
 });
 
 describe("the config", () => {
+  it("tells each vault of an app every bucket the app's vaults keep uploads in", async () => {
+    const root = await mkdtemp(join(tmpdir(), "svartz-media-"));
+    roots.push(root);
+    for (const id of ["wiki", "blog", "notes"]) await mkdir(join(root, id));
+    const vault = (id: string, env: string) => ({ id, path: id, mountPath: `/${id}`, target: { type: "host" }, plugins: [signIn, media({ bucket: { env } })] });
+    const { vaults } = await resolveConfig({ version: "1.0.0", vaults: [vault("wiki", "MEDIA"), vault("blog", "BLOG_MEDIA"), vault("notes", "MEDIA")] }, root);
+    const buckets = vaults.map(({ plugins }) => (plugins as SvartzPlugin[]).find(({ id }) => id === "media")!.server!.options);
+
+    expect(buckets).toMatchObject([{ buckets: ["MEDIA", "BLOG_MEDIA"] }, { buckets: ["MEDIA", "BLOG_MEDIA"] }, { buckets: ["MEDIA", "BLOG_MEDIA"] }]);
+  });
+
   it.each([
     ["on a node target", () => build({}, [signIn, media(BUCKET)], "node"), /vault "wiki" deploys to node, but uploads are stored in Cloudflare R2/],
     ["without auth", () => build({}, [media(BUCKET)]), /vault "wiki" enables media without auth/],

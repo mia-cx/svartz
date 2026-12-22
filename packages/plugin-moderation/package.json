@@ -44,9 +44,11 @@
     "@svartz/auth": "workspace:*",
     "@svartz/core": "workspace:*",
     "@svartz/plugin-annotations": "workspace:*",
-    "@svartz/plugin-submissions": "workspace:*"
+    "@svartz/plugin-submissions": "workspace:*",
+    "@svartz/plugins": "workspace:*"
   },
   "devDependencies": {
+    "@svartz/plugin-media": "workspace:*",
     "@types/node": "^22.0.0",
     "@vitest/browser-playwright": "^4.1.12",
     "miniflare": "^4.20260305.0",

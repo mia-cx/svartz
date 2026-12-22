@@ -6,10 +6,10 @@
  * `accounts/lift/` routes (`server.ts`), which come back here.
  */
 import { can, findSuspension, listSuspensions, readAccount, type Account, type Suspension } from "@svartz/auth/server";
-import type { DashboardPanel, PageContext, PluginPage } from "@svartz/core";
+import { sameSitePath, type DashboardPanel, type PageContext, type PluginPage } from "@svartz/core";
 import { REASON_MAX_LENGTH } from "./api";
 import { escape } from "./html";
-import { panelPath, sameSitePath } from "./paths";
+import { panelPath } from "./paths";
 import { WRITE_ACCOUNTS } from "./permissions";
 
 /** The panel's id below the plugin's, so it lives at `/-/dashboard/moderation/suspensions/`. */

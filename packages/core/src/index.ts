@@ -69,6 +69,7 @@ export type { BrowserResource, CompilerContributions } from "./plugin/compiler";
 export {
   createServer,
   createServerHandle,
+  sameSitePath,
   DEV_BINDINGS,
   markdownCopyFor,
   PAGE_ROUTE_SEGMENT,

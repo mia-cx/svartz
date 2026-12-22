@@ -74,6 +74,11 @@ export interface ServerContext {
    * plugin's factory that hasn't run yet. It checks no permission: whoever lists or renders a panel decides who may.
    */
   dashboard(): Promise<readonly DashboardSection[]>;
+  /**
+   * What the vault's plugin `id` {@link ServerModule.provides}, or `undefined` when it isn't on the vault or provides
+   * nothing. Starts its factory if it hasn't run yet. The asker states the type it expects, and imports nothing.
+   */
+  provided<Provided>(id: string): Promise<Provided | undefined>;
 }
 
 /** Answers a request under the plugin's prefix. `undefined` answers 404. */
@@ -147,6 +152,12 @@ export interface ServerModule {
   readonly handle?: ServerHandler;
   readonly page?: PageRenderer;
   readonly dashboard?: DashboardContribution;
+  /**
+   * Functions for the vault's other server plugins, which ask for them with {@link ServerContext.provided}: a plugin
+   * can work with one that may not be installed without depending on its package. Each takes the asker's context for
+   * its `env` and vault, and checks no permission: the asker decides who may.
+   */
+  readonly provides?: unknown;
 }
 
 /**
@@ -209,6 +220,18 @@ export interface ServerHandleRuntime {
    * which plugin URLs fall under.
    */
   readonly dev: boolean;
+}
+
+/**
+ * `candidate` when it's a path on `url`'s site, with its query and fragment; `undefined` otherwise. Checked after
+ * normalizing too: dot segments can fold a path like `/a/..//evil.test/` into `//evil.test/`, which a browser reads as
+ * another site. For the `returnTo` a form sends.
+ */
+export function sameSitePath(candidate: string | null | undefined, url: URL): string | undefined {
+  if (!candidate?.startsWith("/") || candidate.startsWith("//")) return undefined;
+  const target = new URL(candidate, url.origin);
+  if (target.origin !== url.origin || target.pathname.startsWith("//")) return undefined;
+  return `${target.pathname}${target.search}${target.hash}`;
 }
 
 type WaitUntilHost = { waitUntil(promise: Promise<unknown>): void };
@@ -399,6 +422,10 @@ export function createServer(registry: ServerRegistry, runtime: ServerHandleRunt
     };
     return {
       dashboard,
+      async provided<Provided>(plugin: string) {
+        const route = routes.get(plugin);
+        return route && (await moduleFor(route)).provides as Provided | undefined;
+      },
       env: runtime.dev
         ? await devEnv(runtime.privateEnv)
         : platformEnv(event.platform) ?? runtime.workers?.env ?? runtime.privateEnv,

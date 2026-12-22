@@ -100,6 +100,9 @@
 
 .sv-moderation-choices {
 	display: grid;
+	/* A page may show dozens of uploads: they scroll, and the reason stays in view. */
+	max-block-size: 40vh;
+	overflow-y: auto;
 	gap: var(--sv-space-1, 0.25rem);
 	margin: 0;
 	padding: 0;
@@ -121,7 +124,26 @@
 	min-block-size: 2.25rem;
 }
 
+.sv-moderation-choice label {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: var(--sv-space-3, 0.75rem);
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+}
+
+.sv-moderation-picture {
+	flex: none;
+	inline-size: 3rem;
+	block-size: 3rem;
+	border-radius: var(--sv-radius-s, 4px);
+	background: var(--sv-surface, color-mix(in oklch, CanvasText 6%, Canvas));
+	object-fit: cover;
+}
+
 .sv-moderation-choice input {
+	flex: none;
 	inline-size: 1.125rem;
 	block-size: 1.125rem;
 	margin: 0;
@@ -273,7 +295,8 @@
 	overflow-wrap: anywhere;
 }
 
-.sv-moderation-target a {
+.sv-moderation-target a,
+.sv-moderation-uses a {
 	color: var(--sv-accent-text, LinkText);
 	text-underline-offset: 0.2em;
 }
@@ -284,6 +307,25 @@
 	border-inline-start: 3px solid var(--sv-rule-strong, color-mix(in oklch, CanvasText 30%, Canvas));
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
+}
+
+.sv-moderation-look {
+	display: grid;
+	gap: var(--sv-space-2, 0.5rem);
+	justify-items: start;
+}
+
+.sv-moderation-look a {
+	display: inline-flex;
+	align-items: center;
+	min-block-size: 2.25rem;
+}
+
+.sv-moderation-look :is(img, video) {
+	display: block;
+	max-inline-size: 100%;
+	max-block-size: 24rem;
+	border-radius: var(--sv-radius-m, 6px);
 }
 
 .sv-moderation-reason {

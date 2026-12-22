@@ -31,7 +31,9 @@ Create the bucket with `wrangler r2 bucket create wiki-media`. Keep it private: 
 
 The vault needs `auth` with the [accounts database](auth.md#the-accounts-database) bound as `SVARTZ_DB`, and a Cloudflare target. The build fails, naming the vault, without `auth` or on a `node` target; without either binding, requests answer 503 and name the one that's missing. The plugin creates its tables in the accounts database on first use, all starting with `media_`.
 
-A file is recorded once for the whole site, so taking it down reaches every vault that shares the accounts database. Host vaults can share one bucket. With a bucket each, a file has to be uploaded to every vault that shows it.
+A file is recorded once in the accounts database, so taking it down reaches every vault that shares it, in one app or several. Vaults can share a bucket or have one each, whatever their bindings are called. With a bucket each, a file has to be uploaded to every vault that shows it.
+
+The plugin writes one small object of its own to each bucket, `svartz-bucket-id`, which is how the database tells buckets apart. Leave it there: without it the bucket counts as a new one, and its files answer 404 until they're uploaded again. Copying a whole bucket to a new one takes it along, so the files keep working when you move. Retire the old bucket then: both have the same id, so a takedown deletes a file from only one of them. A second site that shares the accounts database needs an empty bucket of its own, not a copy.
 
 | Option | Value |
 | --- | --- |
@@ -97,8 +99,24 @@ Cloudflare caps a request's body by plan, at 100 MB on Free and Pro, whatever th
 | Permission | Allows | Default |
 | --- | --- | --- |
 | `media:uploads:write` | Uploading files, within the account's limits | `signed-in` |
+| `media:uploads:delete` | Taking files down, and allowing them again | Nobody but admins |
 
-It is checked on the vault. Guests can't upload, since a file belongs to an account.
+Both are checked on the vault. Guests can't upload, since a file belongs to an account. Taking files down is [administrative](auth.md#grants), so owning a page never gives it. A file has one record for the whole site, so host vaults that share accounts share its takedown: someone who may take files down on one takes them down on all.
+
+## Taking a file down
+
+With [`@svartz/plugin-moderation`](moderation.md) on the vault, readers report a file from **Report** on the page that shows it, and a moderator removes it from the report. From the next request on:
+
+- Its address answers 410, wherever it was cached, with no deploy.
+- Pages show **Image removed** or **Video removed** in the space it had, in the text and in an infobox alike.
+- Uploading the same file is refused. Changing a single byte makes another file, so this stops a repeat, not a determined person.
+- The audit log has `media:file:remove` on `media:<hash>.<extension>`, with no picture and no link to one.
+
+The database is changed first, in one transaction with the audit entry, and then the bytes are deleted from every bucket the app's vaults keep uploads in. Another Worker that shares the accounts database deletes the copies in its own buckets, the next time it answers for uploads. When that fails, the takedown stands and the report says the stored copy is still being deleted. The site tries again on requests for uploads, at most once a minute, and whenever the removed file itself is asked for. Until then the copy sits in a private bucket that nothing serves.
+
+A takedown can't be undone, since the bytes are gone. **Allow image again** on the report, open or closed, lifts the refusal: the file can be uploaded again, and its address answers 404 until it is. A vault with a bucket of its own shows it once it's uploaded there. The audit log records it as `media:file:allow`.
+
+Suspending an account leaves its uploads up.
 
 ## Caching
 
@@ -106,7 +124,7 @@ Files are served with `Cache-Control: private, no-cache` and an `ETag`. A browse
 
 They aren't `immutable`, though a file's bytes never change, because whether the site still shows it can. An immutable file taken down would stay in every browser that had seen it, and in Cloudflare's cache on SvelteKit 2 sites, for as long as a year. Asking each time is what makes a takedown work on the next request, wherever the file was cached. Don't add a Cloudflare cache rule that overrides these headers for `/_svartz/media/`.
 
-A file is served only while its row in the database says so. A row with `removed_at` set makes its address answer 410 and refuses the same file if it's uploaded again. Nothing sets it yet: taking files down from the dashboard is [#486](https://github.com/mia-cx/svartz/issues/486).
+A file is served only while the database says so, which is what a [takedown](#taking-a-file-down) changes.
 
 ## Routes
 
@@ -115,7 +133,9 @@ Under `<base><mount>/_svartz/media/`. Failures answer `{ error, message }`, wher
 | Route | Does |
 | --- | --- |
 | `PUT <hash>/` | Stores the request's body and answers `{ media }`: 201, or 200 when the site already knew the file. |
-| `GET <hash>.<extension>/` | Serves the file, whole or by range. |
+| `GET <hash>.<extension>/` | Serves the file, whole or by range. For one taken down, a 410: a picture that says so where a page shows it, words where a reader opens it, JSON otherwise. |
+| `POST <hash>.<extension>/remove/` | A form post: takes the file down and redirects to `returnTo`, or to `pendingTo` when its bytes couldn't be deleted yet. |
+| `POST <hash>.<extension>/allow/` | A form post: lets a file taken down be uploaded again, and redirects to `returnTo`. |
 
 `<hash>` is the SHA-256 of the file being sent. Naming it first lets the site answer for a file it already has without reading it, and lets R2 check the bytes as they stream in, so a large video never sits in the Worker's memory. In a browser:
 
@@ -132,8 +152,8 @@ const { media } = await response.json();
 | 400 | `wrong_hash`, `empty` | The bytes aren't the file the address names, or there are none. |
 | 401 | `signed_out` | Nobody is signed in, or their account is suspended. |
 | 403 | `cross_origin` | The `Origin` header is missing or names another site. |
-| 403 | `forbidden`, `type_not_allowed` | The account lacks `media:uploads:write`, or none of its roles may upload this kind. |
-| 404 | `not_found` | A GET for a file the site doesn't have. |
+| 403 | `forbidden`, `type_not_allowed` | The account lacks the permission, or none of its roles may upload this kind. |
+| 404 | `not_found` | A file the site doesn't have. |
 | 410 | `removed` | The file was taken down. |
 | 411 | `length_required` | No `Content-Length`. |
 | 413 | `too_large` | The file is over the account's limit, which `message` names. |

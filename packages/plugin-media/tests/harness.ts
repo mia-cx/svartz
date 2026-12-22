@@ -30,17 +30,23 @@ export async function startSite() {
   /** Who GitHub says is signing in. */
   let person = { id: 0, login: "" };
   const miniflare = new Miniflare({
-    modules: true, script: bundle.outputFiles[0]!.text, compatibilityDate: "2026-01-01",
-    d1Databases: ["SVARTZ_DB"], r2Buckets: ["MEDIA", "BLOG_MEDIA"],
-    bindings: { PRIVATE_SVARTZ_SESSION_SECRET: "test-secret-0123456789-abcdefghijklmnop", PRIVATE_GITHUB_SECRET: "fake-client-secret" },
-    outboundService: (request) => new URL(request.url).hostname === "api.github.com"
-      ? WorkerResponse.json({ ...person, name: person.login })
-      : WorkerResponse.json({ access_token: "fake-access-token", token_type: "Bearer" }),
+    // The same Worker deployed twice, as two sites that share accounts are. Both call their own bucket MEDIA.
+    workers: (["first", "second"] as const).map((name) => ({
+      name, modules: true, script: bundle.outputFiles[0]!.text, compatibilityDate: "2026-01-01",
+      d1Databases: { SVARTZ_DB: "accounts" }, r2Buckets: name === "first" ? { MEDIA: "media", BLOG_MEDIA: "blog-media" } : { MEDIA: "second-media" },
+      bindings: { PRIVATE_SVARTZ_SESSION_SECRET: "test-secret-0123456789-abcdefghijklmnop", PRIVATE_GITHUB_SECRET: "fake-client-secret" },
+      outboundService: (request: { url: string }) => new URL(request.url).hostname === "api.github.com"
+        ? WorkerResponse.json({ ...person, name: person.login })
+        : WorkerResponse.json({ access_token: "fake-access-token", token_type: "Bearer" }),
+    })),
   });
   const db = await miniflare.getD1Database("SVARTZ_DB") as unknown as Database;
   const bucket = await miniflare.getR2Bucket("MEDIA");
   const fetch = (path: string, init: { method?: string; headers?: Record<string, string>; body?: Uint8Array | string } = {}) =>
     miniflare.dispatchFetch(`${ORIGIN}${path}`, { redirect: "manual", ...init });
+  /** The same request to the second Worker, which shares only the accounts database. */
+  const second = await miniflare.getWorker("second");
+  const fetchSecond: typeof fetch = (path, init = {}) => second.fetch(`${ORIGIN}${path}`, { redirect: "manual", ...init } as never) as unknown as ReturnType<typeof fetch>;
 
   /** Sign `login` up through auth's real routes, with `roles` stored for the account, and answer its session cookie. */
   async function signIn(login: string, roles: readonly string[] = []): Promise<string> {
@@ -64,10 +70,26 @@ export async function startSite() {
   }
 
   /** Upload `bytes` as `cookie`'s account, naming their own hash unless told otherwise. */
-  const upload = (bytes: Uint8Array, cookie: string, { hash = sha256(bytes), headers = {} as Record<string, string>, media = MEDIA } = {}) =>
-    fetch(`${media}/${hash}/`, { method: "PUT", headers: { cookie, origin: ORIGIN, "content-length": String(bytes.byteLength), ...headers }, body: bytes });
+  const upload = (bytes: Uint8Array, cookie: string, { hash = sha256(bytes), headers = {} as Record<string, string>, media = MEDIA, to = fetch } = {}) =>
+    to(`${media}/${hash}/`, { method: "PUT", headers: { cookie, origin: ORIGIN, "content-length": String(bytes.byteLength), ...headers }, body: bytes });
 
-  const stored = async () => (await bucket.list()).objects.map(({ key }) => key);
+  /** The names of the files a bucket holds, one for each copy: a key is a file's name and the copy's own id. */
+  const stored = async (among = bucket) => (await among.list()).objects.filter(({ key }) => key.includes("/")).map(({ key }) => key.split("/")[0]!);
+  /** The keys of `name`'s copies in the wiki's bucket. */
+  const keys = async (name: string) => (await bucket.list({ prefix: name })).objects.map(({ key }) => key);
+  const blogBucket = await miniflare.getR2Bucket("BLOG_MEDIA");
+  const secondBucket = await miniflare.getR2Bucket("MEDIA", "second");
 
-  return { fetch, signIn, upload, stored, db, bucket: bucket as unknown as Bucket, dispose: () => miniflare.dispose() };
+  /** Let `login`'s account hold `permission` on the wiki, as an admin grants it on the dashboard. */
+  const grant = (login: string, permission: string) => db.prepare(`INSERT INTO auth_grants (actor_type, actor_id, object, permission, value, updated_at)
+    SELECT 'account', id, 'vault:wiki', ?, 'allow', '2026-12-01T00:00:00.000Z' FROM auth_accounts WHERE handle = ?`).bind(permission, login).run();
+
+  /** Send the panel's form to `path` below the wiki's uploads as `cookie`'s account. */
+  const post = (path: string, cookie: string, form: Record<string, string> = {}, origin = ORIGIN) =>
+    fetch(`${MEDIA}/${path}/`, { method: "POST", headers: { cookie, origin, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form).toString() });
+
+  /** The audit log's entries about uploads, oldest first. */
+  const audited = async () => (await db.prepare("SELECT actor_handle AS by, action, target FROM auth_audit WHERE action LIKE 'media:%' ORDER BY id").all()).results;
+
+  return { fetch, fetchSecond, secondBucket, signIn, upload, stored, keys, grant, post, audited, blogBucket, db, bucket: bucket as unknown as Bucket, dispose: () => miniflare.dispose() };
 }

@@ -5,7 +5,7 @@
  *
  * The browser script adds **Report** beside a note's other page actions and answers every button marked
  * `data-svartz-report="<kind>:<id>"`, as annotations marks its comment cards. The build tells the server which pages the
- * vault publishes and which of the plugins that own other targets (annotations, submissions) it has; a target whose
+ * vault publishes and which of the plugins that own other targets (annotations, submissions, media) it has; a target whose
  * plugin is absent can't be reported.
  */
 import { fileURLToPath } from "node:url";
@@ -107,6 +107,7 @@ export function moderation(options: ModerationOptions = {}): NormalizedSvartzPlu
           },
           ...history && { history },
           ...notices?.length && { notices },
+          ...serverOptionsOf(ctx.plugins, "media") && { media: true as const },
         };
         compiler.serverData.set(PLUGIN_ID, data);
         compiler.browserResources.set(PLUGIN_ID, {
