@@ -643,6 +643,29 @@ describe("POST <id>/hide/", () => {
     expect(await audited(db)).toHaveLength(1);
   });
 
+  // Proves a hide can be undone by whoever could make it: the comment is listed again with its +1, on the record once,
+  // and nobody who doesn't moderate the page can do it.
+  it("is undone by POST <id>/unhide/, for a moderator of its page, on the record", async () => {
+    const { db, site, alan, ada } = await moderated();
+    const unhide = (cookie: string, origin = ORIGIN) => site(`${ENDPOINT}/c1/unhide/`, {
+      method: "POST", headers: { cookie, origin, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ returnTo: "/notes/-/dashboard/moderation/reports/?view=closed" }),
+    });
+    const before = await listed(site);
+    await hide(site, alan);
+
+    expect((await unhide(ada)).status).toBe(403);
+    expect((await unhide(alan, "https://evil.test")).status).toBe(403);
+    expect(await listed(site)).toEqual([]);
+
+    const answer = await unhide(alan);
+    await unhide(alan);
+
+    expect(answer.status).toBe(303);
+    expect(answer.headers.get("location")).toBe("/notes/-/dashboard/moderation/reports/?view=closed");
+    expect(await listed(site)).toEqual(before);
+    expect((await audited(db)).map((row) => (row as { action: string }).action)).toEqual(["annotations:comment:hide", "annotations:comment:unhide"]);
+  });
+
   // Proves the write decides when two moderators hide at once: the comment is hidden once, on the record once.
   it("records one hide when two arrive together", async () => {
     const { db } = await database();

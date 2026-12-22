@@ -17,9 +17,12 @@
 	const menu = $derived(sectionMenu(shell.tree, shell.vault.folders));
 	const prefixes = $derived(wikiRoutes(shell.themeConfig));
 	const mount = $derived(shell.vault.routes.mountPath);
+	// The history plugin's page lists every edit to the wiki; the theme's own list only dates each page.
+	const edits = $derived(`${mount}/-/changes/`);
+	const changes = $derived(shell.vault.routes.pluginPages?.includes(edits) ? edits : `${mount}/${prefixes.feed}/`);
 	const portal = $derived([
 		{ label: 'Main page', href: shell.homeHref },
-		{ label: 'Recent changes', href: `${mount}/${prefixes.feed}/` },
+		{ label: 'Recent changes', href: changes },
 		{ label: 'All pages', href: `${mount}/${prefixes.folders}/` },
 		{ label: 'Categories', href: `${mount}/${prefixes.tags}/` }
 	]);

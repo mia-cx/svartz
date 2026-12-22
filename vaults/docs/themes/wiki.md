@@ -95,6 +95,6 @@ The build and an editor can read types with [[reference/api/theme-wiki/page-type
 
 ## Extending the theme
 
-The theme extends [[themes/minimal|minimal]], retaining its search, drawer, contents, and shared options. Wiki swaps the article chrome and listings. Its ordinary feed lists built notes; a community site can link the live [[plugins/history|Recent changes page]] separately.
+The theme extends [[themes/minimal|minimal]], retaining its search, drawer, contents, and shared options. Wiki swaps the article chrome and listings. Its ordinary feed lists built notes. On a site with live [[plugins/history|history]], **Recent changes** in the navigation opens the page of every edit instead.
 
 API reference: [[reference/api/theme-wiki/index|@svartz/theme-wiki]], configured with [[reference/api/theme-wiki/WikiThemeConfig|WikiThemeConfig]].

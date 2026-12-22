@@ -36,6 +36,31 @@ it("indexes ancestor folders and unique tags from published files", () => {
   expect(ctx.index?.routes.notes).toContain("/blog/guides/");
 });
 
+// Proves a theme can tell which pages the vault's plugins render at runtime, and that no link checker takes them for
+// published ones.
+it("lists the plugin pages of the vault's server plugins apart from what it publishes", () => {
+  const routes = (plugins: unknown[]) => {
+    const ctx = {
+      config: {
+        id: "blog", mountPath: "/blog", theme: { base: "minimal" },
+        frontmatter: { titleField: "title", tagsField: "tags", aliasesField: "aliases", descriptionField: "description", createdAtField: "created_at", updatedAtField: "updated_at", publishedField: "published_at" },
+        discovery: { dateSources: ["filesystem"] },
+      } as ResolvedConfig,
+      plugins,
+      files: [{ path: "one.md", slug: "one", extension: ".md", content: "# One" }],
+      meta: new Map(),
+    } as unknown as PluginContext;
+    indexContent().indexContent!.run(ctx);
+    return ctx.index!.routes;
+  };
+
+  const served = routes([{ id: "history", server: { module: "history", pages: ["history", "changes"] } }, { id: "hello", server: { module: "hello" } }]);
+
+  expect(served.pluginPages).toEqual(["/blog/-/history/", "/blog/-/changes/"]);
+  expect(served.all).not.toContain("/blog/-/changes/");
+  expect(routes([{ id: "hello", server: { module: "hello" } }])).not.toHaveProperty("pluginPages");
+});
+
 it.each([
   ["index.md", false],
   ["index.md", true],

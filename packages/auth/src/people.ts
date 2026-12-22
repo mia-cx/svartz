@@ -2,7 +2,8 @@
  * The data behind People & permissions: accounts found by handle, stored roles and their members, stored grants, and the
  * changes to them. Every change runs in one batch with its audit entry, so neither lands without the other.
  */
-import { auditStatement, type AuditEntry } from "./audit";
+import { auditDeletion, auditIfChanged, auditStatement, type AuditEntry } from "./audit";
+import { earned as earnedRole } from "./reputation";
 import { ADMIN_ROLE, heldRoles } from "./session";
 import type { Grant, GrantValue } from "./permissions";
 import type { Database } from "./store";
@@ -63,20 +64,22 @@ export async function searchPeople(db: Database, query: string): Promise<Person[
 /** A stored role and the accounts that hold it, each with whether reputation gave it to them. */
 export interface Role {
   readonly name: string;
+  /** ISO 8601. Tells it from another role that takes its name once it is deleted. */
+  readonly createdAt: string;
   readonly members: readonly { readonly handle: string; readonly name: string; readonly promoted: boolean }[];
 }
 
 /** Every stored role, by name, with its members by handle. */
 export async function listRoles(db: Database): Promise<Role[]> {
   const [roles, members] = await db.batch([
-    db.prepare("SELECT name FROM auth_roles ORDER BY name"),
-    db.prepare(`SELECT m.role, a.handle, a.name, EXISTS (SELECT 1 FROM auth_reputation_promotions p
-        WHERE p.account_id = m.account_id AND p.role = m.role) AS promoted
+    db.prepare("SELECT name, created_at FROM auth_roles ORDER BY name"),
+    db.prepare(`SELECT m.role, a.handle, a.name, ${earnedRole("m.account_id", "m.role")} AS promoted
       FROM auth_role_members m JOIN auth_accounts a ON a.id = m.account_id ORDER BY a.handle`),
   ]);
   const rows = members!.results as Array<{ role: string; handle: string; name: string; promoted: number }>;
-  return (roles!.results as Array<{ name: string }>).map(({ name }) => ({
+  return (roles!.results as Array<{ name: string; created_at: string }>).map(({ name, created_at }) => ({
     name,
+    createdAt: created_at,
     members: rows.filter((row) => row.role === name).map(({ handle, name: display, promoted }) => ({ handle, name: display, promoted: promoted === 1 })),
   }));
 }
@@ -106,19 +109,28 @@ export async function listGrants(db: Database): Promise<ListedGrant[]> {
 
 /**
  * Set an account's, a role's or a group's grant of `permission` on `object`. `unset` removes it: only built-in actors
- * have defaults for a stored `unset` to override.
+ * have defaults for a stored `unset` to override. `false`, changing nothing, when the role or group was deleted
+ * meanwhile: a grant left on its name would go to whoever takes that name next.
  */
-export async function setGrant(db: Database, actor: Actor, grant: ListedGrant & { readonly actorType: "account" | "role" | "group" }): Promise<void> {
+export async function setGrant(db: Database, actor: Actor, grant: ListedGrant & { readonly actorType: "account" | "role" | "group" }): Promise<boolean> {
   const { actorType, actorId, object, permission, value } = grant;
-  const change = value === "unset"
-    ? db.prepare("DELETE FROM auth_grants WHERE permission = ? AND object = ? AND actor_type = ? AND actor_id = ?")
-      .bind(permission, object, actorType, actorId)
-    : db.prepare(`INSERT INTO auth_grants (actor_type, actor_id, object, permission, value, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+  const entry = { actor, action: "auth:grant:set", target: object, detail: { actorType, actor: grant.actor, permission, value } };
+  if (value === "unset") {
+    await db.batch([
+      db.prepare("DELETE FROM auth_grants WHERE permission = ? AND object = ? AND actor_type = ? AND actor_id = ?").bind(permission, object, actorType, actorId),
+      auditStatement(db, entry),
+    ]);
+    return true;
+  }
+  const holder = { account: "auth_accounts WHERE id = ?2", role: "auth_roles WHERE name = ?2", group: "auth_groups WHERE name = ?2" }[actorType];
+  const answers = await db.batch([
+    db.prepare(`INSERT INTO auth_grants (actor_type, actor_id, object, permission, value, updated_at)
+        SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE EXISTS (SELECT 1 FROM ${holder})
         ON CONFLICT (permission, object, actor_type, actor_id) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`)
-      .bind(actorType, actorId, object, permission, value, new Date().toISOString());
-  await db.batch([change, auditStatement(db, {
-    actor, action: "auth:grant:set", target: object, detail: { actorType, actor: grant.actor, permission, value },
-  })]);
+      .bind(actorType, actorId, object, permission, value, new Date().toISOString()),
+    auditIfChanged(db, entry),
+  ]);
+  return answers.at(-1)!.results.length > 0;
 }
 
 /** Create role `name`; `"exists"`, changing nothing, when there already is one. */
@@ -156,4 +168,30 @@ export async function removeMember(db: Database, actor: Actor, role: string, per
     auditStatement(db, { actor, action: "auth:role:remove-member", target: role, detail: { account: person.handle } }),
   ]);
   return true;
+}
+
+/**
+ * Delete role `name` with its members, grants and reputation threshold, recording how many and which in one entry. The
+ * log's earlier entries about it, and which accounts reputation gave it to, stay. With `earned` false, only a role
+ * nobody holds through reputation, whatever the caller read before: `false`, changing nothing, otherwise, and when
+ * no role of that name was created at `createdAt`, as when it was deleted and made again since the caller read it.
+ */
+export async function deleteRole(db: Database, actor: Actor, { name, createdAt }: Pick<Role, "name" | "createdAt">, { earned }: { readonly earned: boolean }): Promise<boolean> {
+  const promoted = `SELECT 1 FROM auth_role_members m WHERE m.role = ?1 AND ${earnedRole("m.account_id", "m.role")}`;
+  const allowed = `EXISTS (SELECT 1 FROM auth_roles WHERE name = ?1 AND created_at = ?3) AND (?2 = 1 OR NOT EXISTS (${promoted}))`;
+  const values = [name, earned ? 1 : 0, createdAt];
+  const remove = (from: string) => db.prepare(`DELETE FROM ${from} AND ${allowed}`).bind(...values);
+  const [recorded] = await db.batch([
+    // First, while what it counts is still there. Each statement checks the same condition, so all of them run or none.
+    auditDeletion(db, { actor, action: "auth:role:delete", target: name }, `json_object(
+        'members', (SELECT COUNT(*) FROM auth_role_members WHERE role = ?1),
+        'threshold', (SELECT score FROM auth_reputation_thresholds WHERE role = ?1),
+        'grants', (SELECT json_group_array(value || ' ' || permission || ' on ' || object) FROM auth_grants WHERE actor_type = 'role' AND actor_id = ?1))`,
+    allowed, values),
+    remove("auth_grants WHERE actor_type = 'role' AND actor_id = ?1"),
+    remove("auth_reputation_thresholds WHERE role = ?1"),
+    remove("auth_role_members WHERE role = ?1"),
+    remove("auth_roles WHERE name = ?1"),
+  ]);
+  return recorded!.results.length > 0;
 }

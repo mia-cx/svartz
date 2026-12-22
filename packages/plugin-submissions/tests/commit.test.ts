@@ -869,6 +869,22 @@ describe("closing a submission", () => {
     expect(await audited(site)).toEqual([]);
   });
 
+  // Proves a form shown before the retarget can say what happened: it comes back to where its page names, on this site
+  // only, and still closes and records nothing.
+  it("goes to goneTo when the submission was retargeted after the form was shown", async () => {
+    const { site, grace } = await submitted();
+    await grant(site, await accountId(site, "grace"), "vault:wiki", "submissions:reviews:write");
+    const answers = [];
+    for (const goneTo of [PANEL.replace("closed", "gone"), "//evil.test/"]) {
+      replayGitHub(inspected({ base: "release" }).slice(answers.length === 0 ? 0 : -2), INSTALLATION_TOKEN);
+      answers.push(await site.request(`${BASE}/close/`, { method: "POST", cookie: grace, body: new URLSearchParams({ number: "42", returnTo: PANEL, goneTo }) }));
+    }
+
+    expect(answers.map(({ status }) => status)).toEqual([303, 404]);
+    expect(answers[0]!.headers.get("location")).toBe(PANEL.replace("closed", "gone"));
+    expect(await audited(site)).toEqual([]);
+  });
+
   it("refuses an account without the review permission, and a guest, before asking GitHub", async () => {
     const site = await createSite();
     const grace = await signIn(site, GRACE);

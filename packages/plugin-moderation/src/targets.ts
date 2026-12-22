@@ -19,9 +19,10 @@ export interface BuildData {
   readonly annotations?: { readonly database: string };
   /**
    * The submissions plugin, when the vault has it: the repository edits go to, as `owner/name`, and with sync on, where
-   * it records the vault's saves, which say which pull requests are this vault's to close.
+   * it records the vault's saves, which say which pull requests are this vault's to close, and the content branch when
+   * the config names one.
    */
-  readonly submissions?: { readonly repo: string; readonly records?: { readonly database: string; readonly root: string } };
+  readonly submissions?: { readonly repo: string; readonly records?: { readonly database: string; readonly root: string; readonly branch?: string } };
   /**
    * The history plugin, when the vault has it: the slug of each published Markdown page by its vault path, the pages a
    * reported commit's Revert can reach.

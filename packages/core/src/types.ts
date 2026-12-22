@@ -202,6 +202,11 @@ interface RouteIndex {
   readonly feed: readonly string[];
   /** Optional for indexes produced by v1 plugin replacements before theme pages existed. */
   readonly theme?: readonly string[];
+  /**
+   * The pages the vault's server plugins render under `/-/`, such as `/-/changes/`; absent when none does. Not among
+   * `all`, since they answer at runtime only.
+   */
+  readonly pluginPages?: readonly string[];
   readonly all: readonly string[];
 }
 

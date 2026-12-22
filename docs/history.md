@@ -43,7 +43,7 @@ History needs the submissions plugin on the same vault with [`sync`](../packages
 
 | `/-/contributions/<handle>/` | An account's [contributions](#contributions): its reputation, its changes by day, newest first, and every page they changed. |
 
-`<page>` is the page's path below the vault's mount, so `/wiki/guides/setup/` has its history at `/wiki/-/history/guides/setup/`. Every published Markdown page gets a **History** action beside Copy page and Edit. Nothing adds Recent changes to a theme's navigation; link to `<mount>/-/changes/` where the theme puts its links.
+`<page>` is the page's path below the vault's mount, so `/wiki/guides/setup/` has its history at `/wiki/-/history/guides/setup/`. Every published Markdown page gets a **History** action beside Copy page and Edit. The wiki theme's **Recent changes** link leads to `<mount>/-/changes/`; with another theme, link to it where the theme puts its links.
 
 The pages render in the theme's shell on every request, like every [plugin page](server-plugins.md#plugin-pages), and anyone who can read the site can read them.
 

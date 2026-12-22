@@ -35,6 +35,10 @@ const STATUSES: Readonly<Record<string, { section: Section; error: boolean; fiel
     section: "roles", error: true, field: "name",
     text: () => `Name the role with up to ${ROLE_NAME_MAX_LENGTH} lowercase letters, numbers and hyphens, starting and ending with a letter or number. It can't be admin.`,
   },
+  "role-deleted": { section: "roles", error: false, text: (_, role) => `Role ${role} deleted.` },
+  "role-delete-unknown": { section: "roles", error: true, text: (_, role) => `There's no role named ${role} any more.` },
+  "role-delete-replaced": { section: "roles", error: true, text: (_, role) => `${role} isn't the role you were shown: that one is gone. Look at this one before you delete it.` },
+  "role-delete-earned": { section: "roles", error: true, text: (_, role) => `Someone earned ${role} through reputation. Only an admin can delete it.` },
   "member-added": { section: "roles", error: false, text: (who, role) => `@${who} now holds ${role}.` },
   "member-held": { section: "roles", error: false, text: (who, role) => `@${who} already holds ${role}.` },
   "member-removed": { section: "roles", error: false, text: (who, role) => `@${who} no longer holds ${role}.` },
@@ -56,6 +60,8 @@ export interface PeopleView {
   readonly canWrite: boolean;
   /** Whether the viewer is an admin, who alone may take a role reputation gave. */
   readonly isAdmin: boolean;
+  /** The names of the roles the viewer may delete. */
+  readonly deletable: readonly string[];
   readonly catalogue: readonly PermissionDeclaration[];
   readonly grants: readonly ListedGrant[];
   readonly roles: readonly Role[];
@@ -175,7 +181,7 @@ ${rows.length ? `<ul class="sv-account-list sv-dashboard-list">${rows.join("")}<
 </section>`;
 }
 
-function rolesSection({ canWrite, isAdmin, roles, query, actions }: PeopleView): string {
+function rolesSection({ canWrite, isAdmin, deletable, roles, query, here, actions }: PeopleView): string {
   const status = message("roles", query);
   const create = canWrite ? `<form class="sv-account-form" method="post" action="${escape(actions.createRole)}">
   <div class="sv-account-field">
@@ -208,6 +214,7 @@ function rolesSection({ canWrite, isAdmin, roles, query, actions }: PeopleView):
 ${refusedHere ? status!.html : ""}
 ${rows.length ? `<ul class="sv-account-list">${rows.join("")}</ul>` : `<p class="sv-account-muted">Nobody holds this role yet.</p>`}
 ${add}
+${deletable.includes(name) ? `<p class="sv-dashboard-delete"><a class="sv-account-button" href="${escape(`${here}?delete=${encodeURIComponent(name)}`)}" aria-label="Delete role ${escape(name)}">Delete role</a></p>` : ""}
 </section>`;
   });
   // A refused add shows beside the role it concerns; every other answer shows at the top.

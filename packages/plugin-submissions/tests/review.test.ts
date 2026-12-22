@@ -78,6 +78,42 @@ describe("the Submissions panel", () => {
     expect(await site.page("mod", `${REVIEW_PANEL}?page=0`)).toBeNull();
   });
 
+  // Proves the mirror follows a pull request out of the content branch and back: it leaves the list while it targets
+  // another branch, whatever that branch does with it.
+  it("drops a submission retargeted to another branch, until it comes back", async () => {
+    const site = await seeded();
+    const { json } = site.github.pulls.get(guide.number)!;
+    const retarget = (ref: string, at: string) => site.deliver("pull_request", {
+      action: "edited", number: guide.number, changes: { base: { ref: { from: "main" } } }, pull_request: { ...json, base: { ...json.base, ref }, updated_at: at },
+    });
+    const later = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+
+    await retarget("release", later(1));
+    const away = text(await site.page("mod", REVIEW_PANEL));
+    await retarget("main", later(2));
+    const returned = text(await site.page("mod", REVIEW_PANEL));
+
+    expect(away).toContain("Pull request #44");
+    expect(away).not.toContain("#43");
+    expect(returned).toContain("#43");
+  });
+
+  // Proves a retarget the mirror never heard of is learned the first time GitHub is asked: Close is refused once, and
+  // from then on the site no longer takes the submission for one it can close.
+  it("learns of a retarget it missed when Close is refused", async () => {
+    const site = await seeded();
+    const pull = site.github.pulls.get(guide.number)!;
+    site.github.pulls.set(guide.number, { ...pull, json: { ...pull.json, base: { ...pull.json.base, ref: "release" } } });
+    expect(text(await site.page("mod", REVIEW_PANEL))).toContain("#43");
+
+    const refused = await site.request("/wiki/_svartz/submissions/close/", {
+      method: "POST", headers: { cookie: site.sessions.mod, origin: ORIGIN }, body: new URLSearchParams({ number: "43", returnTo: REVIEW_PANEL }),
+    });
+
+    expect(refused.status).toBe(404);
+    expect(text(await site.page("mod", REVIEW_PANEL))).not.toContain("#43");
+  });
+
   // Proves the detail: the conversation, GitHub's diff with a form to comment on any line, the page rendered at the
   // head through the build's Markdown steps, and the forms that decide it, Close among them for the site's own.
   it("shows a submission's diff, rendered page and decisions", async () => {

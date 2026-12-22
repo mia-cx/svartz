@@ -347,6 +347,11 @@ a.sv-account-page {
 	transition: background-color var(--sv-duration-fast, 120ms) var(--sv-ease, ease-out);
 }
 
+/* A link that starts an action, such as Delete, beside buttons that finish one. */
+.sv-account a.sv-account-button {
+	text-decoration: none;
+}
+
 .sv-account-button:hover,
 .sv-account .sv-account-page > button:hover {
 	border-color: var(--sv-rule-strong, color-mix(in oklch, CanvasText 30%, Canvas));
@@ -580,6 +585,10 @@ a.sv-account-page {
 
 .sv-dashboard-role {
 	margin-block-start: var(--sv-space-5, 1.5rem);
+}
+
+.sv-dashboard .sv-dashboard-delete {
+	margin-block: var(--sv-space-3, 0.75rem) 0;
 }
 
 .sv-dashboard-list {

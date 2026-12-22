@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  ADA, ALAN, createDatabase, createSite, grant, GRACE, ORIGIN, PAGES, seedComment, seedCommit, seedSubmission, signIn, type Database, type Site, type SiteOptions,
+  accountId, ADA, ALAN, createDatabase, createSite, grant, GRACE, ORIGIN, PAGES, seedComment, seedCommit, seedPull, seedSubmission, signIn, type Database, type Site, type SiteOptions,
 } from "./harness";
 
 const ENDPOINT = "/notes/_svartz/moderation";
@@ -403,6 +403,55 @@ describe("the Reports panel", () => {
     expect((await audited(db)).map(({ action }) => action)).toEqual(["annotations:comment:hide"]);
   });
 
+  // Proves a moderator can take a hide back where they'd look for it: on the report about the comment, closed by now.
+  it("unhides a comment from its closed report, and offers it only to whoever may hide it", async () => {
+    const { db, site, ada, alan } = await moderated();
+    const { report: { id } } = await (await report(site, ada, { kind: "annotation", id: "c1" })).json() as { report: { id: string } };
+    await grant(db, "alan", "annotations:comments:delete");
+    await post(site, alan, "/notes/_svartz/annotations/c1/hide/", { returnTo: PANEL });
+    expect(await panel(site, alan)).toContain("Unhide comment");
+    await post(site, alan, `${ENDPOINT}/reports/${id}/resolve/`);
+
+    const closed = await panel(site, alan, "?view=closed");
+    const form = /<form method="post" action="([^"]+)"><input type="hidden" name="returnTo" value="([^"]+)"><button[^>]*>Unhide comment</.exec(closed!);
+    expect(form?.[1]).toBe("/notes/_svartz/annotations/c1/unhide/");
+    expect(closed).not.toContain("Suspend");
+    const unhidden = await post(site, alan, form![1]!, { returnTo: form![2]!.replaceAll("&#38;", "&") });
+
+    expect(unhidden.headers.get("location")).toBe(`${PANEL}?view=closed&status=unhidden#report-${id}`);
+    expect((await (await site.fetch("/notes/_svartz/annotations/?page=garden")).json() as { annotations: unknown[] }).annotations).toHaveLength(1);
+    const after = await panel(site, alan, "?view=closed&status=unhidden");
+    expect(after).toContain("Comment unhidden.");
+    // The report is closed: hiding the comment again takes a new one.
+    expect(after).not.toMatch(/(?:Hide|Unhide) comment/);
+    expect((await audited(db)).map(({ action }) => action)).toEqual(["annotations:comment:hide", "moderation:report:resolve", "annotations:comment:unhide"]);
+
+    await db.prepare("DELETE FROM auth_grants WHERE permission = 'annotations:comments:delete'").run();
+    await db.prepare("INSERT INTO hidden_annotations (annotation_id, hidden_at) VALUES ('c1', '2026-11-19T00:00:00.000Z')").run();
+    expect(await panel(site, alan, "?view=closed")).not.toContain("Unhide comment");
+  });
+
+  // Proves an old hide can still be undone: closed reports page past the first 100, and unhiding comes back to the page.
+  it("reaches a hidden comment's report behind a hundred newer ones", async () => {
+    const { db, site, ada, alan } = await moderated();
+    await grant(db, "alan", "annotations:comments:delete");
+    const { report: { id } } = await (await report(site, ada, { kind: "annotation", id: "c1" })).json() as { report: { id: string } };
+    await post(site, alan, "/notes/_svartz/annotations/c1/hide/", { returnTo: PANEL });
+    await post(site, alan, `${ENDPOINT}/reports/${id}/dismiss/`);
+    await db.batch(Array.from({ length: 100 }, (_, n) => db.prepare(`INSERT INTO moderation_reports (id, vault, target_kind, target_id, reason, reporter_id, created_at, state, closed_at, closed_by)
+      VALUES (?, 'notes', 'page', 'garden', 'Spam.', 'x', '2026-11-19T00:00:00.000Z', 'resolved', ?, 'alan')`).bind(`filler-${n}`, new Date(Date.UTC(2099, 0, 1, 0, n)).toISOString())));
+
+    const first = await panel(site, alan, "?view=closed");
+    const second = await panel(site, alan, "?view=closed&page=2");
+
+    expect(first).not.toContain("Unhide comment");
+    expect(first).toContain(`${PANEL}?view=closed&#38;page=2">Older reports</a>`);
+    expect(second).toContain(`value="${PANEL}?view=closed&#38;page=2&#38;status=unhidden#report-${id}"`);
+    expect(second).toContain("Newer reports");
+    expect(second).not.toContain("Older reports");
+    expect(await panel(site, alan, "?view=closed&page=0")).toBeUndefined();
+  });
+
   // Proves the panel offers Hide only where annotations' route can do it: with comments in the accounts database.
   it("offers no Hide when annotations keeps comments outside SVARTZ_DB", async () => {
     const { db, site, ada, alan } = await moderated({ comments: "DB" });
@@ -454,6 +503,43 @@ describe("the Reports panel", () => {
     expect(queue).toContain("Pull request #43");
     expect(queue).toContain("Pull request #44");
     expect(queue).not.toContain("Close submission");
+  });
+
+  // Proves Close follows the submission: gone once the mirror knows it was retargeted or closed on GitHub, and offered
+  // with somewhere to say so should that happen after the panel was shown.
+  it("offers Close only while the submission is open into the content branch", async () => {
+    const { db, site, ada, alan } = await moderated();
+    await grant(db, "alan", "submissions:reviews:write");
+    await seedSubmission(db, 42);
+    const { report: { id } } = await (await report(site, ada, { kind: "submission", id: "42" })).json() as { report: { id: string } };
+    const offered = async () => (await panel(site, alan))!.includes("Close submission");
+
+    await seedPull(db, 42);
+    expect(await panel(site, alan)).toContain(`<input type="hidden" name="goneTo" value="${PANEL}?status=submission-gone#report-${id}">`);
+    await seedPull(db, 42, { base: "release" });
+    expect(await offered()).toBe(false);
+    await seedPull(db, 42, { state: "closed" });
+    expect(await offered()).toBe(false);
+    expect(await panel(site, alan, "?status=submission-gone")).toContain("so it can&#39;t be closed here.");
+  });
+
+  // Proves a merge commit leads to who sent the submission it merged, as the submission's own report does, by the
+  // site's record of the save alone: a commit the site has no merge for names nobody.
+  it("offers to suspend the account behind a submission's merge commit", async () => {
+    const { db, site, ada, alan } = await moderated();
+    await grant(db, "alan", "moderation:accounts:write");
+    await seedSubmission(db, 42, undefined, { owner: await accountId(db, "grace") });
+    const other = "b".repeat(40);
+    await report(site, ada, { kind: "commit", id: SHA });
+    await report(site, ada, { kind: "commit", id: other });
+    expect(await panel(site, alan)).not.toContain("Suspend");
+
+    await seedPull(db, 42, { mergeCommit: SHA });
+    const queue = await panel(site, alan);
+
+    const about = (sha: string) => queue!.split('<li class="sv-moderation-report"').find((row) => row.includes(`/commit/${sha}`));
+    expect(about(SHA)).toContain(">Suspend @grace<");
+    expect(about(other)).not.toContain("Suspend");
   });
 
   // Proves one stored report the panel can't describe never takes the queue down for every moderator.

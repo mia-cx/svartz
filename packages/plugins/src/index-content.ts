@@ -396,6 +396,7 @@ export const indexContent = definePlugin(() => ({
         new Set([...reservedPaths, ...listingPaths]), fm.aliasesField,
       );
 
+      const pluginPages = (ctx.plugins ?? []).flatMap(({ server }) => server?.pages ?? []).map((name) => `${mountPath}/-/${name}/`);
       const routes: RouteIndex = {
         mountPath,
         notes: [...noteRouteSet].sort(),
@@ -404,6 +405,7 @@ export const indexContent = definePlugin(() => ({
         folders: folderRoutes,
         feed: feedRoutes,
         theme: themeRoutes,
+        ...(pluginPages.length > 0 ? { pluginPages } : {}),
         all: [...new Set([
           ...(!isManualRoute(home) ? [home] : []),
           ...noteRouteSet,

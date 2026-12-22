@@ -47,8 +47,15 @@ const PANEL_STATUSES: Readonly<Record<string, Status>> = {
   },
 };
 
+const DELETE_STATUSES: Readonly<Record<string, Status>> = {
+  "group-deleted": { error: false, text: (_, group) => `${group} is deleted.` },
+  "group-delete-unknown": { error: true, text: (_, group) => `There's no group named ${group} any more.` },
+  "group-delete-replaced": { error: true, text: (_, group) => `${group} isn't the group you were shown: that one is gone. Look at this one before you delete it.` },
+  "group-delete-granted": { error: true, text: (_, group) => `${group} holds grants, which your account can't change. Ask an admin to delete it.` },
+};
+
 /** Every `status` code a `groups/` route answers with. */
-export type GroupStatus = keyof typeof ACCOUNT_STATUSES | keyof typeof GROUP_STATUSES | keyof typeof PANEL_STATUSES;
+export type GroupStatus = keyof typeof ACCOUNT_STATUSES | keyof typeof GROUP_STATUSES | keyof typeof PANEL_STATUSES | keyof typeof DELETE_STATUSES;
 
 /** The status line for `query` from `statuses`, if it carries one of them. */
 function message(statuses: Readonly<Record<string, Status>>, id: string, query: URLSearchParams, group: string) {
@@ -179,6 +186,10 @@ export const GROUPS_TITLE = "Groups";
 /** Everything the moderators' Groups panel shows, and where its forms go. */
 export interface GroupsPanelView {
   readonly groups: readonly ListedGroup[];
+  /** The names of the groups the viewer may delete. */
+  readonly deletable: readonly string[];
+  /** The panel's own path, which asks before deleting a group. */
+  readonly here: string;
   /** The vaults a group may be linked in. */
   readonly vaults: readonly string[];
   /** Folders (ending in `/`) and pages of this vault, which the picker suggests. */
@@ -187,9 +198,10 @@ export interface GroupsPanelView {
   readonly actions: { readonly link: string; readonly unlink: string };
 }
 
-/** The Groups panel: link a group to a vault, folder or page, and see every group's owners and links. */
-export function groupsPanelPage({ groups, vaults, paths, query, actions }: GroupsPanelView): PluginPage {
+/** The Groups panel: link a group to a vault, folder or page, see every group's owners and links, and delete one. */
+export function groupsPanelPage({ groups, deletable, here, vaults, paths, query, actions }: GroupsPanelView): PluginPage {
   const status = message(PANEL_STATUSES, "sv-dashboard-groups-status", query, query.get("group") ?? "");
+  const deleted = message(DELETE_STATUSES, "sv-dashboard-delete-status", query, query.get("group") ?? "");
   const typed = (key: string) => status?.field ? query.get(key) : null;
   const blocks = groups.map(({ name, displayName, owners, links }, index) => {
     const id = `sv-dashboard-group-${index}`;
@@ -198,6 +210,7 @@ export function groupsPanelPage({ groups, vaults, paths, query, actions }: Group
 <h3 id="${id}">${escape(displayName)} <span class="sv-account-muted">${escape(name)}</span></h3>
 <p class="sv-account-muted">Owned by ${escape(owners.map((owner) => `@${owner}`).join(", "))}</p>
 ${rows.length ? `<ul class="sv-account-list sv-dashboard-list">${rows.join("")}</ul>` : `<p class="sv-account-muted">Not linked anywhere.</p>`}
+${deletable.includes(name) ? `<p class="sv-dashboard-delete"><a class="sv-account-button" href="${escape(`${here}?delete=${encodeURIComponent(name)}`)}" aria-label="Delete group ${escape(name)}">Delete group</a></p>` : ""}
 </section>`;
   });
   return {
@@ -220,6 +233,7 @@ ${status?.html ?? ""}
 </section>
 <section class="sv-account-section" aria-labelledby="sv-dashboard-groups">
 <h2 id="sv-dashboard-groups">All groups</h2>
+${deleted?.html ?? ""}
 ${blocks.length ? blocks.join("\n") : `<p class="sv-account-muted">No groups yet.</p>`}
 </section>
 </div>`,

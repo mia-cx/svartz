@@ -235,6 +235,7 @@ Under `<base><mount>/_svartz/auth/`, where `<base>` is the deployment base path,
 | `GET viewer/` | `{ handle, dashboard }` for a signed-in account, where `dashboard` says whether [the dashboard](#the-dashboard) has a panel for them; `{ suspended: true }` for a [suspended](#suspensions) one; `null` otherwise. |
 | `POST people/grant/` | Sets the grant of `permission` for an account (`actor-type=account`, `actor=<handle>`) or a role (`actor-type=role`, `actor=<name>`) to `value` (`allow`, `deny` or `unset`), on the object `scope` (`site` or `vault:<id>`) and `path` (empty, a folder ending in `/`, or a page) name, or `object` names whole. Redirects to People & permissions. |
 | `POST people/role/` | Creates the role `name`, then redirects to People & permissions. |
+| `POST people/role/delete/` | [Deletes](#deleting-a-role) the role `name`, then redirects to People & permissions. |
 | `POST people/member/` | Gives the account `handle` the role `role`, then redirects to People & permissions. |
 | `POST people/member/remove/` | Takes the role `role` from the account `handle`, then redirects to People & permissions. A role [reputation](#thresholds) gave only an admin can take. |
 | `POST reputation/points/` | Sets every [weight](#weights) and the daily limit: `edit`, `page`, `agreement`, `kudos`, `declined` and `daily-limit`, each a number within its bounds. Redirects to Reputation. |
@@ -249,6 +250,7 @@ Under `<base><mount>/_svartz/auth/`, where `<base>` is the deployment base path,
 | `POST groups/<name>/promote/` | Makes the member `handle` an owner. Owners only. |
 | `POST groups/link/` | Links the group `group` to the vault, folder or page `scope` and `path` name, then redirects to the Groups panel. |
 | `POST groups/unlink/` | Unlinks the group `group` from `object`, then redirects to the Groups panel. |
+| `POST groups/delete/` | [Deletes](#deleting-a-group) the group `group`, then redirects to the Groups panel. |
 
 Providers the config doesn't list answer 404. Without `SVARTZ_DB`, `handle/` and the `account/` routes answer 503. The `account/` routes answer 403 to a request whose `Origin` is missing or another site's, and send a signed-out reader to the account page. The `people/` routes answer 403 to a request whose `Origin` is missing or another site's, and to anyone without `auth:grants:write` on the vault. The `groups/` routes answer 403 to a request whose `Origin` is missing or another site's, send a signed-out reader to the account page, and act only as the signed-in account: a group's member routes answer 404 to anyone outside the group and 403 to a member who isn't an owner, and `groups/link/` and `groups/unlink/` answer 403 to anyone without `auth:group-links:write` on the vault. The `reputation/` routes answer 403 to a request whose `Origin` is missing or another site's, and to anyone without `auth:grants:write` on the vault, except that `reputation/kudos/` needs `auth:kudos:write` instead.
 
@@ -388,6 +390,12 @@ A role is a named actor: give it grants, and every account that holds it gets th
 
 `admin` is not a stored role. Only [`admins`](#bootstrap-admins) in config grants it: no role can be named `admin`, no account can be added to it, and no grant can name it. Grants on an admin's account are refused too, since an admin may do everything whatever the grants say.
 
+#### Deleting a role
+
+**Delete role** on People & permissions first lists what goes with the role: its members, its grants and its [reputation threshold](#thresholds). Deleting it takes all of that in one transaction with an `auth:role:delete` entry, which keeps the counts, the threshold and each grant. The audit log's earlier entries stay, and so does every account's reputation. It needs `auth:grants:write` on the whole site. A role someone holds through reputation only an admin can delete, as only an admin can take it from them. `admin` can't be deleted.
+
+A role created later under the same name starts empty. Reputation still gives each account each role at most once, by name, so it doesn't promote anyone it gave the old role to. Someone added to the new role by hand hasn't earned it, so anyone who manages roles can take it from them.
+
 ### Groups
 
 A group, such as a wiki's alliance, is an actor that people run themselves. Its members get the group's grants, and a moderator can link it to the pages it looks after, which gives its owners every permission there.
@@ -400,7 +408,7 @@ Each group has a page at `<base><mount>/-/groups/<name>/`, which only its member
 - **Make a member an owner**, so the group has co-owners.
 - **Remove** members and other owners.
 
-A group always keeps at least one owner: the last owner can't leave or be removed until they make someone else an owner. Groups can't be deleted yet.
+A group always keeps at least one owner: the last owner can't leave or be removed until they make someone else an owner. Owners can't delete it; [a moderator can](#deleting-a-group).
 
 Membership is read on every check, so a removed member loses the group's grants on their next request.
 
@@ -409,6 +417,14 @@ Membership is read on every check, so a removed member loses the group's grants 
 A moderator links a group to a vault, a folder or a page in the dashboard's [Groups panel](#groups-panel). The group's owners then hold every permission on that object and everything inside it, whatever the grants say, as an account does on its own user page. Its other members get only the grants given to the group. A group can't be linked to the whole site.
 
 Linking is as sensitive as granting: it decides who controls those pages. It needs `auth:group-links:write`, which auth declares with no default, so only admins hold it until someone grants it. Every link and unlink is recorded in [the audit log](#the-audit-log).
+
+#### Deleting a group
+
+A moderator deletes a group, such as one made for spam, with **Delete group** on the [Groups panel](#groups-panel), which first lists what goes with it: its members, open invitations, links and grants. All of it goes in one transaction with an `auth:group:delete` entry, which keeps the display name, the owners, the counts, and each link and grant. The audit log's earlier entries stay. The name is free again, and a new group that takes it gets nothing the old one held. A confirmation still open from before deletes only the group it showed, never one that took its name; a role's works the same.
+
+A group belongs to the whole site, so deleting one needs `auth:group-links:write` on the site, not on one vault. One that holds grants also needs `auth:grants:write` on the site.
+
+#### Trusting a group's members
 
 To give a group's members more trust on its pages, as a wiki gives an alliance on `alliances/<name>/`, grant the group the permission there in [People & permissions](#people--permissions), such as `submissions:commits:write` on the folder, and link the group to it.
 
@@ -443,7 +459,7 @@ Signed-in readers find an **Account** link to [their account page](#the-account-
 Auth's own panel, at `/-/dashboard/auth/people/`, manages who may do what:
 
 - **Grants**: set an account's, a role's or a group's grant of any permission to allow, deny or unset, on the whole site, a vault, a folder or a page. The picker offers every vault that shares these accounts, and suggests this vault's published folders and pages; a folder ends in `/`, such as `garden/`.
-- **Roles**: create [roles](#roles), and add accounts to them or remove them.
+- **Roles**: create [roles](#roles), add accounts to them or remove them, and [delete](#deleting-a-role) a role nobody needs any more.
 - **Check access**: ask whether an account may do something somewhere, and see the grant or rule that decided: a grant and where it sits, a permission's default, the admin role, an account's own user page, or a linked group it owns.
 - **People**: find accounts by the start of their handle or any part of their display name, with the roles each holds.
 - **Permissions**: every permission the site's plugins declare, with its name, description and defaults.
@@ -457,11 +473,11 @@ It needs two permissions, which auth declares with no defaults, so only admins h
 
 Granting either is as powerful as making someone an admin: `auth:grants:read` shows every account and grant on the site, and whoever holds `auth:grants:write` can grant themselves, or anyone, any permission. Give them only to people you would make admins.
 
-The panel's forms post to the routes below and work without JavaScript. Each route checks `auth:grants:write` again, whatever the panel showed, and checks it where the change lands: a grant needs it on the object the grant is for, and creating a role or changing who holds one needs it on the whole site, since a role's grants reach everywhere. So someone granted it on one vault changes grants there and nowhere else.
+The panel's forms post to the routes below and work without JavaScript. Each route checks `auth:grants:write` again, whatever the panel showed, and checks it where the change lands: a grant needs it on the object the grant is for, and creating or deleting a role, or changing who holds one, needs it on the whole site, since a role's grants reach everywhere. So someone granted it on one vault changes grants there and nowhere else.
 
 ### Groups panel
 
-Auth's second panel, at `/-/dashboard/auth/groups/`, is where moderators [link groups](#linking-a-group). It lists every group with its owners and the objects it is linked to, each with an Unlink button, above a form that links a group by name to a vault, or a folder or page of one. It opens for holders of `auth:group-links:write`, and its routes check it again.
+Auth's second panel, at `/-/dashboard/auth/groups/`, is where moderators [link groups](#linking-a-group). It lists every group with its owners and the objects it is linked to, each with an Unlink button, and [deletes](#deleting-a-group) a group, above a form that links a group by name to a vault, or a folder or page of one. It opens for holders of `auth:group-links:write`, and its routes check it again.
 
 Auth's other panels, **Reputation** and **Kudos**, are described under [reputation](#reputation).
 

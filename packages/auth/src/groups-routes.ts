@@ -10,25 +10,29 @@
  * - `POST groups/<name>/promote/` makes member `handle` an owner; owners only.
  * - `POST groups/link/` links `group` to the object `scope` and `path` name, and `POST groups/unlink/` unlinks it from
  *   `object`: only for holders of `auth:group-links:write` on the vault, and audited.
+ * - `POST groups/delete/` deletes `group`, created at `created`, with its members, invitations, links and grants, audited. A group is the whole
+ *   site's, so only for holders of `auth:group-links:write` on the site, and when it holds grants, of
+ *   `auth:grants:write` there too. The panel's `?delete=<name>` lists what goes and asks first.
  *
  * Every route acts as the signed-in account and nobody else, and answers 403 to a request from another origin. A group's
  * page and its member routes answer 404 to anyone outside it, so they never show who belongs to a group.
  */
 import { decodeRoutePath, type DashboardPanel, type PageContext, type PageResult, type ServerContext } from "@svartz/core";
 import { displayName } from "./account";
-import { GROUP_LINKS_WRITE } from "./auth-permissions";
+import { GRANTS_WRITE, GROUP_LINKS_WRITE } from "./auth-permissions";
 import { dashboardPath } from "./dashboard";
-import { can, mayOn } from "./grants";
+import { counted, deletePage, grantLosses, handleList } from "./delete-page";
+import { can, mayOn, permissionName } from "./grants";
 import {
-  accept, createGroup, groupDetail, groupExists, groupsOf, invite, isGroupName, link, listGroups, promote, removeFromGroup,
-  standing, uninvite, unlink,
+  accept, createGroup, deleteGroup, grantsOf, groupDetail, groupExists, groupsOf, invite, isGroupName, link, listGroups, promote,
+  removeFromGroup, standing, uninvite, unlink,
 } from "./groups";
 import { accountGroupsSection, groupPage, groupsPanelPage, GROUPS_TITLE, type GroupStatus } from "./groups-page";
 import { typedHandle } from "./handle";
-import { chainOf, pickedObject, pickerFields } from "./objects";
+import { chainOf, describeObject, pickedObject, pickerFields } from "./objects";
 import { personByHandle } from "./people";
 import { SITE } from "./permissions";
-import { readCurrentSession } from "./session";
+import { readAccount, readCurrentSession } from "./session";
 import { accountsDatabase, type Database } from "./store";
 
 /** The panel's id below auth's, so it lives at `/-/dashboard/auth/groups/`. */
@@ -52,7 +56,7 @@ function back(url: URL, path: string, status: GroupStatus, fields: Record<string
   return new Response(null, { status: 303, headers: { location: `${target.pathname}${target.search}#${section}`, "cache-control": "no-store" } });
 }
 
-const ROUTE = /^\/groups\/(?:(link|unlink)\/|([^/]+)\/(invite|uninvite|accept|remove|promote)\/)?$/;
+const ROUTE = /^\/groups\/(?:(link|unlink|delete)\/|([^/]+)\/(invite|uninvite|accept|remove|promote)\/)?$/;
 
 /** Answer a `groups/` route, or `undefined` when `path` (below `/_svartz/auth`) names none. */
 export async function groupsRoute(request: Request, path: string, context: ServerContext, vaults: readonly string[]): Promise<Response | undefined> {
@@ -70,6 +74,20 @@ export async function groupsRoute(request: Request, path: string, context: Serve
   const form = await request.formData().catch(() => undefined);
   const field = (name: string) => String(form?.get(name) ?? "").trim();
   const [, linking, encoded, action] = match;
+
+  if (linking === "delete") {
+    if (!await can(session.account, GROUP_LINKS_WRITE, {}, context.env)) return failure(403, "forbidden", "You can't delete groups here.");
+    const name = typedHandle(field("group"));
+    const to = (status: GroupStatus) => back(url, panelPath(context), status, { group: name }, "sv-dashboard-groups");
+    // Deleting a group removes its grants, wherever they are: a change to grants on the whole site.
+    const grants = await can(session.account, GRANTS_WRITE, {}, context.env);
+    const createdAt = field("created");
+    if (await deleteGroup(db, actor, { name, createdAt }, { grants })) return to("group-deleted");
+    const group = await groupDetail(db, name);
+    // The group the page listed is gone; another took its name since.
+    if (group && group.createdAt !== createdAt) return to("group-delete-replaced");
+    return to(group ? "group-delete-granted" : "group-delete-unknown");
+  }
 
   if (linking) {
     if (!await can(session.account, GROUP_LINKS_WRITE, { vault: context.vault.id }, context.env)) {
@@ -167,7 +185,7 @@ export async function groupsPage(request: Request, context: PageContext): Promis
   });
 }
 
-/** The moderators' Groups panel: link groups to objects, with every group's owners and links. */
+/** The moderators' Groups panel: link groups to objects, with every group's owners and links, and delete a group. */
 export function groupsPanel({ vaults, paths }: { vaults: (context: ServerContext) => readonly string[]; paths: readonly string[] }): DashboardPanel {
   return {
     id: PANEL,
@@ -177,8 +195,35 @@ export function groupsPanel({ vaults, paths }: { vaults: (context: ServerContext
       if (context.path !== "") return undefined;
       // The dashboard showed this panel because it found accounts; it checked the viewer's permission just now.
       const db = (await accountsDatabase(context.env))!;
+      const viewer = await readAccount(request, context.env);
+      const query = new URL(request.url).searchParams;
+      const [groups, mayDelete, mayGrant] = await Promise.all([
+        listGroups(db), can(viewer, GROUP_LINKS_WRITE, {}, context.env), can(viewer, GRANTS_WRITE, {}, context.env),
+      ]);
+      const deletable = groups.filter(({ granted }) => mayDelete && (mayGrant || !granted)).map(({ name }) => name);
+      const here = panelPath(context);
+      const asked = query.get("delete");
+      // A group already gone, or one this viewer can't delete, shows the panel as it is.
+      const group = asked !== null && deletable.includes(asked) ? await groupDetail(db, asked) : undefined;
+      if (group) {
+        return deletePage({
+          title: `Delete group ${group.displayName}?`,
+          losses: [
+            { what: counted(group.members.length, "member", "members"), which: handleList(group.members.map(({ handle }) => handle)) },
+            ...group.invitations.length > 0
+              ? [{ what: counted(group.invitations.length, "invitation", "invitations"), which: handleList(group.invitations.map(({ handle }) => handle)) }]
+              : [],
+            ...group.links.map((object) => ({ what: "Link", which: `To ${describeObject(object)}` })),
+            ...grantLosses(await grantsOf(db, "group", group.name), permissionName),
+          ],
+          action: `${context.base}/groups/delete/`,
+          fields: { group: group.name, created: group.createdAt },
+          label: "Delete group",
+          cancel: `${here}#sv-dashboard-groups`,
+        });
+      }
       return groupsPanelPage({
-        groups: await listGroups(db), vaults: vaults(context), paths, query: new URL(request.url).searchParams,
+        groups, deletable, here, vaults: vaults(context), paths, query,
         actions: { link: `${context.base}/groups/link/`, unlink: `${context.base}/groups/unlink/` },
       });
     },

@@ -55,7 +55,7 @@ import {
   type ReviewEvent,
 } from "./github";
 import type { createGuard } from "./guard";
-import { readBranch, readSubmission, writeComment, writeReview, type Mirror, type Statement } from "./mirror";
+import { readBranch, readSubmission, targetsContent, writeBase, writeComment, writeReview, type Mirror, type Statement } from "./mirror";
 import { conversation, verdictAndComments } from "./my-submissions";
 import { REVIEW } from "./permissions";
 import { pause, resumeAt } from "./reconcile";
@@ -257,7 +257,12 @@ export function createReview(setup: ReviewSetup) {
    */
   async function inspect(number: number, mirror: Mirror, may: Reviewer, context: ServerContext, github: GitHubTarget): Promise<Inspected> {
     const pull = await readPullRequest(github, number);
-    if (!pull || !sameRepository(pull.baseRepo, setup.repo) || pull.baseRef !== await contentBranch(mirror, github)) throw notFound();
+    if (!pull || !sameRepository(pull.baseRepo, setup.repo)) throw notFound();
+    if (pull.baseRef !== await contentBranch(mirror, github)) {
+      // The poll lists only the content branch's, so nothing else would correct a row that still says it is one.
+      await writeBase(mirror, number, pull.baseRef).run();
+      throw notFound();
+    }
     const { files, complete } = await readChanges(github, pull.baseSha, pull.headSha);
     const allowed = await Promise.all(files.map(async (file) => await may.path(file.path) && (file.previousPath === undefined || await may.path(file.previousPath))));
     const reader = setup.reader(context);
@@ -316,10 +321,10 @@ export function createReview(setup: ReviewSetup) {
       SELECT p.number, p.author_login, p.updated_at, f.owner, f.path, f.page,
         ${verdictAndComments("p.scope", "p.number")}
       FROM submissions_pulls p LEFT JOIN first f ON f.pull_number = p.number AND f.n = 1
-      WHERE p.scope = ?1 AND p.state = 'open' AND p.in_vault = 1
+      WHERE p.scope = ?1 AND p.state = 'open' AND p.in_vault = 1 AND ${targetsContent("?4")}
       ORDER BY p.updated_at DESC, p.number DESC
       LIMIT ?2 OFFSET ?3`)
-      .bind(mirror.scope, PAGE_SIZE + 1, (page - 1) * PAGE_SIZE)
+      .bind(mirror.scope, PAGE_SIZE + 1, (page - 1) * PAGE_SIZE, setup.branch ?? null)
       .all<{
         number: number; author_login: string | null; updated_at: string; owner: string | null; path: string | null; page: string | null;
         verdict: ReviewVerdict | null; comments: number;

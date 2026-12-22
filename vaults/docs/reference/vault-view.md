@@ -24,7 +24,7 @@ export const load: PageServerLoad = ({ url }) => {
 | `search` | Search documents with final URLs. |
 | `graph`, `backlinks` | Relationships keyed by published note slug. |
 | `tags`, `folders` | Listings with final URLs. |
-| `routes` | Mount, note and listing URLs, redirects, and theme routes. |
+| `routes` | Mount, note and listing URLs, redirects, theme routes, and `pluginPages`: the pages server plugins render, such as `/-/changes/`. |
 | `assets` | Published asset index. |
 | `note(reference)` | Lookup by canonical slug, href, or encoded pathname. Returns `{ entry, outgoing, backlinks }` or `undefined`. |
 

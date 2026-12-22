@@ -36,6 +36,19 @@ export function auditIfChanged(db: Database, { actor, action, target, detail = {
 }
 
 /**
+ * The statement that appends the entry of a deletion about to happen, to run first in the batch that makes it: its
+ * detail is what the SQL `detail` reads of the rows still there, so the log says exactly what went. It appends only
+ * when the SQL `condition` holds, which each deleting statement must check too, and answers the entry's id when it did.
+ * Both read `values` as `?1`, `?2` and so on.
+ */
+export function auditDeletion(db: Database, { actor, action, target }: Omit<AuditEntry, "detail">, detail: string, condition: string, values: readonly unknown[]): Statement {
+  const at = values.length;
+  return db.prepare(`INSERT INTO auth_audit (at, actor_id, actor_handle, action, target, detail)
+      SELECT ?${at + 1}, ?${at + 2}, ?${at + 3}, ?${at + 4}, ?${at + 5}, ${detail} WHERE ${condition} RETURNING id`)
+    .bind(...values, new Date().toISOString(), actor.id, actor.handle, action, target);
+}
+
+/**
  * Append `entry` to the audit log. Pass the change itself as `changes`, statements prepared on the same `SVARTZ_DB`
  * binding: they and the entry run as one transaction, so neither lands without the other. For a change kept elsewhere,
  * call this first and make the change only once it resolves. Throws when the site binds no `SVARTZ_DB`, or the write fails.

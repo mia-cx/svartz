@@ -1,7 +1,7 @@
 import { createServer, type PermissionDeclaration, type PluginPage, type ServerHandler } from "@svartz/core";
 import { Miniflare } from "miniflare";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { audit, can, readAccount } from "../src/server";
+import { audit, can, postReputation, readAccount } from "../src/server";
 
 const ORIGIN = "https://notes.test";
 const AUTH = "/notes/_svartz/auth";
@@ -103,6 +103,8 @@ const seen = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#(\d+);/g
 const text = (page: PluginPage | undefined) => seen(page?.html ?? "");
 const auditLog = async (db: Database) => (await db.prepare("SELECT actor_handle, action, target, detail FROM auth_audit ORDER BY id").bind().all()).results
   .map((row) => ({ ...row, detail: JSON.parse(row.detail as string) }));
+/** When role `name` was created, as the confirmation's form sends it. */
+const created = async (db: Database, name = "editors") => String((await db.prepare("SELECT created_at FROM auth_roles WHERE name = ?").bind(name).all()).results[0]?.created_at ?? "");
 const grant = (route: Site["post"], cookies: string[], fields: Record<string, string>) =>
   route("grant", cookies, { "actor-type": "account", scope: "vault:notes", path: "", value: "allow", ...fields });
 
@@ -184,6 +186,79 @@ describe("People & permissions", () => {
     expect((await auditLog(db)).map(({ action, target }) => `${action} ${target}`)).toEqual([
       "auth:role:create editors", "auth:grant:set site", "auth:role:add-member editors", "auth:role:remove-member editors",
     ]);
+  });
+
+  // Proves deleting a role shows what goes with it first, then takes its members, grants and threshold at once, on the
+  // record, and keeps what reputation gave whom.
+  it("lists what goes with a role, then deletes it and keeps the log and the ledger", async () => {
+    const db = await createDatabase();
+    const tour = site(db);
+    const admin = await signUp(tour, ADMIN, "root");
+    const reader = await signUp(tour, 2, "reader");
+    await tour.post("role", admin, { name: "editors" });
+    await grant(tour.post, admin, { "actor-type": "role", actor: "editors", permission: "guestbook:entries:delete", scope: "site" });
+    await tour.request(`${AUTH}/reputation/threshold/`, { method: "POST", cookies: admin, body: new URLSearchParams({ role: "editors", score: "5" }) });
+    const { results: [account] } = await db.prepare("SELECT id FROM auth_accounts WHERE handle = 'reader'").bind().all();
+    await postReputation({ SVARTZ_DB: db }, { kind: "page", to: { account: account!.id as string }, ref: "test:page" });
+    expect(await tour.ask(reader, "guestbook:entries:delete")).toBe(true);
+    const kept = async () => [
+      (await db.prepare("SELECT account_id, role FROM auth_reputation_promotions").bind().all()).results,
+      (await db.prepare("SELECT account_id, ref, points FROM auth_reputation").bind().all()).results,
+    ];
+    const [ledger, before] = [await kept(), await auditLog(db)];
+
+    const asks = await tour.page(`${PANEL}?delete=editors`, admin);
+    expect(text(asks)).toBe("Dashboard Delete role editors? Deleted with it 1 member @reader Reputation threshold 5 points Grant: allow Delete any entry On the whole site Delete role Cancel");
+    expect(await auditLog(db)).toEqual(before);
+
+    const shown = await created(db);
+    const deleted = await tour.post("role/delete", admin, { name: "editors", created: shown });
+
+    expect(deleted.headers.get("location")).toBe(`${PANEL}?status=role-deleted&name=editors#sv-dashboard-roles`);
+    expect(await tour.ask(reader, "guestbook:entries:delete")).toBe(false);
+    expect(text(await tour.page(`${PANEL}?status=role-deleted&name=editors`, admin))).toMatch(/Roles Role editors deleted\. .* No roles yet\./);
+    expect(await auditLog(db)).toEqual([...before, {
+      actor_handle: "root", action: "auth:role:delete", target: "editors", detail: { members: 1, threshold: 5, grants: ["allow guestbook:entries:delete on site"] },
+    }]);
+    expect(await kept()).toEqual(ledger);
+    expect((await tour.post("role/delete", admin, { name: "editors", created: shown })).headers.get("location")).toMatch(/status=role-delete-unknown/);
+
+    // A role made again under the name is another one: the old confirmation leaves it, and nobody has earned it yet.
+    const manager = await signUp(tour, 3, "manager");
+    await grant(tour.post, admin, { actor: "manager", permission: "auth:grants:write", scope: "site" });
+    await tour.post("role", manager, { name: "editors" });
+    await tour.post("member", manager, { role: "editors", handle: "reader" });
+    expect((await tour.post("role/delete", admin, { name: "editors", created: shown })).headers.get("location")).toMatch(/status=role-delete-replaced/);
+    expect((await tour.post("role/delete", manager, { name: "editors", created: await created(db) })).headers.get("location")).toMatch(/status=role-deleted/);
+  });
+
+  // Proves the refusals: never the built-in admin role; only whoever may change grants on the whole site; and a role
+  // someone earned only by an admin, since nobody else may take an earned role away.
+  it("refuses to delete the admin role, and a role the viewer may not take from everyone in it", async () => {
+    const db = await createDatabase();
+    const tour = site(db);
+    const admin = await signUp(tour, ADMIN, "root");
+    const vaultOnly = await signUp(tour, 2, "vaultonly");
+    const manager = await signUp(tour, 3, "manager");
+    await grant(tour.post, admin, { actor: "vaultonly", permission: "auth:grants:write" });
+    await grant(tour.post, admin, { actor: "vaultonly", permission: "auth:grants:read" });
+    await grant(tour.post, admin, { actor: "manager", permission: "auth:grants:write", scope: "site" });
+    await grant(tour.post, admin, { actor: "manager", permission: "auth:grants:read", scope: "site" });
+    await tour.post("role", admin, { name: "editors" });
+    await tour.request(`${AUTH}/reputation/threshold/`, { method: "POST", cookies: admin, body: new URLSearchParams({ role: "editors", score: "5" }) });
+    const { results: [account] } = await db.prepare("SELECT id FROM auth_accounts WHERE handle = 'vaultonly'").bind().all();
+    await postReputation({ SVARTZ_DB: db }, { kind: "page", to: { account: account!.id as string }, ref: "test:page" });
+    const before = await auditLog(db);
+
+    expect((await tour.post("role/delete", admin, { name: "admin" })).status).toBe(400);
+    expect((await tour.post("role/delete", vaultOnly, { name: "editors" })).status).toBe(403);
+    expect((await tour.post("role/delete", admin, { name: "editors" }, "https://evil.test")).status).toBe(403);
+    expect((await tour.post("role/delete", manager, { name: "editors", created: await created(db) })).headers.get("location")).toMatch(/status=role-delete-earned/);
+    for (const cookies of [vaultOnly, manager]) expect((await tour.page(PANEL, cookies))?.html).not.toContain("Delete role");
+
+    expect(await auditLog(db)).toEqual(before);
+    expect((await db.prepare("SELECT role, score FROM auth_reputation_thresholds").bind().all()).results).toEqual([{ role: "editors", score: 5 }]);
+    expect((await db.prepare("SELECT role FROM auth_role_members").bind().all()).results).toEqual([{ role: "editors" }]);
   });
 
   // Proves story 16: the check names the grant or rule that decided, for any account, without changing anything.

@@ -139,7 +139,7 @@ annotations({ database: { env: "DB" }, moderators: ["github:<numeric-user-id>"] 
 
 The id is the provider and its stable account number, never a username, so it survives a rename.
 
-With [`@svartz/plugin-moderation`](moderation.md) on the vault, other people's comments end with **Report**, and a moderator who holds `annotations:comments:delete` on the page can **Hide comment** from the report about it on the dashboard. A hidden comment stays stored, so the report still shows it, but no list shows it and nobody can **+1** it. Each hide lands in auth's [audit log](auth.md#the-audit-log) in the same transaction, so hiding needs the comments kept in the accounts database: `annotations({ database: { env: "SVARTZ_DB" } })`. With any other binding, comments work as ever, but nobody can hide one.
+With [`@svartz/plugin-moderation`](moderation.md) on the vault, other people's comments end with **Report**, and a moderator who holds `annotations:comments:delete` on the page can **Hide comment** from the report about it on the dashboard, and **Unhide comment** later, which shows it again with its **+1**s. A hidden comment stays stored, so the report still shows it, but no list shows it and nobody can **+1** it. Each hide and unhide lands in auth's [audit log](auth.md#the-audit-log) in the same transaction, so hiding needs the comments kept in the accounts database: `annotations({ database: { env: "SVARTZ_DB" } })`. With any other binding, comments work as ever, but nobody can hide one.
 
 ### Styling
 
@@ -166,6 +166,7 @@ Under `<base><mount>/_svartz/annotations/`:
 | `POST <id>/agree/` | Sets the signed-in reader's **+1** on comment `<id>`: `{ agreed: true }` adds it, `{ agreed: false }` takes it back. Answers `{ agreed, agreements }`, the comment's agreements after the change, oldest first. Sending the same state again changes nothing, so a retry is safe. |
 | `DELETE <id>/` | Deletes annotation `<id>` and its agreements, for its author or a moderator of its page, and answers `204`. A retry finds it gone and answers `404`. |
 | `POST <id>/hide/` | A form post with `returnTo`, a path on this site. Hides comment `<id>` for a moderator of its page, records it in auth's audit log, and redirects to `returnTo` (the vault's home otherwise). Hiding a hidden or deleted comment changes and records nothing, even when two moderators hide it at once. Needs `database: { env: "SVARTZ_DB" }`: 503 with any other binding. |
+| `POST <id>/unhide/` | The same form post, which shows hidden comment `<id>` again. Unhiding one that isn't hidden, or was deleted, changes and records nothing. |
 
 `anchor` is what `describe` returns for the selection: `{ exact, prefix, suffix, start, end }`, where `end - start` is the length of `exact`.
 
@@ -179,8 +180,8 @@ Failures answer `{ error, message }`, where `message` is written for the reader:
 | 400 | `invalid_json` | A write body that isn't JSON. |
 | 401 | `signed_out` | A write from a reader who isn't signed in. |
 | 403 | `cross_origin` | A write whose `Origin` header is missing or names another site. |
-| 403 | `forbidden` | A delete by someone who neither wrote the annotation nor moderates its page, a hide by someone who doesn't moderate it, or a comment from a reader denied `annotations:comments:write` there. |
-| 404 | `not_found` | A **+1**, delete or hide of an annotation that isn't in this vault, or was deleted; a **+1** of a hidden comment. |
+| 403 | `forbidden` | A delete by someone who neither wrote the annotation nor moderates its page, a hide or unhide by someone who doesn't moderate it, or a comment from a reader denied `annotations:comments:write` there. |
+| 404 | `not_found` | A **+1**, delete, hide or unhide of an annotation that isn't in this vault, or was deleted; a **+1** of a hidden comment. |
 | 413 | `too_large` | A write body over 32 KiB. |
 | 429 | `rate_limited` | The signed-in reader has spent their write budget. Also includes `retryAfter` in seconds. |
-| 503 | `misconfigured` | No D1 binding under `database.env`; a hide when `database.env` isn't `SVARTZ_DB`. |
+| 503 | `misconfigured` | No D1 binding under `database.env`; a hide or unhide when `database.env` isn't `SVARTZ_DB`. |

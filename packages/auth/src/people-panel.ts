@@ -3,25 +3,27 @@
  *
  * - `POST people/grant/` sets an account's, a role's or a group's grant: `actor-type`, `actor`, `permission`, `value`, and the
  *   object as `scope` and `path`, or whole as `object`.
- * - `POST people/role/` creates role `name`.
+ * - `POST people/role/` creates role `name`; `POST people/role/delete/` deletes the one created at `created` with its members, grants
+ *   and threshold, which the panel's `?delete=<name>` lists before it asks. Only an admin deletes a role someone earned.
  * - `POST people/member/` gives account `handle` role `role`; `POST people/member/remove/` takes it away.
  *
  * Each route answers 403 to a request from another origin, or from anyone without `auth:grants:write` on the vault,
  * whatever the panel showed them; then redirects back to the panel with `?status=<code>`.
  */
-import type { DashboardPanel, ServerContext } from "@svartz/core";
+import type { DashboardPanel, PluginPage, ServerContext } from "@svartz/core";
 import { GRANTS_READ, GRANTS_WRITE } from "./auth-permissions";
 import { dashboardPath } from "./dashboard";
-import { can, explain, isDeclared, mayOn, permissionCatalogue } from "./grants";
-import { groupExists, listGroups } from "./groups";
+import { counted, deletePage, grantLosses, handleList } from "./delete-page";
+import { can, explain, isDeclared, mayOn, permissionCatalogue, permissionName } from "./grants";
+import { grantsOf, groupExists, listGroups } from "./groups";
 import { typedHandle } from "./handle";
 import { chainOf, pickedObject, pickerFields } from "./objects";
-import { addMember, createRole, isRoleName, listGrants, listRoles, personByHandle, removeMember, roleExists, searchPeople, setGrant } from "./people";
+import { addMember, createRole, deleteRole, isRoleName, listGrants, listRoles, personByHandle, removeMember, roleExists, searchPeople, setGrant, type Role } from "./people";
 import { peoplePage, PEOPLE_TITLE, type Check, type PeopleStatus } from "./people-page";
 import { SITE } from "./permissions";
-import { wasPromoted } from "./reputation";
+import { listThresholds, wasPromoted } from "./reputation";
 import { ADMIN_ROLE, readAccount, readCurrentSession } from "./session";
-import { accountsDatabase } from "./store";
+import { accountsDatabase, type Database } from "./store";
 
 /** The panel's id below auth's, so it lives at `/-/dashboard/auth/people/`. */
 const PANEL = "people";
@@ -49,6 +51,24 @@ async function check(query: URLSearchParams, context: ServerContext, vaults: rea
   return { person, permission: declaration, object, answer: await explain(db, person, permission, chainOf(object)) };
 }
 
+/** The page that lists what goes with `role` and asks before deleting it. */
+async function askToDelete(db: Database, { name, createdAt, members }: Role, action: string, here: string): Promise<PluginPage> {
+  const [grants, thresholds] = await Promise.all([grantsOf(db, "role", name), listThresholds(db)]);
+  const threshold = thresholds.find(({ role }) => role === name);
+  return deletePage({
+    title: `Delete role ${name}?`,
+    losses: [
+      ...members.length > 0 ? [{ what: counted(members.length, "member", "members"), which: handleList(members.map(({ handle }) => handle)) }] : [],
+      ...threshold ? [{ what: "Reputation threshold", which: counted(threshold.score, "point", "points") }] : [],
+      ...grantLosses(grants, permissionName),
+    ],
+    action,
+    fields: { name, created: createdAt },
+    label: "Delete role",
+    cancel: `${here}#sv-dashboard-roles`,
+  });
+}
+
 /** Auth's People & permissions panel. */
 export function peoplePanel({ vaults, paths }: PeopleOptions): DashboardPanel {
   return {
@@ -63,16 +83,23 @@ export function peoplePanel({ vaults, paths }: PeopleOptions): DashboardPanel {
       const query = new URL(request.url).searchParams;
       const search = query.get("people")?.trim().replace(/^@/, "");
       const base = `${context.base}/people`;
-      const [canWrite, grants, roles, groups, people, checked] = await Promise.all([
+      const isAdmin = viewer?.roles.includes(ADMIN_ROLE) ?? false;
+      const [canWrite, canWriteSite, grants, roles, groups, people, checked] = await Promise.all([
         can(viewer, GRANTS_WRITE, { vault: context.vault.id }, context.env),
+        // A role is the whole site's, as whoever deletes one must be able to change grants there.
+        can(viewer, GRANTS_WRITE, {}, context.env),
         listGrants(db),
         listRoles(db),
         listGroups(db),
         search ? searchPeople(db, search).then((results) => ({ query: search, results })) : undefined,
         check(query, context, vaults(context)),
       ]);
+      const deletable = roles.filter(({ members }) => canWrite && canWriteSite && (isAdmin || !members.some(({ promoted }) => promoted))).map(({ name }) => name);
+      // A role already gone, or one this viewer can't delete, shows the panel as it is.
+      const role = roles.find(({ name }) => name === query.get("delete") && deletable.includes(name));
+      if (role) return askToDelete(db, role, `${base}/role/delete/`, panelPath(context));
       return peoplePage({
-        canWrite, isAdmin: viewer?.roles.includes(ADMIN_ROLE) ?? false,
+        canWrite, isAdmin, deletable,
         catalogue: permissionCatalogue(), grants, roles, groups: groups.map(({ name }) => name), people, check: checked, vaults: vaults(context), paths,
         query, here: panelPath(context),
         actions: { grant: `${base}/grant/`, createRole: `${base}/role/`, addMember: `${base}/member/`, removeMember: `${base}/member/remove/` },
@@ -92,7 +119,7 @@ function back(context: ServerContext, url: URL, status: PeopleStatus, fields: Re
   return new Response(null, { status: 303, headers: { location: `${target.pathname}${target.search}#sv-dashboard-${section}`, "cache-control": "no-store" } });
 }
 
-const ROUTE = /^\/people\/(grant|role|member|member\/remove)\/$/;
+const ROUTE = /^\/people\/(grant|role|role\/delete|member|member\/remove)\/$/;
 
 /**
  * Answer a `people/` route, or `undefined` when `path` (below `/_svartz/auth`) names none. `vaults` are the ids that
@@ -134,10 +161,10 @@ export async function peopleRoute(request: Request, path: string, context: Serve
     if (actorType === "role") {
       if (named === ADMIN_ROLE) return refuse("admin-role");
       if (!await roleExists(db, named)) return refuse("role-unknown");
-      await setGrant(db, actor, { actorType, actorId: named, actor: named, object, permission, value });
+      if (!await setGrant(db, actor, { actorType, actorId: named, actor: named, object, permission, value })) return refuse("role-unknown");
     } else if (actorType === "group") {
       if (!await groupExists(db, named)) return refuse("group-unknown");
-      await setGrant(db, actor, { actorType, actorId: named, actor: named, object, permission, value });
+      if (!await setGrant(db, actor, { actorType, actorId: named, actor: named, object, permission, value })) return refuse("group-unknown");
     } else {
       const person = await personByHandle(db, named);
       if (!person) return refuse("account-unknown");
@@ -148,13 +175,25 @@ export async function peopleRoute(request: Request, path: string, context: Serve
   }
 
   // Roles are site-wide: who holds one holds its grants everywhere, so only whoever may grant on the whole site
-  // creates roles or changes who is in them.
+  // creates or deletes roles, or changes who is in them.
   if (!await mayOn(db, session.account, GRANTS_WRITE, [SITE])) return failure(403, "forbidden", "You can't change roles here.");
 
   if (action === "role") {
     const name = field("name").toLowerCase();
     if (!isRoleName(name)) return back(context, url, "role-invalid", { name }, "roles");
     return back(context, url, await createRole(db, actor, name) === "created" ? "role-created" : "role-exists", { name }, "roles");
+  }
+
+  if (action === "role/delete") {
+    const name = field("name").toLowerCase();
+    if (name === ADMIN_ROLE) return failure(400, "admin_role", "The admin role is set in the site's config and can't be deleted.");
+    const to = (status: PeopleStatus) => back(context, url, status, { name }, "roles");
+    const createdAt = field("created");
+    if (await deleteRole(db, actor, { name, createdAt }, { earned: session.account.roles.includes(ADMIN_ROLE) })) return to("role-deleted");
+    const role = (await listRoles(db)).find((listed) => listed.name === name);
+    // The role the page listed is gone; another took its name since.
+    if (role && role.createdAt !== createdAt) return to("role-delete-replaced");
+    return to(role ? "role-delete-earned" : "role-delete-unknown");
   }
 
   const role = field("role");

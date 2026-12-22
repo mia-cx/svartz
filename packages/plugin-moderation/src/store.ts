@@ -177,13 +177,13 @@ export async function findReport(db: Database, vault: string, id: string): Promi
 
 /**
  * Up to `limit` of `vault`'s open reports, oldest first, as a queue is worked; or its closed ones, most recently closed
- * first. Answers how many there are in all, of each.
+ * first, after the first `skip` of them. Answers how many there are in all, of each.
  */
-export async function listReports(db: Database, vault: string, open: boolean, limit: number): Promise<{ reports: Report[]; open: number; closed: number }> {
+export async function listReports(db: Database, vault: string, open: boolean, limit: number, skip = 0): Promise<{ reports: Report[]; open: number; closed: number }> {
   const [rows, counts] = await db.batch([
     open
-      ? db.prepare(`SELECT ${COLUMNS} FROM moderation_reports WHERE vault = ? AND state = 'open' ORDER BY created_at, id LIMIT ?`).bind(vault, limit)
-      : db.prepare(`SELECT ${COLUMNS} FROM moderation_reports WHERE vault = ? AND state <> 'open' ORDER BY closed_at DESC, id LIMIT ?`).bind(vault, limit),
+      ? db.prepare(`SELECT ${COLUMNS} FROM moderation_reports WHERE vault = ? AND state = 'open' ORDER BY created_at, id LIMIT ? OFFSET ?`).bind(vault, limit, skip)
+      : db.prepare(`SELECT ${COLUMNS} FROM moderation_reports WHERE vault = ? AND state <> 'open' ORDER BY closed_at DESC, id LIMIT ? OFFSET ?`).bind(vault, limit, skip),
     db.prepare(`SELECT COALESCE(SUM(state = 'open'), 0) AS open, COALESCE(SUM(state <> 'open'), 0) AS closed FROM moderation_reports WHERE vault = ?`).bind(vault),
   ]);
   const count = counts!.results[0] as { open: number; closed: number };

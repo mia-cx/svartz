@@ -4,42 +4,52 @@
  * so only `submissions_edits` names an account here.
  */
 import type { ServerContext } from "@svartz/core";
-import { isDatabase, migrate, scopeOf } from "./mirror";
+import { isDatabase, MADE_BY_SITE, migrate, scopeOf, targetsContent } from "./mirror";
 import type { VaultRecords } from "./server";
 
 /** The edits a vault's site saved among those asked about, each with the id of the account that saved it, or `null`. */
 export interface SavedEdits {
-  /** Direct commits, by SHA. */
+  /** Commits, by SHA: direct commits, and the merge commits of submissions. */
   readonly commits: ReadonlyMap<string, string | null>;
-  /** Pull requests, by number: each one is this vault's submission, which `POST close/` takes. */
+  /** Pull requests, by number: each one is this vault's submission. */
   readonly pulls: ReadonlyMap<number, string | null>;
+  /**
+   * Those of `pulls` that `POST close/` takes, as far as the mirror knows: still open, into the content branch. The
+   * route asks GitHub again, since a delivery can be late or lost.
+   */
+  readonly closable: ReadonlySet<number>;
 }
 
 const OWNER_ACCOUNT = "account:";
 
 /**
  * Which of `commits` (SHAs) and `pulls` (numbers) the site saved for the vault `records` describes, and the account
- * behind each: whoever made the commit, or opened the pull request with its first save. `null` for a save by someone
- * without an account. In one query; none are saved when the binding is missing.
+ * behind each: whoever made the commit, or opened the pull request (the one a merge commit merged) with its first save.
+ * `null` for a save by someone without an account. In one D1 call; none are saved when the binding is missing.
  */
 export async function savedEdits(
-  env: ServerContext["env"], { database, repo, root }: VaultRecords, { commits = [], pulls = [] }: { commits?: readonly string[]; pulls?: readonly number[] },
+  env: ServerContext["env"], { database, repo, root, branch }: VaultRecords, { commits = [], pulls = [] }: { commits?: readonly string[]; pulls?: readonly number[] },
 ): Promise<SavedEdits> {
   const db = env[database];
-  const found = { commits: new Map<string, string | null>(), pulls: new Map<number, string | null>() };
+  const found = { commits: new Map<string, string | null>(), pulls: new Map<number, string | null>(), closable: new Set<number>() };
   if (!isDatabase(db) || commits.length + pulls.length === 0) return found;
   await migrate(db);
-  const { results } = await db.prepare(`SELECT kind, commit_sha, pull_number, owner FROM submissions_edits
-    WHERE scope = ?1 AND ((kind = 'commit' AND commit_sha IN (SELECT value FROM json_each(?2)))
-      OR (kind = 'pull-request' AND pull_number IN (SELECT value FROM json_each(?3))))
-    ORDER BY saved_at, id`)
-    .bind(scopeOf(repo, root), JSON.stringify(commits), JSON.stringify(pulls))
-    .all<{ kind: "commit" | "pull-request"; commit_sha: string | null; pull_number: number | null; owner: string | null }>();
-  for (const row of results) {
-    const account = row.owner?.startsWith(OWNER_ACCOUNT) ? row.owner.slice(OWNER_ACCOUNT.length) : null;
-    // The first save is the one that made the commit or opened the pull request.
-    if (row.kind === "commit" && !found.commits.has(row.commit_sha!)) found.commits.set(row.commit_sha!, account);
-    if (row.kind === "pull-request" && !found.pulls.has(row.pull_number!)) found.pulls.set(row.pull_number!, account);
+  const scope = scopeOf(repo, root);
+  const [made, opened] = await db.batch([
+    db.prepare(MADE_BY_SITE).bind(scope, JSON.stringify(commits)),
+    // A pull request the mirror hasn't heard of yet is one the site just opened.
+    db.prepare(`SELECT e.pull_number, e.owner,
+        p.number IS NULL OR (p.state = 'open' AND ${targetsContent("?3")}) AS closable
+      FROM submissions_edits e LEFT JOIN submissions_pulls p ON p.scope = e.scope AND p.number = e.pull_number
+      WHERE e.scope = ?1 AND e.kind = 'pull-request' AND e.pull_number IN (SELECT value FROM json_each(?2))
+      ORDER BY e.saved_at, e.id`).bind(scope, JSON.stringify(pulls), branch ?? null),
+  ]) as [{ results: { sha: string; owner: string | null }[] }, { results: { pull_number: number; owner: string | null; closable: number }[] }];
+  const accountOf = (owner: string | null) => (owner?.startsWith(OWNER_ACCOUNT) ? owner.slice(OWNER_ACCOUNT.length) : null);
+  // The first save is the one that made the commit or opened the pull request.
+  for (const { sha, owner } of made.results) if (!found.commits.has(sha)) found.commits.set(sha, accountOf(owner));
+  for (const { pull_number, owner, closable } of opened.results) {
+    if (!found.pulls.has(pull_number)) found.pulls.set(pull_number, accountOf(owner));
+    if (closable) found.closable.add(pull_number);
   }
   return found;
 }

@@ -14,9 +14,10 @@
  *   dashboard's My submissions panel too, whose `reply/` and `follow-up/` routes answer a submission's reviews
  *   (see `my-submissions.ts`), and the dashboard gets the Submissions review panel, whose `review/` routes comment,
  *   review and merge (`review.ts`), and the Recent edits panel (`recent-edits.ts`).
- * - `POST close/`, a form post with `number` and `returnTo`, closes submission `number` without merging it, for an
+ * - `POST close/`, a form post with `number`, `returnTo` and `goneTo`?, closes submission `number` without merging it, for an
  *   account holding `submissions:reviews:write` on every file it changes (as the review panel decides it), records it
- *   in auth's audit log, and redirects to `returnTo`. With `sync` only, and only a pull request the site recorded
+ *   in auth's audit log, and redirects to `returnTo`. A pull request since retargeted to another branch, or deleted,
+ *   goes to `goneTo` instead when the form names one. With `sync` only, and only a pull request the site recorded
  *   saving for this vault. It counts against the account's limit for reviews. The moderation
  *   plugin's Reports panel and the Submissions review panel post to it.
  *
@@ -196,11 +197,13 @@ export interface VaultRecords {
   readonly repo: string;
   /** {@link BuildData.vaultRoot}. */
   readonly root: string;
+  /** The configured content branch; the repository's default branch when unset. */
+  readonly branch?: string;
 }
 
 /**
- * Whether pull request `number` is a submission the site saved for the vault `records` describes: what that vault's
- * `POST close/` accepts. `false` when the binding is missing. The moderation plugin asks before it offers Close.
+ * Whether pull request `number` is a submission the site saved for the vault `records` describes. `false` when the
+ * binding is missing.
  */
 export async function isVaultSubmission(env: ServerContext["env"], { database, repo, root }: VaultRecords, number: number): Promise<boolean> {
   const db = env[database];
@@ -427,7 +430,8 @@ const submissions: ServerModuleFactory<ServerOptions, BuildData> = (options, dat
    * which takes `sync`. Vaults may share a repository, and a reviewer of one must not close another's; any other number
    * answers as one GitHub doesn't have. The reviewer must be able to review every file it changes now, as for any review
    * action, checked after the rate limit. The audit entry lands once GitHub confirms an open submission, before GitHub
-   * closes it.
+   * closes it. One of the vault's submissions that left the content branch after the form was shown goes to `goneTo`,
+   * where the form's page can say so.
    */
   async function close(request: Request, context: ServerContext): Promise<Response> {
     const url = new URL(request.url);
@@ -448,17 +452,26 @@ const submissions: ServerModuleFactory<ServerOptions, BuildData> = (options, dat
     if (!Number.isSafeInteger(number) || number < 1) throw invalid();
     if (!sync || !review || !await sync.saved(context, number)) throw noSubmission(options.repo, number);
     const home = publicPath(`${context.vault.mountPath}/`, context);
-    const returnTo = form.get("returnTo") ?? "";
-    const back = /^\/(?![/\\])/.test(returnTo) && new URL(returnTo, url.origin).origin === url.origin ? returnTo : home;
+    /** The form's field `name`, when it is a path on this site. */
+    const sitePath = (name: string) => {
+      const path = form.get(name) ?? "";
+      return /^\/(?![/\\])/.test(path) && new URL(path, url.origin).origin === url.origin ? path : undefined;
+    };
+    const redirect = (location: string) => new Response(null, { status: 303, headers: { location, "cache-control": "no-store" } });
     await guard.limit(`review:account:${account.id}`, context.env, "reviews");
-    await review.authorize(account, number, context).catch((error: unknown) => {
-      // Retargeted or gone, it answers as any number that names no submission of the vault.
-      throw error instanceof SubmissionError && error.code === "not_found" ? noSubmission(options.repo, number) : error;
-    });
-    await closeSubmission(await target(context), number, () => audit(context.env, {
-      actor: account, action: "submissions:submission:close", target: `submission:${number}`, detail: { repo: options.repo, vault: context.vault.id },
-    }));
-    return new Response(null, { status: 303, headers: { location: back, "cache-control": "no-store" } });
+    try {
+      await review.authorize(account, number, context);
+      await closeSubmission(await target(context), number, () => audit(context.env, {
+        actor: account, action: "submissions:submission:close", target: `submission:${number}`, detail: { repo: options.repo, vault: context.vault.id },
+      }));
+    } catch (error) {
+      if (!(error instanceof SubmissionError) || error.code !== "not_found") throw error;
+      const goneTo = sitePath("goneTo");
+      // Without a page to say so, it answers as any number that names no submission of the vault.
+      if (!goneTo) throw noSubmission(options.repo, number);
+      return redirect(goneTo);
+    }
+    return redirect(sitePath("returnTo") ?? home);
   }
 
   /** `route`, a path below the deployment base, with the deployment base. */
