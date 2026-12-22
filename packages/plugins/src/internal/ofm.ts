@@ -96,19 +96,19 @@ function markDate(line: string): string {
 }
 
 function transformCallouts(markdown: string): string {
-  /** The quote depth of the `timeline` callout the line is in, or 0 outside one. */
-  let timeline = 0;
+  /** The quote depths of the `timeline` callouts the line is in, the innermost last. */
+  const timelines: number[] = [];
   return markdown
     .split("\n")
     .map((line) => {
       const depth = quoteDepth(line);
-      if (depth < timeline) timeline = 0;
+      while (depth < (timelines.at(-1) ?? 0)) timelines.pop();
       const match = /^([ \t]*(?:>[ \t]*)+)\[!([^\]\s]+)\]([+-])?\s*(.*)\r?$/.exec(line);
-      if (!match) return timeline && depth === timeline ? markDate(line) : line;
+      if (!match) return depth === timelines.at(-1) ? markDate(line) : line;
 
       const [, quotePrefix = "> ", rawType = "note", fold, customTitle] = match;
       const type = normalizeCalloutType(rawType);
-      if (type === "timeline") timeline = depth;
+      if (type === "timeline") timelines.push(depth);
       const title = customTitle || titleCaseCalloutType(rawType);
       const foldState = fold === "+" ? "open" : fold === "-" ? "closed" : undefined;
       const foldAttribute = foldState ? ` data-callout-fold="${foldState}"` : "";

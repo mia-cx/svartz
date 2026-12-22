@@ -100,6 +100,12 @@ describe("renderPreview", () => {
     }
   });
 
+  it("goes on marking a timeline's dates after a callout nested in it", async () => {
+    const html = await render("> [!timeline]\n> - 2025-08-14 War\n>\n> > [!timeline]\n> > - 2025-08-15 Raid\n>\n> - 2025-08-20 Peace");
+
+    expect(html.match(/<time datetime="[^"]+"/g)).toEqual(['<time datetime="2025-08-14"', '<time datetime="2025-08-15"', '<time datetime="2025-08-20"']);
+  });
+
   it("renders callouts, highlights, GFM and anchored headings, without the frontmatter", async () => {
     const html = await render("---\ntitle: Guide\n---\n\n## Setup\n\n> [!warning]- Careful\n> Mind the ==gap==.\n\n| a |\n| - |\n| 1 |\n\n- [x] done\n");
 
