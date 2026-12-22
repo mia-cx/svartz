@@ -8,7 +8,10 @@ import type { Element } from "hast";
 import { visit } from "unist-util-visit";
 import { referencedAssets } from "./internal/asset-references";
 import { compileContent } from "./internal/compile-content";
+import { fileNestsTooDeeply, NestingError } from "./internal/nesting";
 import { renderMarkdownTree } from "./internal/render-markdown";
+
+export { NestingError } from "./internal/nesting";
 
 /** The stages that turn a parsed note into the Markdown the compiler reads, in pipeline order. */
 const CONTENT_STAGES = STAGE_NAMES.slice(STAGE_NAMES.indexOf("resolveLinks"), STAGE_NAMES.indexOf("transformEmbeds") + 1);
@@ -73,6 +76,7 @@ export async function compileNoteVersion(
     readonly moved?: ReadonlyMap<string, string>;
   },
 ): Promise<CompiledNoteVersion> {
+  if (fileNestsTooDeeply(version.markdown)) throw new NestingError();
   const plugins = ctx.plugins ?? [];
   const file: ProcessedFile = { path: version.path, slug: note.slug, extension: ".md", content: version.markdown };
   const parsing: PluginContext = { config: ctx.config, plugins, files: [file], artifacts: new Map(), meta: new Map(ctx.meta) };

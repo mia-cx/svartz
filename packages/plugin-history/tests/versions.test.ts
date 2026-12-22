@@ -443,6 +443,20 @@ describe("the version cache", () => {
     }
   });
 
+  // Proves an old version can't keep the site from being published, when nobody can edit it any more.
+  it("shows a version that is nested too deeply without its rendered page", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const repo = await repository();
+    for (const wording of ["One.", "<div>".repeat(2000), "Three."]) {
+      await repo.write("posts/hello.md", post(wording));
+      await repo.commit("Change the post");
+    }
+    const built = await build(repo.vault);
+    expect(built.cache).toEqual({ compiled: 3, reused: 0 });
+    expect(warn.mock.calls.flat().join()).toContain("without its rendered page: it is nested too deeply");
+    warn.mockRestore();
+  });
+
   // Proves the key of a cached version counts other notes' text whenever its links may read it, brackets in a path included.
   it.each([
     ["[[Other#Costs]]", true], ["[costs](Other.md#costs)", true], ["[costs](<Other (draft).md#Costs>)", true], ['<a href="Other.md#costs">costs</a>', true], ["![[Other]]", true],

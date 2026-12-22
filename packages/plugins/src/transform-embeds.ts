@@ -4,6 +4,7 @@ import { selfContained } from "./internal/agent-markdown";
 import { encodeAttachmentPath, renderAssetEmbed, urlSuffix } from "./internal/attachments";
 import { isNote, missingEmbed, targetFinder } from "./internal/embeds";
 import { embedScope } from "./internal/footnotes";
+import { DEEPEST, nestsTooDeeply } from "./internal/nesting";
 import { hiddenSlugs } from "./internal/routes";
 import { findLinkSpans, isOwnSection, replaceEmbeds, replaceHtmlNoteLinks, type PositionedLink } from "./internal/link-spans";
 import { sectionMarkdown } from "./internal/parse";
@@ -63,6 +64,9 @@ export const transformEmbeds = definePlugin(() => ({
       const hidden = hiddenSlugs(ctx.files);
       const noteBySlug = new Map(noteFiles.map((file) => [file.slug, file] as const));
 
+      /** How many embeds may hold each other. A link stands in for one below that. */
+      let embedLevels = DEEPEST;
+
       const expandEmbed = (
         sourceSlug: string,
         sourceGroup: string | undefined,
@@ -85,7 +89,7 @@ export const transformEmbeds = definePlugin(() => ({
         }
 
         const visitKey = `${targetSlug}#${section ?? ""}`;
-        if (seen.has(visitKey)) {
+        if (seen.has(visitKey) || seen.size > embedLevels) {
           return `<p><a href="${address}">${alias ?? targetSlug}</a></p>`;
         }
 
@@ -157,7 +161,6 @@ export const transformEmbeds = definePlugin(() => ({
       };
 
       for (const file of noteFiles) {
-        const hostTags = new Set(file.inlineTags ?? []);
         const written = file.content.toLowerCase();
         let embeds = 0;
         /** An embedded note's Markdown with labels that no other note on the page has, the page's own included. */
@@ -167,23 +170,36 @@ export const transformEmbeds = definePlugin(() => ({
           do embeds++; while (written.includes(`${embedScope(embeds)}:`));
           return selfContained(markdown, embedScope(embeds));
         };
-        file.content = replaceEmbeds(file.content, (_raw, inner) => {
-          const embed = find.embed(inner, file);
-          if (embed.asset) return embedAsset(file.slug, embed.asset, embed.alias);
-          if (!embed.note) return missingEmbed(embed);
+        let hasNotes = false;
+        const fill = () => {
+          const hostTags = new Set(file.inlineTags ?? []);
+          const content = replaceEmbeds(file.content, (_raw, inner) => {
+            const embed = find.embed(inner, file);
+            if (embed.asset) return embedAsset(file.slug, embed.asset, embed.alias);
+            if (!embed.note) return missingEmbed(embed);
 
-          return expandEmbed(
-            file.slug,
-            file.protection?.group,
-            embed.note,
-            embed.section,
-            embed.alias,
-            new Set([file.slug]),
-            hostTags,
-            scoped,
-          );
-        });
-        file.inlineTags = [...hostTags];
+            hasNotes = true;
+            return expandEmbed(
+              file.slug,
+              file.protection?.group,
+              embed.note,
+              embed.section,
+              embed.alias,
+              new Set([file.slug]),
+              hostTags,
+              scoped,
+            );
+          });
+          return { content, inlineTags: [...hostTags] };
+        };
+        embedLevels = DEEPEST;
+        let filled = fill();
+        if (hasNotes && nestsTooDeeply(filled.content)) {
+          console.warn(`[svartz:nesting] ${file.path} would be nested too deeply with the notes it embeds, so it links to them`);
+          embedLevels = 0;
+          filled = fill();
+        }
+        Object.assign(file, filled);
       }
     },
     options: { fatal: true },
