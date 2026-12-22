@@ -24,6 +24,8 @@ Give it the wiki's address, or any page on it. The importer shows the licence th
 | `--mapping <file>` | None. The articles and files to leave out. |
 | `--page <title>` | Every article. Import this one alone; repeat for more. |
 | `--no-history` | Every edit comes over as a commit. With this, only the current text comes over, as files, with or without a git repository. |
+| `--files <where>` | None: articles show their files from the wiki. `site` uploads them to the site's storage on Cloudflare, `local` to the one `svartz dev` uses. See [Bring the files](#bring-the-files). |
+| `--config <path>` | The `svartz.config` file in this folder or above it. Only used to find where files go. |
 | `--yes` | Off. Accept the licence without being asked. |
 
 ## What arrives
@@ -31,12 +33,12 @@ Give it the wiki's address, or any page on it. The importer shows the licence th
 - Headings, lists, tables, links, footnotes and images become Markdown. The wiki's main page becomes the vault's `index.md`.
 - Links between articles become wikilinks. A redirect becomes an alias of the article it leads to.
 - Categories become tags, except those the wiki hides.
-- Images, sound and video keep pointing at the source wiki.
+- Images, sound and video keep pointing at the source wiki, unless you [bring the files](#bring-the-files).
 - A gallery becomes a `[!gallery]` [[themes/wiki|callout]], with each caption as its image's alt text.
 - An infobox becomes its images and a table, where it sat in the article. Other templates keep what they showed.
 - A table that Markdown can't hold, such as one with merged cells, stays HTML. So does a table readers can fold.
 
-Two notes come with the articles. `Source licence` credits the wiki and is published with them. `Import report` is private and lists what needs a look: templates, missing files, errors, HTML tables, renamed articles and links to articles that didn't come over. The next import from the same wiki replaces its report. If you already have a note with either name, yours stays and the importer's gets a number.
+Two notes come with the articles, and a third with [their files](#bring-the-files). `Source licence` credits the wiki and is published with them. `Import report` is private and lists what needs a look: templates, missing files, errors, HTML tables, renamed articles and links to articles that didn't come over. The next import from the same wiki replaces its report. If you already have a note with one of these names, yours stays and the importer's gets a number.
 
 Each article's `imported-from` property links the edit it was imported from. A later import knows the note by it, even after you move or rename the file. When a note without that property already has an article's name, the article stays behind, the report lists it under Name taken, and the command exits with an error.
 
@@ -62,6 +64,31 @@ People can keep editing the old wiki until you move. Run the same command again 
 A note you changed in the vault is left alone, and every import lists it under Changed here, with how many newer edits the wiki has. So is one you deleted. Moving or renaming a note without changing its text doesn't count as a change. Don't move the vault folder itself until your last import: what came over is recorded for that folder. Another vault in the same repository gets its own copy of the history.
 
 When the wiki can't show an article's current text, none of its new edits come over, so an older text never looks like the current one. The next import tries again.
+
+## Bring the files
+
+Without `--files`, articles show their pictures from the old wiki, and lose them when it closes. Commits can't be changed later, so decide before the import you mean to keep.
+
+Files go to the storage of [`@svartz/plugin-media`](https://github.com/mia-cx/svartz/blob/main/docs/media.md), which a site on Cloudflare has once you set it up. The import finds the bucket and the database in your `svartz.config`, so there is nothing to name a second time.
+
+1. Set up the media plugin on the vault you import into, with a real `bucket_name` and `database_id` in its target, and commit that. Deploy the site once, so you know they work.
+2. Install Wrangler 4.164 or newer in the project, and run `npx wrangler login` with the account that owns the bucket.
+3. Try it on this computer, in a copy of the project: `npx svartz import wikiplace.live --files local`, then `npx svartz dev`.
+4. Run the real one in the project itself: `npx svartz import wikiplace.live --files site`.
+5. Push the commits.
+
+The import reads every edit first. Then it says how many files there are, how large they are together, which ones can't come over and why, and asks. It uploads nothing before you answer. While it runs, Wrangler has a temporary Worker of its own in your account that can reach that bucket and database, and nothing else of the site.
+
+- **What comes over.** Every file that an article shows or links to, in any edit: in the text, galleries, infoboxes, tables and links to a file's page. It's always the original, never a thumbnail. Each is uploaded once, however often it's used.
+- **What can't.** The storage takes PNG, JPEG, GIF, WebP and AVIF images, MP4 and WebM video, and PDFs, up to the largest size any role of your site may upload. Any other file keeps its address on the wiki, and the report lists it with the articles that show it. To take larger ones, raise the plugin's `limits` before the import.
+- **Several versions of a file.** An edit shows each file as it was on the day of the edit, or its first version when it was uploaded later. Someone who replaced a file on the wiki has a commit for it, on that day, in the articles that showed it.
+- **Held files** stay on the wiki under every name, and so does any other file with the same content. A file whose name has the name of something held in it isn't uploaded either. The report lists it.
+- **Credit.** A published note, `File credits`, names who uploaded each file, when, its page on the wiki, its licence if that page states one, and the articles that show it. Readers find it under **What links here** on those articles. Someone who uploaded without an account becomes `Anonymous`. Later imports only add lines to it, so your corrections stay.
+- **Importing again** uploads only what's new, and goes on where an interrupted import stopped. Files that the storage lacks are uploaded again, so after trying it with `local`, or with a new bucket, `--files site` brings everything. A file replaced on the wiki in the meantime becomes a commit in the notes you haven't changed.
+
+Files are stored as they are, so a photo keeps the place and camera it was taken with if it had them on the wiki.
+
+Articles you already imported without `--files` keep their addresses. To give them their files, start again in a new repository.
 
 ## Leave articles out
 
@@ -104,6 +131,6 @@ npx svartz import http://localhost:8080/api.php
 
 ## Limits
 
-- Only articles come over. Talk pages, user pages, files and templates stay on the wiki, and so do their edits.
+- Only articles come over, with their files if you ask. Talk pages, user pages, the pages of files and templates stay on the wiki, and so do their edits.
 - An edit the wiki can't show any more still credits its author, without what it changed. The report says how many there are.
 - Fandom only answers browsers, so a Fandom wiki can't be imported from its address.

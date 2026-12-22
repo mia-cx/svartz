@@ -20,3 +20,5 @@ await importWiki({
   accept: async ({ licence }) => licence.name.startsWith("CC BY"),
 });
 ```
+
+`files` takes a `FileStorage` to upload the articles' files to, such as `importStorage()` of `@svartz/plugin-media/server` gives. Without it, notes show them from the wiki.

@@ -29,3 +29,8 @@ alwaysApply: false
 - Change links in a finished note through its parsed Markdown (`replaceLinks`), never by pattern: code and prose can look like a link.
 - Escape `#tag`, `==`, `%%` and `$` in prose, since Svartz reads them as Obsidian syntax and MediaWiki doesn't.
 - Test against `tests/wiki.ts`. Never commit fixtures with IP addresses, and credit recorded article text in `tests/fixtures/README.md`.
+- Whether a file comes over is known only after every edit was read, so the converter never writes a file's address itself: it asks `fileAddress`, which holds a place (`FilePlaces.hold`), and `FileMove.fill` fills it in. Anything else that writes a file's address, a field included, goes through the same two.
+- Store a file before the commit that names it, and record it in that commit (`Imported-file`). The storage may still lack a recorded file, after a local trial or in a new bucket, so ask it (`settled`) rather than trust the commits.
+- An edit shows the version of a file from its own day, though MediaWiki renders old edits with today's files. A replaced file is a commit by its uploader, with the wiki's address in `Imported-from`.
+- A held file is held by its bytes too. Check the SHA-1 the wiki lists before downloading, and never put a held file's name, hash or credit anywhere but in the private report.
+- The importer runs on somebody's computer and reaches the site's storage only through the site's own config (`packages/cli/src/import-files.ts`). Rejected: a Wrangler config written by hand (a wrong binding name uploads into nothing), API tokens or S3 keys (secrets to copy, and D1 has no S3), and the upload route (it needs a browser session, and its hourly limit).
