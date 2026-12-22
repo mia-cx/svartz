@@ -1,6 +1,6 @@
 # `@svartz/import-mediawiki`
 
-Turns a MediaWiki wiki, such as one on Miraheze or wiki.gg, into a Svartz vault. `svartz import` runs it, from a project that has both installed:
+Turns a MediaWiki wiki, such as one on Miraheze or wiki.gg, into a Svartz vault, with every edit as a git commit by its author. `svartz import` runs it, from a project that has both installed:
 
 ```sh
 npx svartz import wikiplace.live --vault vault --mapping mapping.yaml
@@ -16,6 +16,7 @@ import { importWiki } from "@svartz/import-mediawiki";
 await importWiki({
   address: "wikiplace.live",
   vault: "vault",
+  history: true,
   accept: async ({ licence }) => licence.name.startsWith("CC BY"),
 });
 ```

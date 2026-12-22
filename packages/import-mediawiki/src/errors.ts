@@ -32,4 +32,9 @@ export class VaultWriteFailed extends Data.TaggedError("VaultWriteFailed")<{
   readonly message: string;
 }> {}
 
-export type ImportError = WikiNotFound | WikiRequestFailed | MappingInvalid | VaultWriteFailed;
+/** There's no git repository to put the history in, or it isn't ready for it. */
+export class RepositoryUnfit extends Data.TaggedError("RepositoryUnfit")<{
+  readonly message: string;
+}> {}
+
+export type ImportError = WikiNotFound | WikiRequestFailed | MappingInvalid | VaultWriteFailed | RepositoryUnfit;

@@ -18,6 +18,8 @@ interface FilledInfoboxes {
   readonly html: string;
   /** Whether the wiki refused to render the values, so `html` holds their wikitext. */
   readonly raw: boolean;
+  /** What that wikitext linked to and is held. */
+  readonly held: readonly string[];
 }
 
 const EXTENSION = "mw:Extension/infobox";
@@ -78,10 +80,23 @@ const textOf = (node: Element): string =>
     return `<${child.tagName}>${textOf(child)}</${child.tagName}>`;
   }).join("");
 
+/** Wikitext whose links to anything held are down to their labels. Tells `found` what each led to. */
+const withoutHeldLinks = (wikitext: string, heldTitle: (title: string) => string | undefined, found: (name: string) => void): string =>
+  wikitext.replace(/\[\[:?([^\]|]+)(?:\|([^\]]*))?\]\]/g, (link, target: string, label?: string) => {
+    const name = heldTitle(target.replace(/#.*$/, ""));
+    if (name === undefined) return link;
+    found(name);
+    return label?.split("|").at(-1) || "held article";
+  });
+
 const escapeHtml = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
-/** A filler that reads each infobox template's definition once. */
-export function infoboxFiller(wiki: Wiki) {
+/**
+ * A filler that reads each infobox template's definition once, and has the wiki render an article's infoboxes again only
+ * when an edit changed them.
+ */
+export function infoboxFiller(wiki: Wiki, heldTitle: (title: string) => string | undefined) {
+  const rendered = new Map<string, { readonly wikitext: string; readonly boxes: FilledInfoboxes }>();
   const definitions = new Map<string, string | undefined>();
 
   const templateDefinition = (title: string) =>
@@ -120,9 +135,17 @@ export function infoboxFiller(wiki: Wiki) {
 
       const write = (encode: (wikitext: string) => string) =>
         infoboxes.map(({ definition, parameters }) => infoboxWikitext(definition, parameters, encode)).join("\n");
-      return yield* renderWikitext(wiki, title, write((wikitext) => wikitext)).pipe(
-        Effect.map((rendered) => ({ html: rendered, raw: false })),
-        Effect.catchIf(isPageFailure, () => Effect.succeed({ html: write(escapeHtml), raw: true })),
+      const wikitext = write((value) => value);
+      const last = rendered.get(title);
+      if (last?.wikitext === wikitext) return last.boxes;
+      const filled = yield* renderWikitext(wiki, title, wikitext).pipe(
+        Effect.map((html) => ({ html, raw: false, held: [] as string[] })),
+        Effect.catchIf(isPageFailure, () => Effect.sync(() => {
+          const held: string[] = [];
+          return { html: write((value) => escapeHtml(withoutHeldLinks(value, heldTitle, (name) => held.push(name)))), raw: true, held };
+        })),
       );
+      rendered.set(title, { wikitext, boxes: filled });
+      return filled;
     });
 }

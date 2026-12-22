@@ -6,6 +6,7 @@ import { importWikiEffect, type ImportOptions, type ImportResult } from "./impor
 
 export type { Licence } from "./client";
 export { MappingInvalid, VaultWriteFailed, WikiNotFound, WikiRequestFailed, type ImportError } from "./errors";
+export type { HistoryCounts } from "./report";
 export { importWikiEffect, type ImportOffer, type ImportOptions, type ImportResult } from "./import";
 
 /**

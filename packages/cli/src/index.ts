@@ -873,9 +873,10 @@ function createProgram(): Command {
 
   program
     .command("import <wiki>")
-    .description("Import a MediaWiki wiki, such as one on Miraheze or wiki.gg, as a vault. Needs @svartz/import-mediawiki")
+    .description("Import a MediaWiki wiki, such as one on Miraheze or wiki.gg, as a vault with its history. Needs @svartz/import-mediawiki")
     .option("--vault <path>", "The folder to write to. Notes already in it stay as they are", "vault")
-    .option("--mapping <file>", "A YAML file with the articles to skip and to hold")
+    .option("--mapping <file>", "A YAML file with the articles to skip, and the articles and files to hold")
+    .option("--no-history", "Import only the current text, as files. Otherwise every edit becomes a commit in the vault's git repository")
     .option("--page <title>", "Import this article alone; repeat for more", repeat, [])
     .option("-y, --yes", "Accept the wiki's licence without being asked")
     .action(async (wiki: string, flags: ImportFlags) => {

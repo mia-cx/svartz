@@ -11,6 +11,8 @@ import {
   attribute, element, findElement, findElements, hasClass, isBlank, isBlankInfobox, isElement, isInfobox, parseBody, parseData, plainText, relations, roles, text,
   type TemplateData,
 } from "./html";
+import type { Refusal } from "./held";
+import { LEFT_OUT, replaceLinks } from "./links";
 import { BLOCK_SOURCE, FOOTNOTE, INLINE_SOURCE, writeMarkdown, type FootnoteText } from "./markdown";
 import type { Note, Plan } from "./plan";
 
@@ -28,6 +30,12 @@ export type FindingKind =
   | "wiki-error"
   | "unwritten-article"
   | "left-out-article"
+  /** A link in a gallery's caption, which can only be text. */
+  | "gallery-link"
+  /** A held article or file it linked to or showed. */
+  | "held"
+  /** An address on the wiki that may lead to something held, by the address. */
+  | "wiki-address"
   /** A table Markdown can't hold, kept as HTML. */
   | "html-table";
 
@@ -57,6 +65,10 @@ export interface ConvertContext {
   readonly note: Note;
   /** Categories the wiki hides from readers, which become no tags. */
   readonly hiddenCategories: ReadonlySet<string>;
+  /** Why an address can't stay, if it can't. */
+  readonly checkLink: (url: string) => Refusal | undefined;
+  /** Takes the addresses of people who edited without an account out of a name. */
+  readonly clean: (name: string) => string;
 }
 
 /** Marks a link to a category until {@link linkCategories} knows which tags have pages. */
@@ -89,11 +101,13 @@ const KNOWN_EXTENSIONS = new Set([
 ]);
 /** Sets the footnotes of filled infoboxes apart from the article's own. */
 const FILLED = "infobox:";
+const withAlt = (image: Element, alt: string): Element => ({ ...image, properties: { ...image.properties, alt } });
+
 /** Below this width an image is an icon: it keeps the size the wiki showed it at. */
 const ICON_WIDTH = 200;
 
 /** `Official events` → `official-events`, as Obsidian and Svartz spell a tag. */
-const categoryTag = (category: string): string =>
+export const categoryTag = (category: string): string =>
   category.toLowerCase().replace(/[^\p{L}\p{M}\p{N}_-]+/gu, "-").replace(/^-+|-+$/g, "");
 
 /** `url` as a whole address; one that is whole already stays as it was written. */
@@ -137,8 +151,16 @@ const isHidden = (node: Element) =>
   /(?:^|;)\s*display\s*:\s*none/i.test(attribute(node, "style") ?? "") || hasClass(node, "mw-editsection") || hasClass(node, "toc");
 const isImageLink = (node: Element) => node.tagName === "a" && (hasClass(node, "mw-file-description") || hasClass(node, "image"));
 
+/** Points links to tags without a page at their category on the wiki instead. A category that's gone there too keeps its link. */
+export function unlinkTags(markdown: string, wiki: Wiki, tags: ReadonlySet<string>, categories: ReadonlyMap<string, string>): string {
+  const gone = new Map([...categories].filter(([tag]) => !tags.has(tag))
+    .map(([tag, category]) => [encodeRoute(tag), articleAddress(wiki, `Category:${category}`)]));
+  // As `linkCategories` wrote it, wherever its note is.
+  return gone.size === 0 ? markdown : replaceLinks(markdown, (url) => gone.get(/^(?:\.\.\/)*tags\/(.+)\/$/.exec(url)?.[1] ?? ""));
+}
+
 /** Writes one article. A closure rather than a class: every step shares what the ones before it found out. */
-export function convertArticle(source: ArticleSource, { wiki, plan, note, hiddenCategories }: ConvertContext): ConvertedArticle {
+export function convertArticle(source: ArticleSource, { wiki, plan, note, hiddenCategories, checkLink, clean }: ConvertContext): ConvertedArticle {
   const base = wiki.articleUrl.replace("$1", "");
   /** A link's whole address. Parsoid writes one to a page of the wiki as `./Title`, wherever its articles live. */
   const linkUrl = (href: string) => absoluteUrl(href.replace(/^\.\/([^?#]*)/, (_link, title: string) =>
@@ -158,7 +180,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
       const href = linkUrl(attribute(node, "href") ?? "");
       const target = href && plan.find(articleTitle(href) ?? "");
       if (target && target.kind === "category" && !hiddenCategories.has(target.name)) {
-        const tag = categoryTag(target.name);
+        const tag = categoryTag(clean(target.name));
         if (tag) tags.add(tag);
       }
     }
@@ -203,7 +225,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     if (id === undefined || content === undefined) return undefined;
     // The same note in an infobox and in the text is one footnote. Notes that only read the same can cite other sources.
     const targets = findElements(content, (child) => child.tagName === "a" || isMedia(child))
-      .map((child) => linkUrl(attribute(child, "href") ?? attribute(child, "src") ?? ""));
+      .map((child) => (isMedia(child) ? mediaSource(child) : linkUrl(attribute(child, "href") ?? "")));
     const key = plainText(content) || targets.length > 0 ? JSON.stringify([plainText(content), targets]) : id;
     const known = labels.get(key);
     if (known !== undefined) return known;
@@ -247,6 +269,17 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     /** Nothing worth a link, such as a user page nobody made. */
     | { kind: "none" };
 
+  /** Whether an address has to go, since it leads to something held or may do. */
+  function isRefused(url: string): boolean {
+    const refusal = checkLink(url);
+    if (refusal === "unknown") found("wiki-address", url);
+    else if (refusal) found("held", refusal.held);
+    return refusal !== undefined;
+  }
+
+  /** Whether a link's label is itself such an address. */
+  const showsRefused = (node: Element) => /^\w+:\/\//.test(plainText(node)) && checkLink(plainText(node)) !== undefined;
+
   function destination(node: Element): Destination {
     const href = attribute(node, "href");
     const url = href === undefined ? undefined : linkUrl(href);
@@ -260,20 +293,23 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     if (href.startsWith("#")) return ownSection();
 
     const address = readAddress(url);
+    const target = address?.title ? plan.find(address.title) : undefined;
     const unwritten = hasClass(node, "new");
+    // The wiki's own link to an article that doesn't come over keeps its title and no address.
+    const isMissing = unwritten || (target?.kind === "unwritten" && !address!.hasQuery && relations(node).includes("mw:WikiLink"));
+    if (!isMissing && isRefused(url)) return { kind: "none" };
     // A query asks for something other than the article, such as its history. A red link's only asks to write it.
-    if (!address?.title || (address.hasQuery && !unwritten)) return { kind: "url", url };
-    const target = plan.find(address.title);
+    if (!target || (address!.hasQuery && !unwritten)) return { kind: "url", url };
     switch (target.kind) {
       case "note":
         if (target.note === note && id !== undefined) return ownSection();
         return { kind: "note", note: target.note, section: (id ?? target.section)?.replaceAll("_", " ") };
       case "left-out":
-        found("left-out-article", target.title);
-        return { kind: "unwritten", title: target.title };
+        found(target.held ? "held" : "left-out-article", target.title);
+        return target.held ? { kind: "none" } : { kind: "unwritten", title: target.title };
       case "unwritten":
         // A plain address may name anything the server has, so only the wiki's own links count.
-        if (!unwritten && !relations(node).includes("mw:WikiLink")) return { kind: "url", url };
+        if (!isMissing) return { kind: "url", url };
         // Only a red link says nobody wrote the article; any other names one this import doesn't bring over.
         found(unwritten ? "unwritten-article" : "left-out-article", target.title);
         return { kind: "unwritten", title: target.title };
@@ -301,6 +337,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
 
     const target = destination(node);
     const hasMedia = findElement(node, isMedia) !== undefined;
+    if (target.kind === "none" && showsRefused(node)) return [text(LEFT_OUT)];
     if (target.kind === "none" || isImageLink(node)) return convertAll(node.children);
     if (target.kind === "note" || target.kind === "unwritten") {
       if (hasMedia) return target.kind === "note" ? inlineHtml(node) : convertAll(node.children);
@@ -360,7 +397,8 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
       const properties: Properties = {};
       for (const name of KEPT_ATTRIBUTES) {
         const value = child.properties[name];
-        if (value !== undefined && value !== null) properties[name] = value;
+        if (value === undefined || value === null || (name === "src" && isRefused(String(value)))) continue;
+        properties[name] = value;
       }
       if (isMedia(child)) {
         const src = mediaSource(child);
@@ -370,6 +408,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
       if (child.tagName === "a") {
         if (isImageLink(child)) return inside(child);
         const target = destination(child);
+        if (target.kind === "none" && showsRefused(child)) return [text(LEFT_OUT)];
         if (target.kind === "none" || target.kind === "unwritten") return inside(child);
         const slug = target.kind === "note" && target.section ? `#${new GithubSlugger().slug(target.section)}` : "";
         const href = target.kind === "note" ? relativeAddress(note, target.note.route) + slug
@@ -407,9 +446,11 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     found("missing-file", (title || plainText(node) || "a file without a name").replaceAll("_", " ").replace(/^[^:]+:/, ""));
   }
 
+  /** Where an image, sound or video is; undefined when it's held. */
   function mediaSource(media: Element): string | undefined {
     const child = findElement(media, (candidate) => candidate.tagName === "source");
-    return absoluteUrl(attribute(media, "src") ?? (child && attribute(child, "src")) ?? "", base);
+    const src = absoluteUrl(attribute(media, "src") ?? (child && attribute(child, "src")) ?? "", base);
+    return src && !isRefused(src) ? src : undefined;
   }
 
   /** An image, sound or video, from the source wiki. `standsAlone` says it isn't part of a line of text. */
@@ -433,20 +474,21 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     const captionNode = findElement(node, (child) => child.tagName === "figcaption");
     const showsCaption = roles(node).some((role) => /^mw:File\/(?:Thumb|Frame)$/.test(role)) || !isFile(node);
     const caption = captionNode ? inlineContent(captionNode) : [];
+    const captionAlone = showsCaption && caption.length > 0 ? [element("p", {}, [element("em", {}, caption)])] : [];
     if (!file) {
       missingFile(node);
-      return showsCaption && caption.length > 0 ? [element("p", {}, [element("em", {}, caption)])] : [];
+      return captionAlone;
     }
     const image = media(file, true, showsCaption || !captionNode ? "" : plainText(captionNode));
     const custom = findElement(node, (child) => child.tagName === "a" && !isImageLink(child) && findElement(child, isMedia) !== undefined);
     const shown = custom ? link(custom) : image;
-    if (shown.length === 0) return [];
+    if (shown.length === 0) return captionAlone;
     return [element("p", {}, showsCaption && caption.length > 0
       ? [...shown, element("br", {}, []), element("em", {}, caption)]
       : shown)];
   }
 
-  /** A gallery callout: each image is a paragraph, with its caption under it and as its alt text. */
+  /** A gallery callout, which shows each image's alt text as its caption. Sound and video have theirs beside them. */
   function gallery(node: Element): ElementContent[] {
     const items = node.children.filter(isElement).filter((child) => child.tagName === "li");
     const titleNode = items.find((item) => hasClass(item, "gallerycaption"));
@@ -457,7 +499,13 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
       if (!file) missingFile(item);
       const label = caption.length > 0 ? captionText(caption) : "";
       const shown = file ? media({ ...file, properties: { ...file.properties, alt: label, width: ICON_WIDTH } }, true) : [];
-      const line = [...shown, ...(shown.length > 0 && caption.length > 0 ? [element("br", {}, [])] : []), ...caption];
+      const isImage = shown.length > 0 && file?.tagName === "img";
+      if (isImage && captionNode && findElement(captionNode, (child) => child.tagName === "a" && !findElement(child, isMedia))) {
+        found("gallery-link", label);
+      }
+      // The gallery reads a number, or two with an x between them, as the image's size. A word joiner makes it text.
+      if (isImage && /^\d+(?:x\d+)?$/.test(label)) shown[0] = withAlt(shown[0] as Element, `${label}\u2060`);
+      const line = isImage ? shown : [...shown, ...(shown.length > 0 && caption.length > 0 ? [element("br", {}, [])] : []), ...caption];
       return line.length > 0 ? [element("p", {}, line)] : [];
     });
     if (images.length === 0) return [];

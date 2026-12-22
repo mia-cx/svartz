@@ -55,6 +55,11 @@ const CASES: Record<string, { html: string; markdown: string }> = {
     html: `<p>A${reference("1")} b${reference("2")}</p>${references(["1", '<a href="https://a.example/">Statement</a>'], ["2", '<a href="https://b.example/">Statement</a>'])}`,
     markdown: "A[^1] b[^2]\n\n[^1]: [Statement](https://a.example/)\n\n[^2]: [Statement](https://b.example/)\n",
   },
+  "footnotes that only play different sounds stay apart": {
+    html: `<p>A${reference("1")} b${reference("2")}</p>${references(...["1", "2"].map((id): [string, string] =>
+      [id, `<span typeof="mw:File"><audio controls=""><source src="//files.example/${id}.ogg"></audio></span>`]))}`,
+    markdown: 'A[^1] b[^2]\n\n[^1]: <audio src="https://files.example/1.ogg" controls></audio>\n\n[^2]: <audio src="https://files.example/2.ogg" controls></audio>\n',
+  },
   "a footnote marked up as newer Parsoid does": {
     html: `<p>A${reference("1")}</p>${references(["1", "Why"]).replace('"reference-text"', '"mw-reference-text"')}`,
     markdown: "A[^1]\n\n[^1]: Why\n",
@@ -83,9 +88,13 @@ const CASES: Record<string, { html: string; markdown: string }> = {
     html: '<p><a href="./Target"><img src="//files.example/a.png" width="20" alt="A"></a></p>',
     markdown: '<a href="../target/"><img src="https://files.example/a.png" alt="A" width="20"></a>\n',
   },
-  "a gallery": {
+  "a gallery, whose captions are its images' alt text": {
     html: `<ul class="gallery" typeof="mw:Extension/gallery"><li class="gallerycaption">Views</li><li class="gallerybox"><div class="thumb"><span typeof="mw:File">${file("a.png", 120)}</span></div><div class="gallerytext"><b>One</b><br>first</div></li></ul>`,
-    markdown: "> [!gallery] Views\n>\n> ![One first](https://files.example/a.png)\\\n> **One**\\\n> first\n",
+    markdown: "> [!gallery] Views\n>\n> ![One first](https://files.example/a.png)\n",
+  },
+  "a gallery caption that's only a number, which would read as an image's size": {
+    html: `<ul class="gallery">${["2025", "300x200"].map((caption) => `<li class="gallerybox">${file("a.png", 120)}<div class="gallerytext">${caption}</div></li>`).join("")}</ul>`,
+    markdown: "> [!gallery]\n>\n> ![2025\u2060](https://files.example/a.png)\n>\n> ![300x200\u2060](https://files.example/a.png)\n",
   },
   "sound": {
     html: '<p><span typeof="mw:File"><span><audio controls=""><source src="//files.example/a.ogg"></audio></span></span></p>',

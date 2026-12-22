@@ -3,6 +3,7 @@
  * revision is read, and converts, the same way as the latest.
  */
 import { Duration, Effect, Schedule } from "effect";
+import { isAddressName } from "./credit";
 import { WikiNotFound, WikiRequestFailed } from "./errors";
 
 /** Names the software and nobody in particular. */
@@ -10,6 +11,7 @@ const USER_AGENT = "SvartzImport (MediaWiki importer)";
 /** Seconds of replication lag past which the wiki asks us to come back later. */
 const MAX_LAG = "5";
 const MAX_TRIES = 5;
+const SERVER_ERROR_RETRIES = 2;
 /** How long to wait when the wiki asks for a pause without naming one. */
 const DEFAULT_PAUSE_SECONDS = 5;
 /** A longer `Retry-After` fails the request instead of leaving the terminal silent. */
@@ -39,6 +41,8 @@ export interface Wiki {
   readonly api: string;
   /** An article's address, with `$1` where its title goes. */
   readonly articleUrl: string;
+  /** Its `index.php`, which shows any revision by number. */
+  readonly indexUrl: string;
   readonly mainPage: string;
   /** Whether titles start with a capital whatever a link writes, as they do on most wikis. */
   readonly capitalLinks: boolean;
@@ -50,7 +54,19 @@ export interface Wiki {
 export const articleAddress = (wiki: Wiki, title: string): string =>
   wiki.articleUrl.replace("$1", () => encodeURIComponent(title.replaceAll(" ", "_")).replaceAll("%3A", ":").replaceAll("%2F", "/"));
 
+/** Where readers find one revision. It says which page by number, which stays when the page gets another title. */
+export const revisionAddress = (wiki: Wiki, page: number, revision: number): string =>
+  `${wiki.indexUrl}?curid=${page}&oldid=${revision}`;
+
+/** The page and revision that {@link revisionAddress} names, or undefined for any other address. */
+export const readRevisionAddress = (wiki: Wiki, address: string): { page: number; revision: number } | undefined => {
+  const numbers = address.startsWith(`${wiki.indexUrl}?`) && /^curid=(\d+)&oldid=(\d+)$/.exec(address.slice(wiki.indexUrl.length + 1));
+  return numbers ? { page: Number(numbers[1]), revision: Number(numbers[2]) } : undefined;
+};
+
 export interface WikiPage {
+  /** Its number, which it keeps under any title. */
+  readonly id: number;
   readonly title: string;
   readonly revision: number;
   readonly empty: boolean;
@@ -70,13 +86,60 @@ export interface Redirect {
 export interface WikiContents {
   readonly pages: readonly WikiPage[];
   readonly redirects: readonly Redirect[];
+  /** Every category by name, with those the wiki hides from readers apart. */
+  readonly categories: readonly string[];
   readonly hiddenCategories: readonly string[];
 }
 
+/** One edit to a page. */
+export interface Revision {
+  readonly id: number;
+  readonly page: number;
+  /** The title its page has now. */
+  readonly title: string;
+  readonly at: Date;
+  readonly user: {
+    /** Undefined for someone without an account, or whose name the wiki hides. */
+    readonly name?: string;
+    readonly id: number;
+  };
+  /** Empty when the author gave none, or the wiki hides it. */
+  readonly summary: string;
+  /** Whether the wiki hides what the edit left on the page. */
+  readonly hidden: boolean;
+}
+
+export interface History {
+  /** Every edit, in the order they were made. */
+  readonly revisions: readonly Revision[];
+  /** The addresses of people who edited without an account, in lower case: only for taking them out of text. */
+  readonly addresses: ReadonlySet<string>;
+  /** What the wiki hides, of which edits. */
+  readonly hidden: readonly string[];
+}
+
+interface ApiRevision {
+  revid: number;
+  timestamp: string;
+  user?: string;
+  userid?: number;
+  userhidden?: boolean;
+  anon?: boolean;
+  temp?: boolean;
+  comment?: string;
+  commenthidden?: boolean;
+  sha1hidden?: boolean;
+  texthidden?: boolean;
+  suppressed?: boolean;
+}
+
 interface ApiPage {
+  pageid?: number;
   ns?: number;
   title: string;
   missing?: boolean;
+  /** The wiki has the file elsewhere, on a repository it shares. */
+  known?: boolean;
   invalid?: boolean;
   redirect?: boolean;
   length?: number;
@@ -84,6 +147,7 @@ interface ApiPage {
   contentmodel?: string;
   pageprops?: { displaytitle?: string };
   redirects?: { title: string }[];
+  revisions?: ApiRevision[];
 }
 
 interface ApiNamespace {
@@ -98,13 +162,14 @@ interface ApiAnswer {
   error?: { code: string; info: string };
   continue?: Record<string, string>;
   query?: {
-    general?: { sitename: string; server: string; articlepath: string; mainpage: string; case?: string };
+    general?: { sitename: string; server: string; articlepath: string; mainpage: string; case?: string; script?: string };
     rightsinfo?: { url?: string; text?: string };
     namespaces?: Record<string, ApiNamespace>;
     namespacealiases?: { id: number; alias: string }[];
     pages?: ApiPage[];
     redirects?: { from: string; to: string; tofragment?: string }[];
     normalized?: { from: string; to: string }[];
+    allrevisions?: { pageid: number; title: string; revisions: ApiRevision[] }[];
     allcategories?: { category: string; hidden?: boolean }[];
   };
 }
@@ -176,6 +241,11 @@ const request = (url: string, submission?: Submission) => {
     }),
   );
   return attempt.pipe(
+    // Some pages always fail, so this gives up soon.
+    Effect.retry({
+      while: (error) => !(error instanceof Busy) && (error.status ?? 0) >= 500,
+      schedule: Schedule.intersect(Schedule.exponential("200 millis"), Schedule.recurs(SERVER_ERROR_RETRIES)),
+    }),
     Effect.tapError((error) => error instanceof Busy && error.seconds <= MAX_PAUSE_SECONDS
       ? Effect.sleep(Duration.seconds(error.seconds))
       : Effect.void),
@@ -250,6 +320,7 @@ export const openWiki = (address: string): Effect.Effect<Wiki, WikiNotFound | Wi
       name: general.sitename,
       api,
       articleUrl: new URL(general.server, api).origin + general.articlepath,
+      indexUrl: new URL(general.script ?? new URL(api).pathname.replace(/api\.php$/, "index.php"), new URL(general.server, api)).href,
       mainPage: general.mainpage,
       capitalLinks: general.case !== "case-sensitive",
       licence: { name: query.rightsinfo?.text ?? "", url: query.rightsinfo?.url ?? "" },
@@ -273,16 +344,20 @@ function mergePages(answers: readonly ApiAnswer[]): ApiPage[] {
     pages.set(page.title, {
       ...known, ...page,
       redirects: [...(known?.redirects ?? []), ...(page.redirects ?? [])],
+      revisions: [...(known?.revisions ?? []), ...(page.revisions ?? [])],
     });
   }
   return [...pages.values()];
 }
 
+/** The namespaces of articles, as a parameter. Nothing else comes over, a user page that redirects to one included. */
+const articleNamespaces = (wiki: Wiki): string => wiki.namespaces.filter((namespace) => namespace.content).map(({ id }) => id).join("|");
+
 const PAGE_PROPERTIES = { action: "query", prop: "info|pageprops", ppprop: "displaytitle" };
 
 /**
  * The wiki's current articles, the redirects that lead to them, and its hidden categories. `only` narrows the articles
- * to those titles, and the redirects to the ones straight to them.
+ * to those titles, and the redirects to the ones that lead to them.
  */
 export const readContents = (wiki: Wiki, only: readonly string[] = []) =>
   Effect.gen(function* () {
@@ -290,14 +365,14 @@ export const readContents = (wiki: Wiki, only: readonly string[] = []) =>
     let redirectTitles: string[];
     if (only.length > 0) {
       const answers = yield* Effect.forEach(chunks(only, TITLES_PER_REQUEST), (titles) => callApiFully(wiki.api, {
-        ...PAGE_PROPERTIES, prop: "info|pageprops|redirects", rdlimit: "max", redirects: "1", titles: titles.join("|"),
+        ...PAGE_PROPERTIES, redirects: "1", titles: titles.join("|"),
       }));
       pages = mergePages(answers.flat());
       const missing = pages.filter((page) => page.missing || page.invalid).map((page) => page.title);
       if (missing.length > 0) {
         return yield* new WikiNotFound({ address: wiki.api, message: `${wiki.name} has no article named ${missing.join(", ")}.` });
       }
-      redirectTitles = pages.flatMap((page) => page.redirects ?? []).map((redirect) => redirect.title);
+      redirectTitles = (yield* readRedirectsTo(wiki, pages.map((page) => page.title), articleNamespaces(wiki))).map(({ from }) => from);
     } else {
       const listing = (redirects: "redirects" | "nonredirects") =>
         Effect.forEach(wiki.namespaces.filter((namespace) => namespace.content), ({ id }) => callApiFully(wiki.api, {
@@ -309,12 +384,13 @@ export const readContents = (wiki: Wiki, only: readonly string[] = []) =>
 
     const redirects = yield* Effect.forEach(chunks(redirectTitles, TITLES_PER_REQUEST), (titles) =>
       callApiFully(wiki.api, { action: "query", redirects: "1", titles: titles.join("|") }));
-    const categories = yield* callApiFully(wiki.api, {
+    const categories = (yield* callApiFully(wiki.api, {
       action: "query", list: "allcategories", acprop: "hidden", aclimit: "max",
-    });
+    })).flatMap((answer) => answer.query?.allcategories ?? []);
 
     const contents: WikiContents = {
       pages: pages.map((page) => ({
+        id: page.pageid ?? 0,
         title: page.title,
         revision: page.lastrevid ?? 0,
         empty: page.length === 0,
@@ -323,15 +399,67 @@ export const readContents = (wiki: Wiki, only: readonly string[] = []) =>
       })),
       redirects: redirects.flat().flatMap((answer) => answer.query?.redirects ?? [])
         .map(({ from, to, tofragment }) => ({ from, to, section: tofragment || undefined })),
-      hiddenCategories: categories.flatMap((answer) => answer.query?.allcategories ?? [])
-        .filter((category) => category.hidden).map(({ category }) => category),
+      categories: categories.map(({ category }) => category),
+      hiddenCategories: categories.filter(({ hidden }) => hidden).map(({ category }) => category),
     };
     return contents;
   });
 
+const REVISION_PROPERTIES = "ids|timestamp|user|userid|comment|sha1";
+
 /**
- * The article each title names, by the title as asked, in the spelling MediaWiki stores and after any redirects. A
- * title that names no article maps to undefined.
+ * Every edit to the wiki's articles and to the redirects among them, or only to `contents` for a partial import. Here
+ * is where the names of people without an account end: a {@link Revision} never carries one.
+ */
+export const readHistory = (wiki: Wiki, contents: WikiContents, partial: boolean) =>
+  Effect.gen(function* () {
+    let pages: { id: number; title: string; revisions: ApiRevision[] }[];
+    if (partial) {
+      const titles = [...contents.pages.map(({ title }) => title), ...contents.redirects.map(({ from }) => from)];
+      pages = (yield* Effect.forEach([...new Set(titles)], (title) => callApiFully(wiki.api, {
+        action: "query", prop: "revisions", titles: title, rvprop: REVISION_PROPERTIES, rvlimit: "max",
+      }))).flatMap((answers) => mergePages(answers)).map((page) => ({ id: page.pageid ?? 0, title: page.title, revisions: page.revisions ?? [] }));
+    } else {
+      pages = (yield* callApiFully(wiki.api, {
+        action: "query", list: "allrevisions", arvprop: REVISION_PROPERTIES, arvlimit: "max", arvdir: "newer",
+        arvnamespace: articleNamespaces(wiki),
+      })).flatMap((answer) => answer.query?.allrevisions ?? []).map(({ pageid, title, revisions }) => ({ id: pageid, title, revisions }));
+    }
+
+    const addresses = new Set<string>();
+    const hidden: string[] = [];
+    const revisions = pages.flatMap((page) => page.revisions.map((revision): Revision => {
+      const anonymous = revision.anon || revision.temp || (revision.user !== undefined && isAddressName(revision.user));
+      if (anonymous && revision.user !== undefined) addresses.add(revision.user.replace(/^.*>/, "").toLowerCase());
+      const isTextHidden = Boolean(revision.sha1hidden || revision.texthidden || revision.suppressed);
+      if (isTextHidden || revision.userhidden || revision.commenthidden) {
+        hidden.push([revision.revid, isTextHidden && "text", revision.userhidden && "user", revision.commenthidden && "comment"].filter(Boolean).join(" "));
+      }
+      return {
+        id: revision.revid, page: page.id, title: page.title, at: new Date(revision.timestamp),
+        user: { name: anonymous || revision.userhidden ? undefined : revision.user, id: revision.userid ?? 0 },
+        summary: revision.commenthidden ? "" : revision.comment ?? "",
+        hidden: isTextHidden,
+      };
+    }));
+    const history: History = { revisions: revisions.sort((a, b) => a.at.getTime() - b.at.getTime() || a.id - b.id), addresses, hidden: hidden.sort() };
+    return history;
+  });
+
+const FILE_NAMESPACE = 6;
+
+/** The page a title from the mapping names. */
+export interface NamedPage {
+  /** In the wiki's own spelling; without its namespace when it's a file. */
+  readonly title: string;
+  /** With its namespace, whatever it is. */
+  readonly fullTitle: string;
+  readonly isFile: boolean;
+}
+
+/**
+ * The article or file each title names, by the title as asked, in the spelling MediaWiki stores and after any redirects.
+ * A title that names neither maps to undefined.
  */
 export const resolveTitles = (wiki: Wiki, titles: readonly string[]) =>
   Effect.gen(function* () {
@@ -343,14 +471,43 @@ export const resolveTitles = (wiki: Wiki, titles: readonly string[]) =>
     const steps = new Map(answers.flatMap(({ query }) => [...query?.normalized ?? [], ...query?.redirects ?? []])
       .map(({ from, to }) => [from, to]));
     const articles = new Set(wiki.namespaces.filter((namespace) => namespace.content).map(({ id }) => id));
-    const existing = new Set(mergePages(answers)
-      .filter((page) => !page.missing && !page.invalid && articles.has(page.ns ?? 0)).map((page) => page.title));
+    const existing = new Map(mergePages(answers).filter((page) => (!page.missing || page.known) && !page.invalid)
+      .flatMap((page): [string, NamedPage][] => {
+        if (page.ns === FILE_NAMESPACE) return [[page.title, { title: page.title.replace(/^[^:]+:/, ""), fullTitle: page.title, isFile: true }]];
+        return articles.has(page.ns ?? 0) ? [[page.title, { title: page.title, fullTitle: page.title, isFile: false }]] : [];
+      }));
     return new Map(titles.map((asked) => {
       let title = asked.normalize("NFC");
       for (const seen = new Set<string>(); steps.has(title) && !seen.has(title); title = steps.get(title)!) seen.add(title);
-      return [asked, existing.has(title) ? title : undefined];
+      return [asked, existing.get(title)];
     }));
   });
+
+/** Every redirect that leads to one of `titles`, straight or through others, from anywhere on the wiki or only from `namespaces`. */
+export const readRedirectsTo = (wiki: Wiki, titles: readonly string[], namespaces?: string) =>
+  Effect.gen(function* () {
+    const ends = new Map(titles.map((title) => [title, title]));
+    for (let next = [...titles]; next.length > 0;) {
+      const pages = mergePages((yield* Effect.forEach(chunks(next, TITLES_PER_REQUEST), (some) => callApiFully(wiki.api, {
+        action: "query", prop: "redirects", rdlimit: "max", ...(namespaces !== undefined && { rdnamespace: namespaces }), titles: some.join("|"),
+      }))).flat());
+      next = [];
+      for (const page of pages) {
+        for (const { title } of page.redirects ?? []) {
+          if (ends.has(title)) continue;
+          ends.set(title, ends.get(page.title)!);
+          next.push(title);
+        }
+      }
+    }
+    return [...ends].filter(([from]) => !titles.includes(from)).map(([from, to]) => ({ from, to }));
+  });
+
+/** A file's name when `title` is in the file namespace, whatever the wiki calls it. */
+export const fileName = (wiki: Wiki, title: string): string | undefined => {
+  const namespace = wiki.namespaces.find(({ id }) => id === FILE_NAMESPACE);
+  return namespace && title.startsWith(`${namespace.name}:`) ? title.slice(namespace.name.length + 1) : undefined;
+};
 
 const restUrl = (wiki: Wiki, path: string) => `${wiki.api.replace(/api\.php$/, "rest.php")}/v1/${path}`;
 const titleInPath = (title: string) => encodeURIComponent(title.replaceAll(" ", "_"));
