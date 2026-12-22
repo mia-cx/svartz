@@ -91,6 +91,8 @@ The type's own page shows its body, as documentation for editors, above a table 
 - A password-protected note can't define a type, since public pages depend on it.
 - A `media` value is a web address. An attachment's file name works in `image`, or wherever another part of the vault already publishes the file.
 
+A plugin can add kinds of its own, such as a place on a map: see [[guides/add-field-kind|Add a field kind]].
+
 ### Records
 
 A `records` field holds a repeated group, such as an item's upgrades. Its `fields` define what each record has, with any kind except `records`:

@@ -30,6 +30,8 @@ getCompilerContributions(ctx).browserResources.set("example:styles", {
 
 Use `kind: "script"` for a browser module that exports `mount(pathname, options, context)` and can return a cleanup function. Keep contributions scoped to the build.
 
+For a new kind of field in the wiki theme's page types, see [[guides/add-field-kind|Add a field kind]].
+
 ## Add actions to every page
 
 First-party themes expose `[data-svartz-region="page-actions"]` in note headers and `[data-svartz-region="site-actions"]` in the navigation. In `mount`, add a labeled link or button as a direct child where the region exists. In cleanup, remove it and its listeners. Mount runs again after navigation or after locking or unlocking a note changes the page.

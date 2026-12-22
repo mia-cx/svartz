@@ -15,6 +15,7 @@ Set `contractVersion` to the plugin contract your release was written for, as a 
 | `reads` | Build input paths, relative to the vault or absolute, included in Git version cache checks. |
 | `server` | `{ module, options?, eager?, pages? }` for [[plugins/server-plugins\|server plugins]]. |
 | `permissions` | Declarations collected by [[plugins/auth\|auth]]: `slug`, `name`, `description`, optional `defaults` and `administrative`. |
+| `fieldKinds` | `{ kind, component }` file paths, each [[guides/add-field-kind\|a kind of field]] for the wiki theme's page types. |
 
 Permission slugs are `<plugin>:<feature>:<action>`, with `read`, `write`, or `delete` as the action. Defaults map `guest` and `signed-in` to `allow` or `deny`. Administrative permissions cannot come from ownership. A declaration does not enforce access; the handler checks it via `can()`.
 
@@ -31,7 +32,7 @@ Permission slugs are `<plugin>:<feature>:<action>`, with `read`, `write`, or `de
 
 ## Context and contributions
 
-A hook receives `config`, the resolved vault; `plugins`, the active normalized pipeline when available; `files`, processed files; `artifacts`, emitted output; `index`, the content index when built; `meta`, an arbitrary build-local map; and optional `compiler` state.
+A hook receives `config`, the resolved vault; `plugins`, the active normalized pipeline when available; `files`, processed files; `artifacts`, emitted output; `index`, the content index when built; `fieldKinds`, the kinds those plugins register; `meta`, an arbitrary build-local map; and optional `compiler` state.
 
 `getCompilerContributions(ctx)` initializes the contributions if needed. It exposes `remarkPlugins`, `rehypePlugins`, late `svxSourceTransforms`, `browserResources`, and `serverData`. Browser resources have `id`, `kind: "css" | "script" | "asset"`, `importId`, and optional JSON-serializable `options`. Scripts export `mount(pathname, options, context)` and can return a disposer. `context.base` is the deployment base; `pathname` already includes it. Pass the vault's mount as an option if the script needs to call a plugin route.
 
