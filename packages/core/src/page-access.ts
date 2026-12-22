@@ -14,8 +14,11 @@ const NO = new Set(["false", "no", "off", "0"]);
 const plain = (key: string): string => key.toLowerCase().replace(/[^a-z0-9]+/g, "");
 const DOCUMENTED: ReadonlyMap<string, AccessKey> = new Map(KEYS.map((key) => [plain(key), key]));
 
+/** The property `name` means, as documented, when it says who may see a page, however it is spelled. */
+export const accessKeyOf = (name: string): AccessKey | undefined => DOCUMENTED.get(plain(name));
+
 /** Whether a property called `name` says who may see a page, however it is spelled. */
-export const isAccessKey = (name: string): boolean => DOCUMENTED.has(plain(name));
+export const isAccessKey = (name: string): boolean => accessKeyOf(name) !== undefined;
 
 /** A yes or no as people write it, quoted or not. `undefined` when blank, `"unclear"` for anything else. */
 export function yesOrNo(value: unknown): boolean | "unclear" | undefined {
@@ -62,14 +65,14 @@ export function pageAccess(properties: Readonly<Record<string, unknown>> | undef
   const unclear: UnclearAccess[] = [];
   const groups: unknown[] = [];
   for (const [name, value] of Object.entries(properties ?? {})) {
-    const key = DOCUMENTED.get(plain(name));
+    const key = accessKeyOf(name);
     if (!key || value === undefined) continue;
     if (key === "password_group") {
       groups.push(value);
       continue;
     }
     const answer = yesOrNo(value);
-    if (name === publishedField && answer !== false) continue;
+    if (key === "publish" && name === publishedField && answer !== false) continue;
     if (answer === "unclear") unclear.push({ key, name, value });
     // `publish` is the one where a no keeps the page out.
     if (answer === "unclear" || answer === (key !== "publish")) said.add(key);
