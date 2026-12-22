@@ -51,7 +51,8 @@ On a site whose theme has [[themes/wiki#Page types|page types]], the editor show
 - Each kind of field has an input that fits it: a date, a list of options, a colour, or a search over the site's pages for a link. A `records` field adds and removes entries, each with fields of its own. A plugin's kind can [[guides/add-field-kind#The input|bring its own input]].
 - A new page gets only the fields people fill in. On an existing page, only the lines they change are rewritten. Comments, quotes and order stay.
 - A value the field can't read is marked with what to enter. A mistake someone makes holds the save back until it is fixed. One the page already had stays as it was and doesn't stand in the way.
-- The page's other frontmatter is below the form. **Source** shows the same text raw.
+- A required field holds the save back when it is blank on a new page or in a new entry, or when someone clears it. A gap the page already had doesn't.
+- The page's other frontmatter is below the form. **Source** shows the same text raw. The form leaves TOML frontmatter (`+++`) to Source.
 
 The form is part of **Rich text**, which is where the editor opens on such a site until someone picks another mode.
 
