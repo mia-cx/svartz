@@ -91,8 +91,10 @@ export function writeReport({ wiki, plan, date, written, existing, nameTaken, ch
       .flatMap(([name, notes]) => (name ? [`${escape(name)}, in ${articles(notes)}`] : notes.map(link))));
   }
 
-  const edits = history && ` They came with ${count(history.imported, "edit")} by ${count(history.authors, "person", "people")}` +
-    `${history.anonymous > 0 ? `, ${history.anonymous} of them made without an account` : ""}.` +
+  const people = history && count(history.authors, "person", "people");
+  const edits = history && (history.anonymous > 0
+    ? ` They came with ${count(history.imported, "edit")}: ${history.imported - history.anonymous} by ${people}, and ${history.anonymous} made without an account.`
+    : ` They came with ${count(history.imported, "edit")} by ${people}.`) +
     `${history.hidden > 0 ? ` The wiki hides ${count(history.hidden, "edit")}, which stayed there.` : ""}` +
     `${history.unread > 0 ? ` ${count(history.unread, "edit")} couldn't be read, so only the author is credited.` : ""}`;
   const summary = `${count(written.length, "article")} imported from [${escape(wiki.name)}](${articleAddress(wiki, wiki.mainPage)}) on ${date}.${edits ?? ""}`;

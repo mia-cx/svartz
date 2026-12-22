@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { mayHoldAddress, withoutAddresses } from "../src/credit";
 
-// Addresses reserved for documentation.
+// Addresses reserved for documentation, and two that nobody can have.
 it.each([
   ["By 203.0.113.7.", "By Anonymous."],
   ["[x](https://small.example/wiki/User:2001:DB8:0:0:0:0:0:7)", "[x](https://small.example/wiki/User:Anonymous)"],
@@ -9,9 +9,9 @@ it.each([
   ["2001:db8::7:0: hello, dead:2001:db8::7:0", "Anonymous: hello, Anonymous"],
   ["(2001:db8:0:0:0:0:203.0.113.7).", "(Anonymous)."],
   ["\\~2026-12345 and %7E2026-12345-67", "Anonymous and Anonymous"],
-  ["User talk:10.0.0.1, known 10.0.0.2", "User talk:Anonymous, known Anonymous"],
+  ["User talk:0.0.0.1, known 0.0.0.2", "User talk:Anonymous, known Anonymous"],
 ])("takes the address out of %s", (text, clean) => {
-  expect(withoutAddresses(text, new Set(["10.0.0.2"]))).toBe(clean);
+  expect(withoutAddresses(text, new Set(["0.0.0.2"]))).toBe(clean);
   expect(mayHoldAddress(text)).toBe(true);
 });
 
