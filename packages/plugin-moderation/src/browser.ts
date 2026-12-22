@@ -8,7 +8,7 @@
  *
  * A signed-out reader gets `@svartz/auth`'s sign-in dialog instead, and comes back to the page.
  */
-import { openSignIn } from "@svartz/auth/browser";
+import { keepPopovers, openSignIn } from "@svartz/auth/browser";
 import type { BrowserScriptContext } from "@svartz/core";
 import { parseMediaName } from "@svartz/plugins/media";
 import { PLUGIN_ID, REASON_MAX_LENGTH, TARGET_KINDS, type BrowserOptions, type ReportRequest, type TargetKind } from "./api";
@@ -183,9 +183,8 @@ function sent(dialog: HTMLDialogElement, prefix: string): void {
 }
 
 /**
- * Open the dialog for `choices`, or the sign-in dialog when nobody is signed in. Opening a modal hides every auto
- * popover, such as the comment card the opener sits in; they reopen, outermost first, when the dialog closes, and focus
- * goes back to the opener. Opens nothing once `live` says the mount that asked has been cleaned up.
+ * Open the dialog for `choices`, or the sign-in dialog when nobody is signed in. When it closes, a comment card the
+ * opener sits in opens again, and focus goes back to the opener. Opens nothing once `live` says the mount that asked has been cleaned up.
  */
 async function openReport(
   choices: readonly Choice[], opener: HTMLElement, endpoint: string, me: string, live: () => boolean,
@@ -204,14 +203,11 @@ async function openReport(
   }
   // A second click may have opened one meanwhile.
   if (showing()) return undefined;
-  const popovers: HTMLElement[] = [];
-  for (let node = opener.closest<HTMLElement>(":popover-open"); node; node = node.parentElement?.closest<HTMLElement>(":popover-open") ?? null) {
-    popovers.unshift(node);
-  }
+  const reopen = keepPopovers(opener);
   const dialog = render(choices, endpoint);
   dialog.addEventListener("close", () => {
     dialog.remove();
-    for (const popover of popovers) if (popover.isConnected && !popover.matches(":popover-open")) popover.showPopover();
+    reopen();
     if (opener.isConnected) opener.focus();
   }, { once: true });
   document.body.append(dialog);

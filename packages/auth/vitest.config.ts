@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { resolve } from "node:path";
 import { playwright } from "@vitest/browser-playwright";
 import type { Plugin } from "vite";
 import type { BrowserCommand } from "vitest/node";
@@ -66,7 +67,8 @@ export default defineConfig({
             enabled: true,
             provider: playwright(),
             headless: true,
-            instances: [{ browser: "chromium" }],
+            // The second one has no popovers, as Safari 16.
+            instances: [{ browser: "chromium" }, { browser: "chromium", name: "without-popovers", setupFiles: [resolve(import.meta.dirname, "tests/without-popovers.ts")] }],
             commands: { dashboardPage, signInAs },
           },
         },
