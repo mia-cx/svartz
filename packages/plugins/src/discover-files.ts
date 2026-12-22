@@ -91,7 +91,7 @@ export const discoverFiles = definePlugin(() => ({
           let content = isMarkdownFile(relPath)
             ? await readFile(fullPath, "utf-8")
             : "";
-          if (fileNestsTooDeeply(content)) {
+          if (extension !== ".svx" && fileNestsTooDeeply(content)) {
             tooDeep.add(relPath);
             content = propertiesOnly(content);
           }

@@ -460,7 +460,7 @@ describe("the version cache", () => {
   // Proves the key of a cached version counts other notes' text whenever its links may read it, brackets in a path included.
   it.each([
     ["[[Other#Costs]]", true], ["[costs](Other.md#costs)", true], ["[costs](<Other (draft).md#Costs>)", true], ['<a href="Other.md#costs">costs</a>', true], ["![[Other]]", true],
-    ["[[Other\\|#1]]", true], ["[costs](\n<Other.md#costs>)", true],
+    ["[[Other\\|#1]]", true], ["[costs](\n<Other.md#costs>)", true], ['<a href=\n"Other.md#costs">costs</a>', true],
     ["# Costs\n\n[[Other]] and [other](Other.md)", false], ["[[Other]] is part of #project.", false], ["[other](Other.md)\n\n#project", false], ["# Costs\n\nPlain text.", false],
   ])("knows whether %s may read another note", (markdown, reads) => {
     expect(mayReadNotes(markdown)).toBe(reads);

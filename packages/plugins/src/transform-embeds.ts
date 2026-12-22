@@ -194,7 +194,7 @@ export const transformEmbeds = definePlugin(() => ({
         };
         embedLevels = DEEPEST;
         let filled = fill();
-        if (hasNotes && nestsTooDeeply(filled.content)) {
+        if (hasNotes && file.extension !== ".svx" && nestsTooDeeply(filled.content)) {
           console.warn(`[svartz:nesting] ${file.path} would be nested too deeply with the notes it embeds, so it links to them`);
           embedLevels = 0;
           filled = fill();

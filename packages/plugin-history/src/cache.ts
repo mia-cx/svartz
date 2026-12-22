@@ -84,7 +84,7 @@ export function fileFingerprints(ctx: PluginContext): Map<string, FileFingerprin
 }
 
 /** A link with a `#section`, or what may be one: a wikilink, or from where a Markdown or HTML link's address starts to the end of the line. */
-const SECTION_LINK = /\[\[(?:(?!\[\[|\]\])[^#])*#|\]\(\s*(?!\s)(?:(?!\]\()[^\n#])*#|\shref\s*=(?:(?!\shref)[^\n#])*#/i;
+const SECTION_LINK = /\[\[(?:(?!\[\[|\]\])[^#])*#|\]\(\s*(?!\s)(?:(?!\]\()[^\n#])*#|\shref\s*=\s*(?!\s)(?:(?!\shref)[^\n#])*#/i;
 
 /**
  * Whether `markdown`'s compile may read another note's source: to embed it, as Obsidian's `![[…]]` and any `{{…}}` a

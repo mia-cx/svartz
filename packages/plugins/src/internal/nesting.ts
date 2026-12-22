@@ -2,6 +2,7 @@
 import type { RootContent } from "hast";
 import rehypeKatex from "rehype-katex";
 import remarkMath from "remark-math";
+import { maskHiddenComments } from "./asset-references";
 import remarkGfm from "./gfm";
 import { markdownProcessor } from "./markdown-processor";
 import { frontmatterBlock } from "./parse";
@@ -13,12 +14,15 @@ const processor = markdownProcessor([remarkGfm, remarkMath], [[rehypeKatex, { th
 
 const isOutOfStack = (error: unknown): boolean => error instanceof RangeError && /call stack/i.test(error.message);
 
-/** Whether the page that `body`, Markdown without properties, becomes has more levels than the build can take. */
+/**
+ * Whether the page that `body`, Markdown without properties, becomes has more levels than the build can take. Not for
+ * an `.svx` note: its components close themselves, and as HTML each would hold the next.
+ */
 export function nestsTooDeeply(body: string): boolean {
   // Each level takes a character, but a formula makes several of one.
   if (body.length < DEEPEST && !body.includes("$")) return false;
   try {
-    let level: RootContent[] = processor.runSync(processor.parse(body)).children;
+    let level: RootContent[] = processor.runSync(processor.parse(maskHiddenComments(body))).children;
     for (let depth = 0; level.length > 0; depth++) {
       if (depth > DEEPEST) return true;
       level = level.flatMap((node) => ("children" in node ? node.children : []));

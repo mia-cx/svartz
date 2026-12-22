@@ -59,9 +59,9 @@ it.each(Object.entries(DEEP))("leaves out a page with %s, and publishes the rest
   expect(warnings).toEqual([expect.stringMatching(/^\[svartz:nesting\] Deep\.md .*nested too deeply/)]);
 });
 
-it("leaves out an .svx page, and one that Roam's and ox-hugo's own steps would read first", async () => {
+it("leaves out a page that Roam's and ox-hugo's own steps would read first", async () => {
   const { ctx } = await publish(
-    { "index.md": "Home.", "Live.svx": `${"<div>".repeat(800)}${"</div>".repeat(800)}`, "Deep.md": DEEP["quote marks"] },
+    { "index.md": "Home.", "Deep.md": DEEP["quote marks"] },
     [oxHugoFlavoredMarkdown(), roamFlavoredMarkdown()],
   );
   expect(ctx.files.map(({ path }) => path)).toEqual(["index.md"]);
@@ -82,6 +82,17 @@ it("shows links in place of the embeds that would make a page too deep, and keep
   expect(content("index.md")).toContain("Home.");
   expect(content("Whole.md")).toContain('data-embed="half"');
   expect(warnings).toEqual([expect.stringMatching(/^\[svartz:nesting\] index\.md .*embeds/)]);
+});
+
+// Proves a page isn't lost for what nobody sees nested: components beside each other, and what a comment hides.
+it("publishes an .svx page with many components, and a page whose comment hides deep tags", async () => {
+  const { ctx } = await publish({
+    "Cards.svx": "<Card />\n".repeat(110), "Embeds.svx": `![[Hidden]]\n\n${"<Card />\n".repeat(110)}`,
+    "Hidden.md": `Shown.\n\n%%\n${"<div>".repeat(110)}\n%%`,
+  });
+  expect(ctx.files.map(({ path }) => path)).toEqual(["Cards.svx", "Embeds.svx", "Hidden.md"]);
+  expect(ctx.files[1]!.content).toContain('data-embed="hidden"');
+  expect(warnings).toEqual([]);
 });
 
 // Proves an ordinary page is never taken for one: this formula and list are deeper than any in a real note.

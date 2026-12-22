@@ -164,11 +164,12 @@ const WIKILINK_WORDS = /!?\[\[((?:(?!\[\[)[^\]|])*)(?:\|((?:(?!\[\[)[^\]])*))?\]
 export const stripMarkdownToText = (markdown: string): string =>
   // Whichever opens first holds the others, as a code example may show a comment.
   replaceSpans(markdown, markedSpans(markdown, ["```", "```"], ["<!--", "-->"], ["%%", "%%"]), () => " ")
-    .replace(/`[^`]+`/g, "")
-    // Outside code, a comment that nothing closes hides the rest of the page. A `>` in it doesn't end it, as it would a tag.
-    .replace(/^ {0,3}<!--[\s\S]*/m, " ")
-    .replace(/<[^<>]+>/g, " ")
+    // Before code, as a tag may hold a backtick. A `>` ends no comment.
+    .replace(/<(?!!--)[^<>]+>/g, " ")
     .replace(/^#{1,6}\s+.*$/gm, "")
+    .replace(/`[^`]+`/g, "")
+    // Outside code, a comment that nothing closes hides the rest of the page.
+    .replace(/^ {0,3}<!--[\s\S]*/m, " ")
     .replace(/(?<!\\)\[\^[^[\]\s]+\]:?/g, "")
     .replace(/!\[[^[\]]*\]\((?:(?!\]\()[^)])*\)/g, " ")
     .replace(/!?\[([^[\]]*)\]\((?:(?!\]\()[^)])*\)/g, "$1")
