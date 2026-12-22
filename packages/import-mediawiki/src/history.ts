@@ -20,8 +20,8 @@ import { wikiOrigin, writeLicence, type HistoryCounts, type LocalChange } from "
 import { CommitWriter, dropProgress, findProgress, finish, type FileChange, type JobName, type Repository } from "./repository";
 import { comparePages, readVault, type Vault } from "./vault";
 
-/** Part of what names an import's progress, with the mapping, what the wiki hides and how many addresses it knows: under more of any, it starts over. A new number keeps commits of another format from being gone on from. */
-const FORMAT = 5;
+/** Part of what names an import's progress, with the mapping, what the wiki hides and who edited it without an account: when any changes, it starts over. A new number keeps commits of another format from being gone on from. */
+const FORMAT = 6;
 
 export interface HistoryJob {
   readonly wiki: Wiki;
@@ -67,11 +67,10 @@ const requireNames = ({ wiki, repository, withoutKnown }: HistoryJob, imported: 
     message: `${what} has the address of somebody who edited the wiki without an account in its name. Rename ${withoutKnown(name)}, where ${ANONYMOUS} stands for the address${rest}`,
   });
   if (withoutKnown(repository.prefix) !== repository.prefix) return stop("The vault's folder, or one around it,", repository.prefix.replace(/\/$/, ""), ", and import again.");
-  const file = imported.files.find((name) => withoutKnown(name) !== name);
+  const [page, file] = [...imported.articles].find(([, name]) => withoutKnown(name) !== name) ?? [];
   if (file === undefined) return Effect.void;
-  const page = [...imported.articles].find(([, name]) => name === file)?.[0];
   return stop("An imported note", repository.prefix + file,
-    `${page === undefined ? "" : ` (it's ${wiki.indexUrl}?curid=${page})`}, commit that, and import again. The commits you have already keep the old name.`);
+    ` (it's ${wiki.indexUrl}?curid=${page}), commit that, and import again. The commits you have already keep the old name.`);
 };
 
 /**
@@ -82,7 +81,9 @@ export const importHistory = (job: HistoryJob) =>
   Effect.gen(function* () {
     const { wiki, contents, mapping, repository, history } = job;
     const digest = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
-    const name: JobName = { vault: digest(repository.prefix), job: digest(FORMAT, wiki.indexUrl, mapping, job.only, history.hidden, history.addresses.size) };
+    // The ids of these edits change with the people who made them, and say nothing about who they are.
+    const anonymous = history.revisions.filter(({ user }) => user.name === undefined).map(({ id }) => id).sort((a, b) => a - b);
+    const name: JobName = { vault: digest(repository.prefix), job: digest(FORMAT, wiki.indexUrl, mapping, job.only, history.hidden, anonymous) };
     const before = yield* readVault(repository, wiki, repository.head);
     yield* requireNames(job, before.imported);
     const progress = yield* findProgress(repository, name);
@@ -211,9 +212,8 @@ export const importHistory = (job: HistoryJob) =>
           verb = target ? `Redirect ${note.title} to ${target.title}` : `Redirect ${note.title}`;
         } else {
           findings.push(...content.findings.filter(({ kind }) => isLast || kind === "held" || kind === "wiki-address").map((finding) => ({ note, finding })));
-          changes.push(...book.setRedirect(note.wikiTitle, undefined), ...book.write(note, {
-            title: noteTitle(note), aliases: book.aliasesOf(note), tags: content.tags, from: address,
-            body: linkCategories(content.markdown, note, wiki, tags),
+          changes.push(...book.writeArticle(note, {
+            title: noteTitle(note), tags: content.tags, from: address, body: linkCategories(content.markdown, note, wiki, tags),
           }));
         }
 

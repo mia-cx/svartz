@@ -121,7 +121,8 @@ export function linkChecker({ wiki, held, find }: { wiki: Wiki; held: Held; find
   const isFile = (address: string, { pathname, search }: URL): boolean => {
     const path = decodeFully(pathname);
     if (SCRIPT_PATH.test(path) || namesWiki(path) || !FILE_VERSION.test(search) || held.isNamedIn(search)) return false;
-    // Where articles live at the root, uploads are among them.
+    // Only its own name counts for what's clearly an upload, and that was compared with the held files.
+    if (UPLOAD_PATH.test(path) && FILE_ENDING.test(path)) return true;
     if (address.startsWith(articles)) return UPLOAD_PATH.test(path) && !held.isNamedIn(path);
     return (UPLOAD_PATH.test(path) || FILE_ENDING.test(path)) && !isHeld(find(path.split("/").at(-1)!));
   };
