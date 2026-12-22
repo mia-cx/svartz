@@ -43,6 +43,8 @@ export interface Wiki {
   readonly articleUrl: string;
   /** Its `index.php`, which shows any revision by number. */
   readonly indexUrl: string;
+  /** The folders it keeps uploads in, its own and those of wikis it shares files with. */
+  readonly uploads: readonly string[];
   readonly mainPage: string;
   /** Whether titles start with a capital whatever a link writes, as they do on most wikis. */
   readonly capitalLinks: boolean;
@@ -165,6 +167,7 @@ interface ApiAnswer {
     general?: { sitename: string; server: string; articlepath: string; mainpage: string; case?: string; script?: string };
     rightsinfo?: { url?: string; text?: string };
     namespaces?: Record<string, ApiNamespace>;
+    repos?: { url?: string; thumbUrl?: string }[];
     namespacealiases?: { id: number; alias: string }[];
     pages?: ApiPage[];
     redirects?: { from: string; to: string; tofragment?: string }[];
@@ -312,7 +315,7 @@ export const openWiki = (address: string): Effect.Effect<Wiki, WikiNotFound | Wi
     }
 
     const { query } = yield* callApi(api, {
-      action: "query", meta: "siteinfo", siprop: "general|rightsinfo|namespaces|namespacealiases",
+      action: "query", meta: "siteinfo|filerepoinfo", siprop: "general|rightsinfo|namespaces|namespacealiases", friprop: "url|thumbUrl",
     });
     const general = query?.general;
     if (!general) return yield* new WikiNotFound({ address, message: `${api} doesn't say which wiki it is.` });
@@ -321,6 +324,7 @@ export const openWiki = (address: string): Effect.Effect<Wiki, WikiNotFound | Wi
       api,
       articleUrl: new URL(general.server, api).origin + general.articlepath,
       indexUrl: new URL(general.script ?? new URL(api).pathname.replace(/api\.php$/, "index.php"), new URL(general.server, api)).href,
+      uploads: (query.repos ?? []).flatMap(({ url, thumbUrl }) => [url, thumbUrl]).filter((folder) => folder !== undefined).map((folder) => new URL(folder, api).href),
       mainPage: general.mainpage,
       capitalLinks: general.case !== "case-sensitive",
       licence: { name: query.rightsinfo?.text ?? "", url: query.rightsinfo?.url ?? "" },
@@ -446,7 +450,7 @@ export const readHistory = (wiki: Wiki, contents: WikiContents, partial: boolean
     return history;
   });
 
-const FILE_NAMESPACE = 6;
+const FILE_NAMESPACE = 6, TEMPLATE_NAMESPACE = 10;
 
 /** The page a title from the mapping names. */
 export interface NamedPage {
@@ -457,11 +461,8 @@ export interface NamedPage {
   readonly isFile: boolean;
 }
 
-/**
- * The article or file each title names, by the title as asked, in the spelling MediaWiki stores and after any redirects.
- * A title that names neither maps to undefined.
- */
-export const resolveTitles = (wiki: Wiki, titles: readonly string[]) =>
+/** The page that exists under each title, by the title as asked and after any redirects. */
+const lookUp = (wiki: Wiki, titles: readonly string[]) =>
   Effect.gen(function* () {
     // The API reads `|` as the start of the next title.
     const askable = titles.filter((title) => !title.includes("|"));
@@ -470,17 +471,35 @@ export const resolveTitles = (wiki: Wiki, titles: readonly string[]) =>
     }))).flat();
     const steps = new Map(answers.flatMap(({ query }) => [...query?.normalized ?? [], ...query?.redirects ?? []])
       .map(({ from, to }) => [from, to]));
-    const articles = new Set(wiki.namespaces.filter((namespace) => namespace.content).map(({ id }) => id));
-    const existing = new Map(mergePages(answers).filter((page) => (!page.missing || page.known) && !page.invalid)
-      .flatMap((page): [string, NamedPage][] => {
-        if (page.ns === FILE_NAMESPACE) return [[page.title, { title: page.title.replace(/^[^:]+:/, ""), fullTitle: page.title, isFile: true }]];
-        return articles.has(page.ns ?? 0) ? [[page.title, { title: page.title, fullTitle: page.title, isFile: false }]] : [];
-      }));
+    const existing = new Map(mergePages(answers).filter((page) => (!page.missing || page.known) && !page.invalid).map((page) => [page.title, page]));
     return new Map(titles.map((asked) => {
       let title = asked.normalize("NFC");
       for (const seen = new Set<string>(); steps.has(title) && !seen.has(title); title = steps.get(title)!) seen.add(title);
       return [asked, existing.get(title)];
     }));
+  });
+
+/**
+ * The article or file each title names, by the title as asked, in the spelling MediaWiki stores and after any redirects.
+ * A title that names neither maps to undefined.
+ */
+export const resolveTitles = (wiki: Wiki, titles: readonly string[]) =>
+  lookUp(wiki, titles).pipe(Effect.map((pages) => {
+    const articles = new Set(wiki.namespaces.filter((namespace) => namespace.content).map(({ id }) => id));
+    return new Map([...pages].map(([asked, page]): [string, NamedPage | undefined] => {
+      if (page?.ns === FILE_NAMESPACE) return [asked, { title: page.title.replace(/^[^:]+:/, ""), fullTitle: page.title, isFile: true }];
+      return [asked, page && articles.has(page.ns ?? 0) ? { title: page.title, fullTitle: page.title, isFile: false } : undefined];
+    }));
+  }));
+
+/** Every title of a template, those of the redirects to it included; undefined when the wiki has no such template. */
+export const readTemplateTitles = (wiki: Wiki, name: string) =>
+  Effect.gen(function* () {
+    // MediaWiki knows this prefix in every language.
+    const asked = `Template:${name.replace(/^template:/i, "")}`;
+    const page = (yield* lookUp(wiki, [asked])).get(asked);
+    if (!page) return undefined;
+    return [page.title, ...(yield* readRedirectsTo(wiki, [page.title], String(TEMPLATE_NAMESPACE))).map(({ from }) => from)];
   });
 
 /** Every redirect that leads to one of `titles`, straight or through others, from anywhere on the wiki or only from `namespaces`. */
