@@ -1,7 +1,7 @@
 import { createVaultView, type Index, type IndexEntry, type ResolvedSiteConfig } from '@svartz/core';
 import type { ThemePageProps } from '@svartz/ui';
 import { createRawSnippet } from 'svelte';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import { expect, it } from 'vitest';
 import { composeThemes } from '../runtime.js';
@@ -100,6 +100,31 @@ it('puts site actions in the phone drawer', async () => {
 	await page.getByRole('button', { name: 'Open the explorer' }).click();
 	await expect.element(page.getByRole('button', { name: 'New page' })).toBeVisible();
 	await expect.element(page.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
+});
+
+// Proves the drawer opens where `checkVisibility` is missing, as in Safari 16, and that focus lands on a control the
+// reader sees: the filter when it shows, else the first link or button, past those a style hides.
+it('focuses the first control the open drawer shows, the filter when there is one, in browsers without `checkVisibility`', async () => {
+	await page.viewport(390, 844);
+	const { checkVisibility } = Element.prototype;
+	Reflect.deleteProperty(Element.prototype, 'checkVisibility');
+	try {
+		renderPage('plain');
+		document.querySelector('#explorer-panel')!.insertAdjacentHTML(
+			'afterbegin',
+			'<div style="display: none"><button>Unseen</button></div><a href="/first/">First</a><button style="visibility: hidden">Hidden</button><div id="filter"><input aria-label="Filter"></div>'
+		);
+		const menu = page.getByRole('button', { name: 'Open the explorer' });
+		await menu.click();
+		await expect.element(page.getByRole('textbox', { name: 'Filter' })).toHaveFocus();
+
+		document.querySelector<HTMLElement>('#filter')!.style.display = 'none';
+		await userEvent.keyboard('{Escape}');
+		await menu.click();
+		await expect.element(page.getByRole('link', { name: 'First' })).toHaveFocus();
+	} finally {
+		Element.prototype.checkVisibility = checkVisibility;
+	}
 });
 
 it('keeps site actions on list pages, which have no page actions', async () => {
