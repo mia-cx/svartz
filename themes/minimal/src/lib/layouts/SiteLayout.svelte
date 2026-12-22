@@ -115,6 +115,36 @@
 		document.querySelector<HTMLElement>(MENU)?.focus();
 	}
 
+	/** Closes the drawer and takes the focus to what `hash` names, such as a heading, or else to the page. */
+	async function closeOnto(hash: string) {
+		drawer = false;
+		// The page can't take focus until the drawer is gone.
+		await tick();
+		const target = document.getElementById(decodeURIComponent(hash.slice(1)));
+		// A heading can't take focus by itself. A link, such as a footnote's, can, and has to stay where Tab finds it.
+		if (target && target.tabIndex < 0) target.setAttribute('tabindex', '-1');
+		// `#top` is no element's.
+		(target ?? document.getElementById('content'))?.focus({ preventScroll: true });
+	}
+
+	/** A link to a heading of this page is no navigation, so nothing else closes the drawer. */
+	function onclick(event: MouseEvent) {
+		if (!drawer || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !(event.target instanceof Element)) return;
+		const link = event.target.closest<HTMLAnchorElement>(`${DRAWER} a[href*="#"]`);
+		// One that opens another tab leaves this one as it is.
+		if (!link || (link.target && link.target !== '_self')) return;
+		if (link.origin + link.pathname + link.search === location.origin + location.pathname + location.search) void closeOnto(link.hash);
+	}
+
+	/** Going back to another heading of this page. To another page, the router closes the drawer and moves the focus. */
+	let openedOn = '';
+	$effect(() => {
+		if (drawer) openedOn = location.pathname + location.search;
+	});
+	function onpopstate() {
+		if (drawer && openedOn === location.pathname + location.search) void closeOnto(location.hash);
+	}
+
 	const shell: ShellState = $derived({
 		...props,
 		homeHref: `${props.vault.routes.mountPath}/`,
@@ -231,7 +261,7 @@
 	{/if}
 {/snippet}
 
-<svelte:window {onkeydown} />
+<svelte:window {onkeydown} {onclick} {onpopstate} />
 
 <a class="sv-skip-link" href="#content">Skip to content</a>
 

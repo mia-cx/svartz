@@ -20,6 +20,7 @@ import type { BrowserScriptContext } from "@svartz/core";
 import { openSignIn, reputationBadge } from "@svartz/auth/browser";
 import { describe, locate, rangeOf, type Anchor, type Position } from "./anchor";
 import { COMMENT_MAX_LENGTH } from "./limits";
+import { moveTo, popoverOn, type Popover } from "./popover";
 import type { Agreement, Annotation } from "./store";
 
 export interface AttachOptions {
@@ -205,8 +206,7 @@ function card(comment: Comment, id: string, ...footer: HTMLElement[]): HTMLEleme
   const body = create("p", "sv-annotations-body", ...linkify(comment.body));
   const node = create("div", "sv-annotations-card", byline(comment), body, ...footer);
   node.id = id;
-  node.popover = "auto";
-  // Cards render in the top layer, outside the hidden layer, so each hides itself.
+  // Cards may render in the top layer, outside the hidden layer, so each hides itself.
   node.setAttribute("data-print-hide", "");
   node.setAttribute("role", "dialog");
   node.setAttribute("aria-label", `Comment by ${comment.author.name}`);
@@ -237,11 +237,10 @@ function orphan(comment: Comment, ...footer: HTMLElement[]): HTMLLIElement {
     ...footer);
 }
 
-function marker(comment: Comment, cardId: string): HTMLButtonElement {
+function marker(comment: Comment): HTMLButtonElement {
   const button = create("button", "sv-annotations-marker", commentIcon());
   button.type = "button";
   button.setAttribute("aria-label", `Comment by ${comment.author.name} on “${quote(comment.anchor.exact)}”`);
-  button.setAttribute("popovertarget", cardId);
   return button;
 }
 
@@ -277,12 +276,6 @@ function lastLine(range: Range): DOMRect | undefined {
   return rects.find(({ width }) => width > 0) ?? rects[0];
 }
 
-/** Put `node` at viewport point (`left`, `top`). Popovers live in the top layer, placed against the document, so they scroll with the page. */
-function moveTo(node: HTMLElement, left: number, top: number): void {
-  node.style.left = `${left + scrollX}px`;
-  node.style.top = `${top + scrollY}px`;
-}
-
 /**
  * Put an open card or composer beside `anchor` in the margin, or under it when the margin is too narrow. `anchor` is
  * a marker's box, or the margin edge along a passage.
@@ -296,11 +289,10 @@ function place(node: HTMLElement, anchor: DOMRect, gap = anchor.width / 4): void
   moveTo(node, left, beside ? anchor.top : anchor.bottom + gap);
 }
 
-function popover<Tag extends keyof HTMLElementTagNameMap>(tag: Tag, className: string, label: string, ...children: (Node | string)[]) {
+/** The toolbar or composer. Its popover gets no opener, so it stays when a card opens or the sign-in dialog takes over, and a stray click can't lose a draft. */
+function panel<Tag extends keyof HTMLElementTagNameMap>(tag: Tag, className: string, label: string, ...children: (Node | string)[]) {
   const node = create(tag, className, ...children);
-  // Manual: neither closes when a card opens or the sign-in dialog takes over, and a stray click can't lose a draft.
-  node.popover = "manual";
-  // Popovers render in the top layer, outside the hidden layer, so each hides itself.
+  // It may render in the top layer, outside the hidden layer, so it hides itself.
   node.setAttribute("data-print-hide", "");
   node.setAttribute("aria-label", label);
   return node;
@@ -361,6 +353,7 @@ export function attach(content: HTMLElement, options: AttachOptions | HostNoteOp
     readonly range: Range;
     readonly marker: HTMLButtonElement;
     readonly card: HTMLElement;
+    readonly cardPopover: Popover;
     readonly controls: Controls;
   }
   /** A comment whose passage is gone, as an entry in the lost list. */
@@ -380,8 +373,9 @@ export function attach(content: HTMLElement, options: AttachOptions | HostNoteOp
 
   const commentAction = create("button", "sv-annotations-action", commentIcon(), "Comment");
   commentAction.type = "button";
-  const toolbar = popover("div", "sv-annotations-toolbar", "Selected text", commentAction);
+  const toolbar = panel("div", "sv-annotations-toolbar", "Selected text", commentAction);
   toolbar.setAttribute("role", "toolbar");
+  const toolbarPopover = popoverOn(toolbar, { signal });
 
   const input = create("textarea", "sv-annotations-input");
   input.rows = 4;
@@ -397,8 +391,9 @@ export function attach(content: HTMLElement, options: AttachOptions | HostNoteOp
   cancel.type = "button";
   const submit = create("button", "sv-annotations-button sv-annotations-primary", "Post comment");
   submit.type = "submit";
-  const composer = popover("form", "sv-annotations-composer", "Comment", input, problem, create("div", "sv-annotations-actions", cancel, submit));
+  const composer = panel("form", "sv-annotations-composer", "Comment", input, problem, create("div", "sv-annotations-actions", cancel, submit));
   composer.setAttribute("role", "dialog");
+  const composerPopover = popoverOn(composer, { signal });
   // Says a delete went through, since the card it was pressed in goes with it.
   const status = create("p", "sv-annotations-status");
   status.setAttribute("role", "status");
@@ -433,7 +428,7 @@ export function attach(content: HTMLElement, options: AttachOptions | HostNoteOp
 
   const hideToolbar = () => {
     selected = undefined;
-    if (toolbar.matches(":popover-open")) toolbar.hidePopover();
+    toolbarPopover.hide();
   };
 
   let pointing = false;
@@ -447,8 +442,8 @@ export function attach(content: HTMLElement, options: AttachOptions | HostNoteOp
     const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : undefined;
     if (pointing || posting || !range || !content.contains(range.commonAncestorContainer) || !range.toString().trim()) return hideToolbar();
     selected = range.cloneRange();
-    if (!toolbar.matches(":popover-open")) {
-      toolbar.showPopover();
+    if (!toolbarPopover.isOpen()) {
+      toolbarPopover.show();
       tabToToolbar = true;
     }
     placeToolbar();
@@ -497,7 +492,7 @@ export function attach(content: HTMLElement, options: AttachOptions | HostNoteOp
     composer.setAttribute("aria-label", `Comment on “${quote(anchor.exact)}”`);
     input.value = body;
     problem.textContent = "";
-    if (!composer.matches(":popover-open")) composer.showPopover();
+    composerPopover.show();
     placeComposer();
     input.focus();
   };
@@ -507,7 +502,7 @@ export function attach(content: HTMLElement, options: AttachOptions | HostNoteOp
     composing = undefined;
     input.value = "";
     problem.textContent = "";
-    if (composer.matches(":popover-open")) composer.hidePopover();
+    composerPopover.hide();
   };
 
   commentAction.addEventListener("click", () => {
@@ -596,12 +591,12 @@ export function attach(content: HTMLElement, options: AttachOptions | HostNoteOp
     const origin = layer.getBoundingClientRect();
     const bounds = content.getBoundingClientRect();
     // Markers on the same line sit side by side, so each line's row is placed as one.
-    const rows = new Map<number, Array<{ marker: HTMLButtonElement; card: HTMLElement }>>();
-    for (const { range, marker: markerNode, card: cardNode } of placed) {
-      const line = firstLine(range);
+    const rows = new Map<number, Placed[]>();
+    for (const entry of placed) {
+      const line = firstLine(entry.range);
       if (!line) continue;
-      const top = Math.round(line.top + (line.height - markerNode.offsetWidth) / 2 - origin.top);
-      rows.set(top, [...rows.get(top) ?? [], { marker: markerNode, card: cardNode }]);
+      const top = Math.round(line.top + (line.height - entry.marker.offsetWidth) / 2 - origin.top);
+      rows.set(top, [...rows.get(top) ?? [], entry]);
     }
     for (const [top, row] of rows) {
       const size = row[0]!.marker.offsetWidth;
@@ -610,9 +605,9 @@ export function attach(content: HTMLElement, options: AttachOptions | HostNoteOp
       // marker clamping to the same edge and covering the ones before it.
       const end = document.documentElement.clientWidth - size - 2 - (row.length - 1) * step;
       const start = Math.min(bounds.right + size / 2, end);
-      for (const [index, { marker: markerNode, card: cardNode }] of row.entries()) {
+      for (const [index, { marker: markerNode, card: cardNode, cardPopover }] of row.entries()) {
         markerNode.style.translate = `${start + index * step - origin.left}px ${top}px`;
-        if (cardNode.matches(":popover-open")) place(cardNode, markerNode.getBoundingClientRect());
+        if (cardPopover.isOpen()) place(cardNode, markerNode.getBoundingClientRect());
       }
     }
     placeToolbar();
@@ -636,22 +631,26 @@ export function attach(content: HTMLElement, options: AttachOptions | HostNoteOp
     if (shown) return shown.marker;
     const range = rangeOf(content, position);
     const cardId = `${prefix}-${ids++}`;
-    const markerNode = marker(comment, cardId);
+    const markerNode = marker(comment);
     const controls = controlsFor(comment, cardId, () => unplace(entry));
     const cardNode = card(comment, cardId, ...controls.nodes);
-    cardNode.addEventListener("toggle", (event) => {
-      if ((event as ToggleEvent).newState === "open") {
-        place(cardNode, markerNode.getBoundingClientRect());
-        activate(range);
-      } else {
-        deactivate(range);
-        // Closing the card answers the question with "no", unless the delete is already on its way.
-        if (!controls.deleting) closeConfirm(controls);
-      }
-    }, { signal });
+    const cardPopover = popoverOn(cardNode, {
+      opener: markerNode,
+      onToggle(open) {
+        if (open) {
+          place(cardNode, markerNode.getBoundingClientRect());
+          activate(range);
+        } else {
+          deactivate(range);
+          // Closing the card answers the question with "no", unless the delete is already on its way.
+          if (!controls.deleting) closeConfirm(controls);
+        }
+      },
+      signal,
+    });
     // Looked up now, not held across a fetch: another element detaching meanwhile may have unregistered the shared one.
     highlightNamed(HIGHLIGHT)?.add(range);
-    const entry: Placed = { start: position.start, range, marker: markerNode, card: cardNode, controls };
+    const entry: Placed = { start: position.start, range, marker: markerNode, card: cardNode, cardPopover, controls };
     const next = placed.findIndex(({ start }) => start > position.start);
     if (next === -1) {
       layer.append(markerNode, cardNode);
@@ -843,7 +842,7 @@ export function attach(content: HTMLElement, options: AttachOptions | HostNoteOp
     const index = placed.indexOf(entry);
     placed.splice(index, 1);
     const focused = document.activeElement === entry.marker || entry.card.contains(document.activeElement);
-    if (entry.card.matches(":popover-open")) entry.card.hidePopover();
+    entry.cardPopover.hide();
     // Looked up now: the shared highlight may have been replaced since this comment was added.
     CSS.highlights?.get(HIGHLIGHT)?.delete(entry.range);
     deactivate(entry.range);
@@ -913,7 +912,7 @@ export function attach(content: HTMLElement, options: AttachOptions | HostNoteOp
       if (draft?.action !== "agree") return;
       const shown = [...placed, ...lost].find(({ controls }) => controls.id === draft.annotation);
       if (!shown) return;
-      if ("card" in shown) shown.card.showPopover();
+      if ("card" in shown) shown.cardPopover.show();
       else orphans.open = true;
       shown.controls.toggle.focus();
       void agree(shown.controls, true);

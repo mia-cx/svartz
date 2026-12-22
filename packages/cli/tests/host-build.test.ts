@@ -226,12 +226,6 @@ it("builds and serves two isolated vaults inside one existing host", async () =>
     expect(lockedHtml).toContain("Unlock note");
     expect(lockedHtml).not.toContain("HOST_PROTECTED_MARKER");
     const builtPort = await freePort();
-    const browserPort = await freePort();
-    const chromiumProcess = spawn(chromium.executablePath(), [
-      "--headless=new", "--no-sandbox", "--disable-dev-shm-usage",
-      `--remote-debugging-port=${browserPort}`,
-      `--user-data-dir=${path.join(root, "chromium-profile")}`,
-    ], { stdio: "ignore" });
     let built: ReturnType<typeof spawn> | undefined;
     try {
       built = spawn(process.execPath, [path.join(root, "build/index.js")], {
@@ -257,19 +251,9 @@ it("builds and serves two isolated vaults inside one existing host", async () =>
       const styles = await Promise.all(stylesheets.map(async (href) =>
         (await fetch(new URL(href, `http://127.0.0.1:${builtPort}`))).text()));
       expect(styles.some((css) => css.includes("host-public-tone"))).toBe(true);
-      let browser: Awaited<ReturnType<typeof chromium.connectOverCDP>> | undefined;
-      for (let attempt = 0; attempt < 50; attempt++) {
-        try {
-          browser = await chromium.connectOverCDP(`http://127.0.0.1:${browserPort}`);
-          break;
-        } catch {
-          if (chromiumProcess.exitCode !== null) throw new Error("Chromium exited before CDP was ready");
-          await sleep(100);
-        }
-      }
-      if (!browser) throw new Error("Chromium CDP did not become ready");
+      const browser = await chromium.launch();
       try {
-        const context = browser.contexts()[0]!;
+        const context = await browser.newContext();
         const page = await context.newPage();
         const browserErrors: string[] = [];
         const pageErrors: string[] = [];
@@ -359,8 +343,6 @@ it("builds and serves two isolated vaults inside one existing host", async () =>
         await browser.close();
       }
     } finally {
-      chromiumProcess.kill("SIGTERM");
-      if (chromiumProcess.exitCode === null) await once(chromiumProcess, "exit");
       built?.kill("SIGTERM");
       if (built?.exitCode === null) await once(built, "exit");
     }

@@ -114,6 +114,29 @@ describe('the pages of a list', () => {
 		expect(listProblems({ path: 'Gold.md', properties: { navboxes } }, readPageTypes(definitions(over)).types)).toEqual([]);
 	});
 
+	it('are read through the parent type, past those of a type that leaves the field out', () => {
+		// A conflict here names its sides in `belligerents` alone, and has no start.
+		const over = { conflict: { ...TYPES.conflict, fields: { ...(TYPES.conflict!.fields as object), participants: false, starts: false } } };
+		const pages = [
+			entry('Pixel day', { type: 'community-event', participants: ['[[Pact]]'], starts: '2026-02-01' }),
+			entry('Tide day', { type: 'community-event', participants: ['[[Pact]]'], starts: '2026-01-01' }),
+			// The page still fills in what its type left out, which no longer counts as a link.
+			entry('North war', { type: 'conflict', participants: ['[[Pact]]'], starts: '2026-01-15' }),
+			entry('South war', { type: 'conflict', belligerents: [{ communities: ['[[Pact]]'] }], starts: '2026-01-10' })
+		];
+		const events = (via: unknown) => [{ title: 'Events', from: 'community-event', via, sortBy: 'starts' }];
+		const shown = (via: unknown) => lists(entry('Pact', { navboxes: events(via) }), pages, over);
+		expect(shown('participants')).toEqual([['Events', [[undefined, ['Tide day', 'Pixel day']]]]]);
+		// Found through a field of its own, it goes last: the list can't tell when it started.
+		expect(shown(['participants', 'belligerents'])).toEqual([['Events', [[undefined, ['Tide day', 'Pixel day', 'South war']]]]]);
+
+		const { types, problems } = readPageTypes(definitions(over));
+		expect(problems).toEqual([]);
+		const mistakes = (navboxes: unknown) => listProblems({ path: 'Pact.md', properties: { navboxes } }, types).map(({ message }) => message);
+		expect(mistakes(events('participants'))).toEqual([]);
+		expect(mistakes([{ title: 'Wars', from: 'conflict', via: 'participants' }])).toEqual([expect.stringMatching(/`via` names "participants", which isn't a field of "conflict"/)]);
+	});
+
 	it('appear once, however many of its links and fields lead to the page', () => {
 		const navboxes = [{ title: 'Events', from: 'community-event', via: ['participants', 'belligerents'] }];
 		const war = entry('North war', { type: 'conflict', participants: ['[[Osu]]', '[[Osu|them]]'], belligerents: [{ communities: '[[Osu]]' }] });

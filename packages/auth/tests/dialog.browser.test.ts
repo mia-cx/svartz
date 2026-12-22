@@ -78,7 +78,7 @@ describe("the sign-in dialog", () => {
     expect(document.activeElement).toBe(trigger);
   });
 
-  it("reopens the popover its opener sat in, which the dialog hid, and hands focus back there", async () => {
+  it.skipIf(!("popover" in HTMLElement.prototype))("reopens the popover its opener sat in, which the dialog hid, and hands focus back there", async () => {
     const trigger = page({ endpoint: "/_svartz/auth", providers: [{ id: "github", label: "GitHub" }] });
     const card = document.createElement("div");
     card.popover = "auto";

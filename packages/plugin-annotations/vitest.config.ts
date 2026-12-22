@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { resolve } from "node:path";
 import { playwright } from "@vitest/browser-playwright";
 import type { Plugin } from "vite";
 import type { BrowserCommand } from "vitest/node";
@@ -97,7 +98,8 @@ export default defineConfig({
             enabled: true,
             provider: playwright(),
             headless: true,
-            instances: [{ browser: "chromium" }],
+            // The second one has no popovers, as Safari 16. It waits for the first, since they share the database.
+            instances: [{ browser: "chromium" }, { browser: "chromium", name: "without-popovers", setupFiles: [resolve(import.meta.dirname, "../auth/tests/without-popovers.ts")], sequence: { groupOrder: 1 } }],
             // A desktop wide enough for comment cards in the margin beside a 42rem measure.
             viewport: { width: 1440, height: 900 },
             commands: { seedComments, signIn },
