@@ -81,6 +81,17 @@ const vault = () => [
 ];
 
 describe("index.markdown", () => {
+  it("links notes from an HTML table as it does from Markdown", () => {
+    const link = (href: string) => `<td><a href="${href}">x</a></td>`;
+    const entry = index([
+      file("Paris.md", "Root"), file("places/Paris.md", "Beside"), file("100% map.md", "M"),
+      file("places/table.md", `> <table><tr>${["Paris.md#Early life", "./Paris.md", "100% map.md", "Missing.md"].map(link).join("")}</tr></table>\n\n\`${link("Paris.md")}\``),
+    ], true).get("places/table")!;
+    expect(entry.markdown).toBe(
+      `> <table><tr>${["/blog/paris/#early-life", "/blog/places/paris/", "/blog/100-percent-map/", "Missing.md"].map(link).join("")}</tr></table>\n\n\`${link("Paris.md")}\``,
+    );
+  });
+
   it("gives each entry its body with links to pages and attachments", () => {
     const entry = index(vault(), true).get("crunch-time")!;
     expect(entry.markdown).toBe([

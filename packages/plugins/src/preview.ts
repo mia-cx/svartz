@@ -13,9 +13,9 @@ import { toHtml } from "hast-util-to-html";
 import { visit } from "unist-util-visit";
 import { attachmentResolver, encodeAttachmentPath, renderAssetEmbed, splitEmbedInner, urlSuffix } from "./internal/attachments";
 import remarkGfm from "./internal/gfm";
-import { findLinkSpans, mediaEmbeds, replaceEmbeds, type PositionedLink } from "./internal/link-spans";
+import { findLinkSpans, mediaEmbeds, replaceEmbeds, replaceHtmlNoteLinks, type PositionedLink } from "./internal/link-spans";
 import { markdownProcessor } from "./internal/markdown-processor";
-import { buildSlugMap, resolveLink } from "./internal/resolve";
+import { buildSlugMap, resolveLink, type NoteLink } from "./internal/resolve";
 import { extractFrontmatter } from "./internal/parse";
 import { pathRoute, routeHref } from "./internal/routes";
 import { transformMarkdown } from "./internal/ofm";
@@ -83,7 +83,7 @@ function prepare(
   const slugMap = buildSlugMap(from.sources);
   const slugs = notes.map((note) => note.slug);
   const hrefs = new Map(notes.map((note) => [note.slug, note.href]));
-  const resolve = (link: Pick<PositionedLink, "target" | "type">) =>
+  const resolve = (link: Pick<NoteLink, "target" | "type">) =>
     resolveLink({ raw: "", ...link }, slugMap, slugs, linkResolution, from.slug, from.sources);
   const url = (slug: string, section?: string) => {
     const href = `${base}${hrefs.get(slug)}${section ? `#${new GithubSlugger().slug(section)}` : ""}`;
@@ -93,7 +93,10 @@ function prepare(
 
   // core:parse-frontmatter, then core:resolve-links: attachments and published notes link, other wikilinks show
   // unresolved. Markdown links to attachments resolve with the page's other URLs, in renderPreview.
-  const body = mediaEmbeds(markdown.replace(FRONTMATTER, ""));
+  const body = replaceHtmlNoteLinks(mediaEmbeds(markdown.replace(FRONTMATTER, "")), ({ target, section }) => {
+    const slug = resolve({ target, type: "html" });
+    return slug === null || slug === NEW_NOTE ? undefined : url(slug, section);
+  });
   const linked = findLinkSpans(body).reduceRight((content, link) => {
     const label = escapeHtml(link.label ?? link.target);
     const asset = link.type === "wikilink" ? attachment(link.section ? `${link.target}#${link.section}` : link.target)?.href : undefined;
