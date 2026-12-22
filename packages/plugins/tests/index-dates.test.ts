@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { DateSource, PluginContext, ResolvedConfig } from "@svartz/core";
 import { indexContent } from "../src/index-content";
 import { transformLatex } from "../src/transform-latex";
@@ -49,6 +49,22 @@ it("indexes the custom publication date when published_at is blank", () => {
   Object.assign(ctx.files[0]!.frontmatter!, { published_at: "", go_live: "2031-03-04T00:00:00Z" });
   indexContent().indexContent!.run(ctx);
   expect(ctx.index?.entries[0]?.publishedAt?.toISOString()).toBe("2031-03-04T00:00:00.000Z");
+});
+
+// Proves an impossible date never dates a note, whichever way YAML allows it to be written, and that the build says
+// where it is without quoting it: build logs may be public.
+it.each(["2026-02-30", "2026-2-30 10:00:00"])("passes over the impossible date %s, and names the note and the field", (date) => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const ctx = context(["frontmatter", "git"]);
+  Object.assign(ctx.files[0]!.frontmatter!, { created_at: date, published_at: date, released: date });
+  indexContent().indexContent!.run(ctx);
+  const warnings = warn.mock.calls.map(([message]) => message);
+  warn.mockRestore();
+
+  expect(ctx.index?.entries[0]?.createdAt.toISOString()).toBe("2021-01-01T00:00:00.000Z");
+  expect(ctx.index?.entries[0]?.publishedAt).toBeUndefined();
+  expect(warnings).toEqual(["created_at", "published_at"].map((field) =>
+    `[svartz:index] note.md: field "${field}" names a day the calendar doesn't have, so it gives the note no date`));
 });
 
 it("indexes math source without KaTeX markup", () => {

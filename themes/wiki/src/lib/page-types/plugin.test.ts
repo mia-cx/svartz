@@ -67,6 +67,15 @@ it('warns with the page and field for each mistake, and still builds', async () 
 	expect(index.entries).toHaveLength(3);
 });
 
+it('keeps an impossible date as its author wrote it, and names the page and the field', async () => {
+	const { index, warnings } = await build([
+		note('types/Book.md', 'defines: book\nfields:\n  released: { kind: date }'),
+		note('Lanterns.md', 'type: book\nreleased: 2026-02-30')
+	]);
+	expect(warnings).toEqual(['[svartz:theme-wiki] Lanterns.md: field "released" expected a date such as 2026-08-01, got "2026-02-30"']);
+	expect(index.entries.find(({ slug }) => slug === 'lanterns')!.properties.released).toBe('2026-02-30');
+});
+
 it('builds a typed page whose image is missing', async () => {
 	const { index, warnings } = await build([placeType(), note('places/Vessa.md', 'type: place\nimage: vessa.png')]);
 	expect(warnings).toEqual([expect.stringMatching(/places\/Vessa\.md: field "image" names the file "vessa\.png", which isn't published/)]);

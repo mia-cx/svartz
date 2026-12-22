@@ -3,7 +3,7 @@
  * Kept Effect-free for plugin authors.
  */
 
-import GithubSlugger from "github-slugger";
+import GithubSlugger, { slug } from "github-slugger";
 import yaml from "js-yaml";
 import type { TocEntry } from "@svartz/core";
 import { toString } from "mdast-util-to-string";
@@ -11,7 +11,10 @@ import remarkParse from "remark-parse";
 import { parse as parseToml } from "smol-toml";
 import { unified } from "unified";
 import { SKIP, visit } from "unist-util-visit";
+import { splitAlias } from "./attachments";
+import { hasImpossibleDay } from "./calendar";
 import remarkGfm from "./gfm";
+import { replaceEmbeds } from "./link-spans";
 
 const FRONTMATTER_OPEN_REGEX = /^(---|\+\+\+)\s*\r?\n/;
 const FRONTMATTER_BLOCK_REGEX = /^(---|\+\+\+)\s*\r?\n([\s\S]*?)\r?\n\1\s*(?:\r?\n|$)/;
@@ -22,6 +25,26 @@ const markdownParser = unified().use(remarkParse);
 const gfmParser = unified().use(remarkParse).use(remarkGfm);
 
 export { extractRawLinks, findLinkSpans, findRawLinkSpans, findWikilinkSpans, type PositionedLink } from "./link-spans";
+
+const TIMESTAMP = "tag:yaml.org,2002:timestamp";
+/** js-yaml's own type for dates. Its typings leave out the list that holds it. */
+const timestamp = (yaml.DEFAULT_SAFE_SCHEMA as unknown as {
+  readonly compiledImplicit: readonly { readonly tag: string; resolve(text: string | null): boolean; construct(text: string): Date }[];
+}).compiledImplicit.find(({ tag }) => tag === TIMESTAMP)!;
+/**
+ * YAML as js-yaml reads it, except that an impossible date such as 2026-02-30 stays the text its author wrote, where
+ * js-yaml's own type rolls it over to March 2.
+ */
+const FRONTMATTER_SCHEMA = new yaml.Schema({
+  include: [yaml.DEFAULT_SAFE_SCHEMA],
+  implicit: [
+    new yaml.Type(TIMESTAMP, {
+      kind: "scalar",
+      resolve: (text: string | null) => timestamp.resolve(text),
+      construct: (text: string) => (hasImpossibleDay(text) ? text : timestamp.construct(text)),
+    }),
+  ],
+});
 
 const newlines = (text: string): number => text.split("\n").length - 1;
 
@@ -66,7 +89,7 @@ export const extractFrontmatter = (
   const parsed: unknown = fence === "+++"
     ? parseToml(source)
     // The whole block: a stray line such as `----` is an error, never the end, or a `private: true` below it is lost.
-    : yaml.safeLoad(sanitizeFrontmatterSource(source));
+    : yaml.safeLoad(sanitizeFrontmatterSource(source), { schema: FRONTMATTER_SCHEMA });
   // Blank, only comments or `null`, it sets nothing.
   const frontmatter = parsed ?? {};
   if (typeof frontmatter !== "object" || Array.isArray(frontmatter)) throw new Error("Frontmatter holds no fields");
@@ -145,31 +168,55 @@ export const countWords = (markdown: string): number => {
   return stripped.split(/\s+/).filter((w) => w.length > 0).length;
 };
 
-export const extractHeadings = (markdown: string): TocEntry[] => {
-  return headingEntries(markdown).map(({ depth, text, slug }) => ({ depth, text, slug }));
-};
+/** An embed's target that is a file, by its extension, rather than a note. */
+const FILE = /\.(?!(?:md|mdx|svx)$)[a-z]\w*$/i;
 
-function headingEntries(markdown: string): (TocEntry & { line: number })[] {
+/**
+ * The headings of a note whose links are resolved, for its contents list: the words each shows, and the id `rehype-slug`
+ * gives it from those words. A heading that shows only a picture has none, and is left out.
+ */
+export const extractHeadings = (markdown: string): TocEntry[] => {
   const slugger = new GithubSlugger();
-  const headings: (TocEntry & { line: number })[] = [];
-  visit(markdownParser.parse(markdown), "heading", (node) => {
-    const text = toString(node)
-      .replace(/!?\[\[([^\]|]*?)(?:\|([^\]]*))?\]\]/g, (_m, target, label) => label ?? target)
-      .trim();
-    if (!text || !node.position) return;
-    headings.push({ depth: node.depth, text, slug: slugger.slug(text), line: node.position.start.line - 1 });
+  const headings: TocEntry[] = [];
+  // Links are HTML already, so whatever else has brackets shows them. Embeds are still to be filled in: an empty image,
+  // which has no words either, keeps the space around a file's, and a line that starts with one can still be a heading.
+  // A note's is a block, as a line that starts with a comment is.
+  const placeholder = (_raw: string, inner: string) => (FILE.test(splitAlias(inner)[0].trim()) ? "![]()" : "<!---->");
+  visit(markdownParser.parse(replaceEmbeds(markdown, placeholder)), "heading", (node) => {
+    const text = toString(node, { includeHtml: false, includeImageAlt: false });
+    const slug = slugger.slug(text);
+    if (text.trim()) headings.push({ depth: node.depth, text: text.trim(), slug });
   });
   return headings;
-}
+};
 
+/**
+ * The section of a note's source under the heading that `headingSlug` names, up to the next heading as high or higher.
+ * An embed names a heading by what its source says, an image's alt text and a link's label included, or else by its id
+ * on the page, or else by the words it shows.
+ */
 export const extractSectionMarkdown = (
   markdown: string,
   headingSlug: string,
 ): string | undefined => {
+  const [sources, ids] = [new GithubSlugger(), new GithubSlugger()];
+  const labelled = (text: string) => text.replace(/!?\[\[([^\]|]*?)(?:\|([^\]]*))?\]\]/g, (_m, target, label) => label ?? target);
+  // One without a name still ends the section before it.
+  const headings: { depth: number; line: number; names: readonly (string | undefined)[] }[] = [];
+  visit(markdownParser.parse(markdown), "heading", (node) => {
+    if (!node.position) return;
+    const source = labelled(toString(node)).trim();
+    const shown = labelled(toString(node, { includeHtml: false, includeImageAlt: false }));
+    const id = ids.slug(shown);
+    headings.push({
+      depth: node.depth,
+      line: node.position.start.line - 1,
+      names: [source ? sources.slug(source) : undefined, ...(shown.trim() ? [id, slug(shown.trim())] : [])],
+    });
+  });
   const lines = markdown.split("\n");
-  const headings = headingEntries(markdown);
-  const start = headings.findIndex(({ slug }) => slug === headingSlug);
-  if (start < 0) return undefined;
+  const start = [0, 1, 2].map((rank) => headings.findIndex(({ names }) => names[rank] === headingSlug)).find((index) => index >= 0);
+  if (start === undefined) return undefined;
   const end = headings.slice(start + 1).find(({ depth }) => depth <= headings[start]!.depth)?.line ?? lines.length;
   return lines.slice(headings[start]!.line, end).join("\n").trim();
 };

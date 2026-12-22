@@ -32,6 +32,8 @@ const HOST = /^(?:https?:\/\/(?![\p{P}\p{S}])|www\.)((?:[-._]|[^\s\p{P}\p{S}])+)
 const TRAIL = "!\"'*,.:;?]_~";
 /** Whole runs of text that full-width punctuation ends, matched only from their start so each is read once. */
 const BOUNDED_RUN = new RegExp(`(?<=^|[\\s<${FULL_WIDTH}])[^\\s<${FULL_WIDTH}]+(?=[${FULL_WIDTH}])`, "gu");
+/** The text up to the first whitespace, `<` or full-width punctuation, so all that a URL at its start may take. */
+const UNBROKEN_RUN = new RegExp(`^[^\\s<${FULL_WIDTH}]*`, "u");
 /** Where `remark-gfm` starts a URL in text its tokenizer passed over: after `（`, or inside brackets that make no link. */
 const URL_START_IN_TEXT = /(?<=^|[\s\p{P}\p{S}])(?:https?:\/\/[-\w]+\.|www\.)/giu;
 
@@ -185,8 +187,26 @@ function linkUrlsInText(tree: Root): void {
   }], { ignore: ["link", "linkReference"] });
 }
 
+/** A tokenizer of remark-parse 8, which mdsvex bundles: it eats what it reads off the start of `value`. */
+type LegacyTokenizer = (this: unknown, eat: unknown, value: string, silent?: boolean) => unknown;
+interface LegacyParser {
+  readonly prototype: { readonly inlineTokenizers: { url: LegacyTokenizer } };
+}
+
+/** Gives the parser that reads `.svx` notes the same end for a bare URL. It takes no micromark extensions, so it never sees those below. */
+function boundLegacyUrls({ prototype: { inlineTokenizers } }: LegacyParser): void {
+  const { url } = inlineTokenizers;
+  const bounded: LegacyTokenizer = function (eat, value, silent) {
+    return url.call(this, eat, UNBROKEN_RUN.exec(value)![0], silent);
+  };
+  // The parser also reads properties of the tokenizer: where to look for a URL, and that none starts inside a link.
+  inlineTokenizers.url = Object.assign(bounded, url);
+}
+
 /** `remark-gfm`, whose bare URLs end at full-width punctuation. Takes the same options. */
 export default function gfm(this: Processor, options?: Options | null): void {
+  const { Parser } = this as { readonly Parser?: unknown };
+  if (Parser) boundLegacyUrls(Parser as LegacyParser);
   const data = this.data();
   // Tree transforms run in the order given, so this one goes before remark-gfm's own.
   (data.fromMarkdownExtensions ??= []).push({ transforms: [linkUrlsInText] });
