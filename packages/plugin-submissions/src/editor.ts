@@ -40,6 +40,7 @@ import { livePreview, mediaRoot } from "./live-preview";
 import type { Mistake } from "./page-form";
 import type { Preview, PreviewSource } from "./preview";
 import { ASK, siteForms } from "./site-forms";
+import { pendingUpload, refuseStrayFiles, takeUploads, uploadBar, type Uploads } from "./uploads";
 import { wikilinkCompletion } from "./wikilinks";
 
 /**
@@ -64,6 +65,8 @@ export interface EditorInput {
   readonly mountContent?: BrowserScriptContext["mountContent"];
   /** The forms the site's theme has for its page types; none on a site without them. */
   readonly forms?: EditorForms;
+  /** What the reader may upload into the page; none where they may not, or the site takes no uploads. */
+  readonly uploads?: Uploads;
   /** The page the panel opened on, which a draft kept for sign-in is saved under. */
   readonly pathname: string;
   /** Focus returns here when the panel closes. */
@@ -80,10 +83,10 @@ export interface EditorInput {
  * beside the rendered page.
  */
 const MODES: Record<"live" | "source" | "rich" | "split", { label: string; extension: () => Extension | Promise<Extension> }> = {
-  live: { label: "Live Preview", extension: livePreview },
-  source: { label: "Source", extension: () => [] },
+  live: { label: "Live Preview", extension: () => [livePreview(), uploadBar] },
+  source: { label: "Source", extension: () => uploadBar },
   rich: { label: "Rich text", extension: () => import("./rich-text").then(({ richText }) => richText()) },
-  split: { label: "Split", extension: () => [] },
+  split: { label: "Split", extension: () => uploadBar },
 };
 type Mode = keyof typeof MODES;
 /** theme-minimal's phone breakpoint: below it, Split's panes become Write and Preview tabs. */
@@ -297,7 +300,7 @@ function query<E extends Element>(root: ParentNode, selector: string): E {
 }
 
 /** Open the panel on `target`. Returns a function that closes it without asking, for navigation cleanup. */
-export function openEditor({ target, endpoint, base, mountContent, forms, pathname, opener, turnstileSiteKey, tracked }: EditorInput): () => void {
+export function openEditor({ target, endpoint, base, mountContent, forms, uploads, pathname, opener, turnstileSiteKey, tracked }: EditorInput): () => void {
   const offered = (Object.keys(MODES) as Mode[]).filter((mode) => mode !== "split" || mountContent);
   const dialog = document.createElement("dialog");
   dialog.className = "svartz-submissions";
@@ -367,6 +370,7 @@ export function openEditor({ target, endpoint, base, mountContent, forms, pathna
       lastEdit.hidden = false;
     }, 0);
   }
+  refuseStrayFiles(dialog);
   const closers = dialog.querySelectorAll<HTMLButtonElement>("[data-close]");
   const title = dialog.querySelector<HTMLInputElement>('input[name="title"]');
   const folder = dialog.querySelector<HTMLSelectElement>('select[name="folder"]');
@@ -609,6 +613,8 @@ export function openEditor({ target, endpoint, base, mountContent, forms, pathna
 
   /** Whether the error says what the reader got wrong in the form. */
   let mistaken = false;
+  /** Whether the error says that a file isn't on the page yet. */
+  let awaited = false;
   /** Say what is wrong with each field, and go to the first when the form shows. */
   function showMistakes(wrong: ReturnType<typeof mistakes>) {
     showError({ message: wrong.map(({ label, message }) => `${label}: ${message}`).join(" ") });
@@ -620,6 +626,7 @@ export function openEditor({ target, endpoint, base, mountContent, forms, pathna
 
   function showError({ message, code, existing }: { message: string; code?: string; existing?: string }) {
     error.textContent = message;
+    awaited = false;
     conflict = code === "exists";
     if (existing) {
       const link = Object.assign(document.createElement("a"), { href: existing, textContent: "Open the existing page" });
@@ -652,7 +659,7 @@ export function openEditor({ target, endpoint, base, mountContent, forms, pathna
   /** Close on request, asking first when unsubmitted work would be lost. Ignored while sending. */
   function dismiss(): boolean {
     if (phase === "sending") return false;
-    if (phase !== "sent" && typed() && !window.confirm(target.kind === "edit" ? "Discard your edit?" : "Discard this page?")) return false;
+    if (phase !== "sent" && (typed() || (view && pendingUpload(view))) && !window.confirm(target.kind === "edit" ? "Discard your edit?" : "Discard this page?")) return false;
     // The reader discarded what they wrote; a draft still on offer, or one the panel couldn't load the source for, stays.
     if (!unrestored) forget();
     close(false);
@@ -787,6 +794,12 @@ export function openEditor({ target, endpoint, base, mountContent, forms, pathna
     if (!view || phase !== "editing" || !ready()) return;
     const turnstileToken = turnstile?.api.getResponse(turnstile.id);
     if (turnstileSiteKey && !turnstileToken) return showError({ message: UNVERIFIED });
+    const upload = pendingUpload(view);
+    if (upload) {
+      showError(upload);
+      awaited = true;
+      return upload.focus();
+    }
     const wrong = mistakes();
     if (wrong.length > 0) return showMistakes(wrong);
     // Sending what's on screen answers the offer: the kept draft gives way to it.
@@ -903,9 +916,14 @@ export function openEditor({ target, endpoint, base, mountContent, forms, pathna
           presentation.of([]),
           mediaRoot.of(endpoint.slice(0, -`/_svartz/${PLUGIN_ID}`.length)),
           wikilinkCompletion(endpoint),
+          ...(uploads ? [takeUploads(uploads)] : []),
           ...(forms ? [siteForms.of({ forms: forms.forms, endpoint, picksType: target.kind === "edit" })] : []),
           ...(target.kind === "new" ? [placeholder("Write the page in Markdown.")] : []),
           EditorView.updateListener.of((update) => {
+            if (awaited && !pendingUpload(update.view)) {
+              awaited = false;
+              error.hidden = true;
+            }
             if (!update.docChanged) return;
             since = since?.compose(update.changes);
             refreshPreview();
