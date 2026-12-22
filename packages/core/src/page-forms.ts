@@ -41,6 +41,8 @@ export type FormInput =
   /** A hex colour, as `#ed1c24`. */
   | { readonly type: "colour" }
   | { readonly type: "url" }
+  /** An image: a web address, or the name of a file the site has. */
+  | { readonly type: "image" }
   | { readonly type: "choice"; readonly options: readonly string[] }
   /** A page as `[[Page]]`, or a list of them. `suggested` are the vault paths of the pages to offer; without it, all. */
   | { readonly type: "page"; readonly several: boolean; readonly suggested?: ReadonlySet<string> }

@@ -292,8 +292,9 @@
 .svartz-submissions textarea,
 .svartz-submissions :is(input[type="text"], input[type="number"], input[type="date"]),
 .svartz-submissions select {
-	/* Host form resets (Tailwind forms) draw their own ring. */
+	/* Host form resets (Tailwind forms) draw their own look and focus ring; the theme's outline is the one that shows. */
 	appearance: none;
+	box-shadow: none;
 }
 
 .svartz-submissions textarea {

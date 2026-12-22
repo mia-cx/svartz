@@ -11,3 +11,6 @@ export interface SiteForms {
 
 /** {@link SiteForms} for the properties panel; none on a site without page types. */
 export const siteForms = Facet.define<SiteForms, SiteForms | undefined>({ combine: (values) => values[0] });
+
+/** Tells a field the reader tried to save, so that it says what it lacks. */
+export const ASK = "svartz-submissions-ask";

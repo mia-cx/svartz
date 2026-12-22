@@ -10,6 +10,8 @@ const NOTES = [
   { link: "Osu", title: "The Osu circle", slug: "osu", path: "Osu.md", href: "/wiki/osu/" },
   { link: "alliances/BPS", title: "BPS", slug: "alliances/bps", path: "alliances/BPS.md", href: "/wiki/alliances/bps/" },
   { link: "Mia", title: "Mia", slug: "mia", path: "Mia.md", href: "/wiki/mia/" },
+  { link: "Springfield", title: "Springfield", slug: "springfield", path: "Springfield.md", href: "/wiki/springfield/" },
+  { link: "South/Springfield", title: "Springfield", slug: "south/springfield", path: "South/Springfield.md", href: "/wiki/south/springfield/" },
 ];
 
 const LINK = /^\[\[[^\][|#]+(?:\|[^\][]+)?\]\]$/;
@@ -43,11 +45,14 @@ const TYPES: Record<string, readonly FormField[]> = {
     field("where", "Location", { type: "custom", mount: (...input) => place(...input) }, (raw) => !/^\d+\/\d+\/\d+$/.test(String(raw))),
     field("started", "Started", { type: "date" }, day, { section: "History" }),
   ],
+  raid: [
+    field("raids", "Raids", { type: "records", fields: [field("on", "On", { type: "date" }, day), field("by", "By", { type: "page", several: false }, (raw) => !LINK.test(String(raw)))] }),
+  ],
   conflict: [
     field("sides", "Sides", {
       type: "records",
       fields: [
-        field("side", "Side", { type: "text" }),
+        field("side", "Side", { type: "text" }, undefined, { required: true }),
         field("allies", "Allies", { type: "page", several: true }, (raw) => ![raw].flat().every((item) => LINK.test(String(item)))),
         field("joined", "Joined", { type: "date" }, day),
       ],
@@ -55,7 +60,7 @@ const TYPES: Record<string, readonly FormField[]> = {
   ],
 };
 const FORMS: PageForms = {
-  types: [{ name: "artwork", label: "Artwork" }, { name: "conflict", label: "Conflict" }],
+  types: [{ name: "artwork", label: "Artwork" }, { name: "conflict", label: "Conflict" }, { name: "raid", label: "Raid" }],
   fields: ({ type }) => TYPES[String(type)],
 };
 
@@ -142,13 +147,14 @@ describe("a new page", () => {
 
     await input("Status").selectOptions("maintained");
     await input("Pixels").fill("40000");
+    await input(/^Alliance/).fill("Osu");
     await input("Started").fill("2026-08-01");
     await input("Location").fill("12/3/4");
     // The page's text goes below its properties.
     await userEvent.click(document.querySelector(".svartz-submissions .cm-line")!);
     await userEvent.keyboard("A wave.");
 
-    expect(await saved()).toBe("---\ntype: artwork\nstatus: maintained\npixels: 40000\nwhere: 12/3/4\nstarted: 2026-08-01\n---\nA wave.");
+    expect(await saved()).toBe("---\ntype: artwork\nstatus: maintained\nalliance: \"[[Osu]]\"\npixels: 40000\nwhere: 12/3/4\nstarted: 2026-08-01\n---\nA wave.");
   });
 
   it("goes back to a plain page with None", async () => {
@@ -216,9 +222,19 @@ describe("an existing page", () => {
     await userEvent.keyboard("{Home}{ArrowRight>8/}{Shift>}{ArrowRight>3/}{/Shift}Crimson");
     await page.getByRole("radio", { name: "Rich text" }).click();
 
-    await expect.element(input("Side").first()).toHaveValue("Crimson");
+    await expect.element(input(/^Side \(/).first()).toHaveValue("Crimson");
     expect(await saved()).toBe(CONFLICT.replace("Red", "Crimson"));
   });
+});
+
+it("adds nothing to a page whose frontmatter is TOML", async () => {
+  markdown = '+++\ntype = "artwork"\ntitle = "Tide"\n+++\n# Tide\n';
+  start();
+  await page.getByRole("button", { name: "Edit" }).click();
+  await input("Page type").selectOptions("Conflict");
+  await expect.element(input("Page type")).toHaveValue("artwork");
+  await expect.element(page.getByRole("button", { name: "Add property" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Publish" })).toBeDisabled();
 });
 
 it("leaves frontmatter it can't read as it is, for Source to put right", async () => {
@@ -259,6 +275,15 @@ describe("a page field", () => {
     await expect.element(input(/^Alliance/)).toBeVisible();
   });
 
+  it("tells pages of one title apart by their folder", async () => {
+    await edit(ARTWORK);
+    await input("Artists").fill("spring");
+    expect(suggestions().getByRole("option").elements().map((option) => option.textContent)).toEqual(["Springfield Top level", "Springfield South"]);
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    await expect.element(page.getByRole("button", { name: "Remove South/Springfield" })).toBeVisible();
+    expect(await saved()).toContain('- "[[South/Springfield]]"');
+  });
+
   it("adds pages to a list, one nobody has written yet too", async () => {
     await edit(ARTWORK);
     await input("Artists").fill("the osu");
@@ -274,9 +299,9 @@ describe("a page field", () => {
 describe("entries", () => {
   it("change in place, and new ones follow", async () => {
     await edit(CONFLICT);
-    await input("Side").nth(1).fill("Navy");
+    await input(/^Side \(/).nth(1).fill("Navy");
     await page.getByRole("button", { name: "Add entry" }).click();
-    await expect.element(input("Side").nth(2)).toHaveFocus();
+    await expect.element(input(/^Side \(/).nth(2)).toHaveFocus();
     await userEvent.keyboard("Green");
     await input("Joined").nth(2).fill("2026-08-03");
     await input("Allies").nth(0).fill("Mia");
@@ -288,13 +313,103 @@ describe("entries", () => {
       .replace("08-02 }\n", "08-02 }\n  - side: Green\n    joined: 2026-08-03\n"));
   });
 
+  it("are named by their first text or page, as the reader types it", async () => {
+    await edit(CONFLICT.replace("  - { side: Blue, joined: 2026-08-02 }", "  - { side: Blue, joined: 2026-08-02 }\n  - joined: 2026-08-04"));
+    const names = () => [...document.querySelectorAll(".svartz-submissions-entry > legend")].map((legend) => legend.textContent);
+    expect(names()).toEqual(["Red", "Blue", "Entry 3"]);
+    await input(/^Side \(/).nth(2).fill("Gold");
+    await input(/^Side \(/).nth(0).fill("");
+    expect(names()).toEqual(["Entry 1", "Blue", "Gold"]);
+    await expect.element(page.getByRole("button", { name: "Remove entry 1" })).toBeVisible();
+    await expect.element(page.getByRole("group", { name: "Gold" }).getByRole("button", { name: "Remove entry Gold" })).toBeVisible();
+  });
+
+  it("are named by the title of the page their first field links to", async () => {
+    await edit("---\ntype: raid\nraids:\n  - { by: \"[[Osu]]\" }\n---\nA raid.\n");
+    await expect.element(page.getByRole("group", { name: "The Osu circle" })).toBeVisible();
+  });
+
+  it("are saved in the order they show, whichever is filled in first", async () => {
+    await edit(CONFLICT);
+    await page.getByRole("button", { name: "Add entry" }).click();
+    await page.getByRole("button", { name: "Add entry" }).click();
+    await input(/^Side \(/).nth(3).fill("Fourth");
+    await input(/^Side \(/).nth(2).fill("Third");
+    await input("Joined").nth(3).fill("2026-08-04");
+    expect(await saved()).toBe(CONFLICT.replace("08-02 }\n", "08-02 }\n  - side: Third\n  - side: Fourth\n    joined: 2026-08-04\n"));
+  });
+
+  it("keep a comma in a list written on one line", async () => {
+    const line = "---\ntype: conflict\nsides: [{ side: Red }]\n---\nWar.\n";
+    await edit(line);
+    await page.getByRole("button", { name: "Add entry" }).click();
+    // Pasted, it arrives at once.
+    await input(/^Side \(/).nth(1).fill("Navy, first");
+    expect(await saved()).toBe(line.replace("{ side: Red }", '{ side: Red }, { side: "Navy, first" }'));
+  });
+
   it("go when removed, and an empty one is never written", async () => {
     await edit(CONFLICT);
     await page.getByRole("button", { name: "Add entry" }).click();
-    await page.getByRole("group", { name: "Entry 1" }).getByRole("button", { name: "Remove entry" }).click();
+    await page.getByRole("button", { name: "Remove entry Red" }).click();
 
-    await expect.element(input("Side").first()).toHaveValue("Blue");
+    await expect.element(input(/^Side \(/).first()).toHaveValue("Blue");
     expect(await saved()).toBe(CONFLICT.replace('  - side: Red # first\n    allies: ["[[Osu]]"]\n', ""));
+  });
+});
+
+describe("a required field", () => {
+  const missing = "Choose a page, or type its name.";
+
+  it("left blank on a new page holds the save back, and says what to enter", async () => {
+    start();
+    await page.getByRole("button", { name: "New page" }).click();
+    await expect.element(page.getByRole("textbox", { name: "Title" })).toHaveFocus();
+    await userEvent.keyboard("Tide");
+    await input("Page type").selectOptions("Artwork");
+    // Nothing is wrong before the reader has had a chance to fill it in.
+    await expect.element(input(/^Alliance/)).not.toHaveAttribute("aria-invalid");
+    await publish();
+
+    await expect.element(page.getByRole("alert")).toHaveTextContent(`Alliance: ${missing}`);
+    await expect.element(input(/^Alliance/)).toHaveFocus();
+    await expect.element(input(/^Alliance/)).toHaveAccessibleDescription(missing);
+    expect(sent).not.toHaveBeenCalled();
+    await input(/^Alliance/).fill("Osu");
+    await expect.element(input(/^Alliance/)).not.toHaveAttribute("aria-invalid");
+    expect(await saved()).toBe('---\ntype: artwork\nalliance: "[[Osu]]"\n---\n');
+  });
+
+  it("holds the save back once cleared, in Source too", async () => {
+    await edit(ARTWORK);
+    await input(/^Alliance/).fill("");
+    await userEvent.tab();
+    await expect.element(page.getByRole("button", { name: "Remove Mia" })).toHaveFocus();
+    await expect.element(input(/^Alliance/)).toHaveAccessibleDescription(missing);
+    await page.getByRole("radio", { name: "Source" }).click();
+    await publish();
+    await expect.element(page.getByRole("alert")).toHaveTextContent(`Alliance: ${missing}`);
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  it("the page already lacked holds nothing up", async () => {
+    const gap = ARTWORK.replace("alliance: '[[Osu|the circle]]'\r\n", "");
+    await edit(gap);
+    await page.getByRole("textbox", { name: "mood" }).fill("stormy");
+    expect(await saved()).toBe(gap.replace("calm", "stormy"));
+  });
+
+  it("is asked for in a new entry, not in one that lacked it, even when that one changes", async () => {
+    const gap = CONFLICT.replace("side: Blue, ", "");
+    await edit(gap);
+    await input("Joined").nth(1).fill("2026-08-05");
+    await page.getByRole("button", { name: "Add entry" }).click();
+    await input("Joined").nth(2).fill("2026-08-06");
+    await publish();
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Sides, entry 3: Side: Fill this in.");
+    await expect.element(input(/^Side \(/).nth(2)).toHaveFocus();
+    await userEvent.keyboard("Gold");
+    expect(await saved()).toBe(gap.replace("08-02 }\n", "08-05 }\n  - side: Gold\n    joined: 2026-08-06\n"));
   });
 });
 
@@ -328,13 +443,42 @@ describe("a mistake", () => {
     expect(await saved()).toBe(ARTWORK.replace("  - '[[Nobody]]'\r\n", "  - '[[Nobody]]'\r\nink: \"#ED1C24\"\r\n"));
   });
 
+  it("that leaves the properties unreadable holds the save back", async () => {
+    await edit(CONFLICT);
+    await page.getByRole("radio", { name: "Source" }).click();
+    await page.getByText("- side: Red # first").click();
+    await userEvent.keyboard("{End}{Enter}joined: soon");
+    await publish();
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Properties: These can't be read. Check the lines between the two ---.");
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  it("in a list doesn't stop a good page from being added", async () => {
+    const list = ARTWORK.replace("'[[Nobody]]'", "Nobody");
+    await edit(list);
+    await expect.element(input("Artists")).toHaveAccessibleDescription(/“Nobody” isn't a link to a page/);
+    await input("Artists").fill("Quill");
+    await userEvent.keyboard("{Enter}");
+    expect(await saved()).toBe(list.replace("  - Nobody\r\n", '  - Nobody\r\n  - "[[Quill]]"\r\n'));
+  });
+
+  it("the page had once is the reader's own when they repeat it", async () => {
+    await edit(CONFLICT.replace("2026-08-02", "soon"));
+    await page.getByRole("radio", { name: "Source" }).click();
+    await page.getByText("- side: Red # first").click();
+    await userEvent.keyboard("{End}{Enter}  joined: soon");
+    await publish();
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Joined: Enter a date, such as 2026-08-01.");
+    expect(sent).not.toHaveBeenCalled();
+  });
+
   it("is named when it was written in Source, in an entry too", async () => {
     await edit(CONFLICT);
     await page.getByRole("radio", { name: "Source" }).click();
     await page.getByText("joined: 2026-08-02").click();
     await userEvent.keyboard("{End}{ArrowLeft}{ArrowLeft}x");
     await publish();
-    await expect.element(page.getByRole("alert")).toHaveTextContent("Sides, entry 2: Joined: Enter a date, such as 2026-08-01.");
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Sides, Blue: Joined: Enter a date, such as 2026-08-01.");
     expect(sent).not.toHaveBeenCalled();
   });
 });
@@ -364,7 +508,7 @@ it("fits a phone, and takes no writing while it sends", async () => {
     const box = element.getBoundingClientRect();
     expect([box.left >= dialog.left, box.right <= dialog.right]).toEqual([true, true]);
   }
-  await input("Side").first().fill("Crimson");
+  await input(/^Side \(/).first().fill("Crimson");
   await saved();
   await expect.element(input("Page type")).toBeDisabled();
   await expect.element(page.getByRole("button", { name: "Add entry" })).toBeDisabled();

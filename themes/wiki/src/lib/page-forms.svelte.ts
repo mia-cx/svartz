@@ -8,7 +8,7 @@ import { siteTypes } from './wiki.js';
 /** Built-in kinds whose input is all they need. The rest depend on the field's settings. */
 const INPUTS: Readonly<Record<string, FormInput>> = {
 	text: { type: 'text' },
-	media: { type: 'text' },
+	media: { type: 'image' },
 	number: { type: 'number' },
 	date: { type: 'date' },
 	colour: { type: 'colour' },
@@ -62,7 +62,7 @@ export async function pageForms({ vault, themeConfig }: PageFormsSite): Promise<
 			section,
 			required,
 			// Neither a text input nor a plugin's own shows what the kind reads, so the kind says it.
-			hint: (input.type === 'text' || input.type === 'custom') && kind.name !== 'text' && kind !== textKind ? kind.describe(settings) : undefined,
+			hint: ['text', 'image', 'custom'].includes(input.type) && kind.name !== 'text' && kind !== textKind ? kind.describe(settings) : undefined,
 			input,
 			problem(raw) {
 				const result = kind.parse(raw, settings);

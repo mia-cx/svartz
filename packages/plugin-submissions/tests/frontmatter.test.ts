@@ -28,6 +28,11 @@ notes: |
   Two
   lines
 empty:
+wide: [
+  a, # one, or
+  b, # two
+  c
+]
 last:
   - to: # soon
 ---
@@ -59,6 +64,7 @@ const cases: [name: string, edit: (frontmatter: Frontmatter) => ReturnType<Front
   ["removes a record", (f) => f.removeItem(["sides"], 1), '  - { side: Blue, lead: "[[Ada]]" }\n', ""],
   ["removes a record of several lines", (f) => f.removeItem(["sides"], 0), "  - side: Red # first\n    allies:\n      - \"[[Osu]]\"\n      - '[[BPS]]'\n", ""],
   ["removes the first item of a list on one line", (f) => f.removeItem(["artists"], 0), '"[[Mia]]", ', ""],
+  ["removes an item of a list over several lines, not the comments beside it", (f) => f.removeItem(["wide"], 1), "  a, # one, or\n  b, # two\n", "  a # one, or\n  , # two\n"],
   ["removes the last item of a list on one line", (f) => f.removeItem(["artists"], 1), ", '[[Quill|the lamplighter]]'", ""],
 ];
 
@@ -86,6 +92,8 @@ describe("an edit to one value", () => {
   it.each([
     ["links", 'ally: "[[Osu]]"\n', 'ally: ["[[Osu]]"]\n'],
     ["a record", "sides:\n  side: Red # first\n  allies:\n    - A\n\n  won: true\nrest: 1\n", "sides:\n  - side: Red # first\n    allies:\n      - A\n\n    won: true\nrest: 1\n"],
+    ["link in a block", "allies: |- # one\n  [[Mia]]\nrest: 1\n", 'allies: ["[[Mia]]"] # one\nrest: 1\n'],
+    ["value with a comma", "allies: Osu, Mia\n", 'allies: ["Osu, Mia"]\n'],
     ["a record on one line", "sides: { side: Red } # one\n", "sides: [{ side: Red }] # one\n"],
   ])("makes a list of a single %s", (_, before, after) => {
     const note = (yaml: string) => `---\n${yaml}---\n`;
@@ -94,7 +102,20 @@ describe("an edit to one value", () => {
   });
 });
 
+it.each([
+  ["TOML", "+++\ntype = \"artwork\"\n+++\n# Tide\n"],
+  ["YAML without an end", "---\ntype: artwork\n# Tide\n"],
+  ["more YAML than the editor reads", `---\n${"# a line\n".repeat(600)}type: artwork\n---\n`],
+])("leaves %s alone", (_, markdown) => {
+  expect(Frontmatter.read(EditorState.create({ doc: markdown }).doc, "\n")).toBeUndefined();
+});
+
 describe("text as YAML", () => {
+  it("keeps a typed value typed when it becomes null, and quotes text that only starts as a number", () => {
+    expect(["null", "~", "false", "8", "7 # x", "#x"].map((text) => encode(text, "", { typed: true }))).toEqual(["null", "~", "false", "8", '"7 # x"', '"#x"']);
+    expect(encode("null")).toBe('"null"');
+  });
+
   it.each(["Tide", "12:30", "Vessa:", "a: b", "#1", "- x", "true", "2026-08-01", "[[Osu]]", "it's", '"', "1_000", "0x1f", "a # b", " padded ", "null", "~", "@home", "50%", "{x}", "\\", "a, b"])("reads %s back as written, alone and in a list", (text) => {
     for (const quote of ["", "'", '"']) {
       const values = readValues(`---\nalone: ${encode(text, quote)}\nlist: [${encode(text, quote, { flow: true })}, x]\n---\n`);

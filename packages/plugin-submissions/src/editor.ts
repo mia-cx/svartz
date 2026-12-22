@@ -39,7 +39,7 @@ import { draftSlot, hashSource, readDraft, readSavedEdit, storeDraft, storeSaved
 import { livePreview, mediaRoot } from "./live-preview";
 import type { Mistake } from "./page-form";
 import type { Preview, PreviewSource } from "./preview";
-import { siteForms } from "./site-forms";
+import { ASK, siteForms } from "./site-forms";
 import { wikilinkCompletion } from "./wikilinks";
 
 /**
@@ -52,7 +52,7 @@ export type EditorTarget =
   | { readonly kind: "new"; readonly folders: readonly string[]; readonly title?: string };
 
 /** The site's page types, and what the panel asks of them. */
-export type EditorForms = { readonly forms: PageForms } & Pick<typeof import("./page-form"), "mistakesIn" | "showType" | "writeType">;
+export type EditorForms = { readonly forms: PageForms } & Pick<typeof import("./page-form"), "newMistakes" | "showType" | "writeType">;
 
 export interface EditorInput {
   readonly target: EditorTarget;
@@ -599,8 +599,8 @@ export function openEditor({ target, endpoint, base, mountContent, forms, pathna
       const row = input.closest<HTMLElement>("[data-field]")!;
       return { path: JSON.parse(row.dataset.field!), label: row.querySelector("label")!.textContent!, message: row.querySelector(".svartz-submissions-mistake")!.textContent! };
     });
-    const known = new Set(forms.mistakesIn(original, forms.forms).map(({ key }) => key));
-    return [...partial, ...forms.mistakesIn(view.state.sliceDoc(), forms.forms).filter(({ key }) => !known.has(key))];
+    const typedInto = new Set(partial.map(({ path }) => JSON.stringify(path)));
+    return [...partial, ...forms.newMistakes(view.state.sliceDoc(), original, forms.forms).filter(({ path }) => !typedInto.has(JSON.stringify(path)))];
   }
 
   /** Whether the error says what the reader got wrong in the form. */
@@ -609,8 +609,9 @@ export function openEditor({ target, endpoint, base, mountContent, forms, pathna
   function showMistakes(wrong: ReturnType<typeof mistakes>) {
     showError({ message: wrong.map(({ label, message }) => `${label}: ${message}`).join(" ") });
     mistaken = true;
-    const field = [...source.querySelectorAll<HTMLElement>("[data-field]")].find((row) => row.dataset.field === JSON.stringify(wrong[0]!.path));
-    field?.querySelector<HTMLElement>("input, select, textarea, button")?.focus();
+    const rows = wrong.map(({ path }) => [...source.querySelectorAll<HTMLElement>("[data-field]")].find((row) => row.dataset.field === JSON.stringify(path)));
+    for (const row of rows) row?.dispatchEvent(new Event(ASK));
+    rows[0]?.querySelector<HTMLElement>("input, select, textarea, button")?.focus();
   }
 
   function showError({ message, code, existing }: { message: string; code?: string; existing?: string }) {

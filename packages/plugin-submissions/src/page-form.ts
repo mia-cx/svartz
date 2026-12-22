@@ -4,17 +4,17 @@
  */
 import type { FormField, FormInput, PageForms } from "@svartz/core";
 import type { EditorView } from "@codemirror/view";
-import { encode, Frontmatter, isBlank, readValues, type Path } from "./frontmatter";
+import { encode, Frontmatter, isBlank, readValues, valueAt, type Path } from "./frontmatter";
 
-/** A value its field can't read. */
+/** What a field holds that it can't read, or lacks. */
 export interface Mistake {
   readonly path: Path;
-  /** The field, and the entry it is in: `Sides, entry 2: Side`. */
+  /** The field, and the entry it is in: `Sides, Red: Joined`. */
   readonly label: string;
   /** What to enter instead. */
   readonly message: string;
-  /** The same for the same value in the same field, wherever its entry has moved. */
-  readonly key: string;
+  /** Set when the field needs a value and has none. */
+  readonly missing?: true;
 }
 
 /** What to enter, for inputs whose values the editor writes. Any other field's kind says it. */
@@ -26,39 +26,93 @@ const MESSAGES: { readonly [Type in FormInput["type"]]?: string } = {
   choice: "Choose one of the options.",
   page: "Choose a page, or type its name.",
 };
+/** What to enter in a required field that is blank, where that differs. */
+const MISSING: { readonly [Type in FormInput["type"]]?: string } = { image: "Add an image.", records: "Add an entry." };
 
 /** A `[[Page]]` as a field holds it. */
 export const PAGE_LINK = /^\[\[([^\][|#]+)(?:\|[^\][]+)?\]\]$/;
 
 const plain = (raw: unknown): string => (Array.isArray(raw) ? `[${raw.map(plain).join(", ")}]` : typeof raw === "object" ? JSON.stringify(raw) : String(raw));
 
-/** The mistakes in `raw`, the value of `field` at `path`. */
-export function mistakesOf(field: FormField, raw: unknown, path: Path, label = field.label): Mistake[] {
-  if (isBlank(raw)) return [];
-  const { input, name } = field;
-  const mistake = (message: string, at = path, value = raw): Mistake => ({ path: at, label, message, key: `${path.filter((step) => typeof step === "string").join(".")}:${name}:${JSON.stringify(value)}` });
-  if (input.type === "records") {
-    return (Array.isArray(raw) ? raw : [raw]).flatMap((entry: unknown, index) => {
-      const at = Array.isArray(raw) ? [...path, index] : path;
-      if (isBlank(entry)) return [];
-      if (typeof entry !== "object" || Array.isArray(entry) || entry instanceof Date) return [mistake(`“${plain(entry)}” isn't an entry. Remove it, then add one.`, at, entry)];
-      return input.fields.flatMap((inner) => mistakesOf(inner, (entry as Record<string, unknown>)[inner.name], [...at, inner.name], `${label}, entry ${index + 1}: ${inner.label}`));
-    });
-  }
-  const problem = field.problem(raw);
-  if (problem === undefined) return [];
-  if (input.type === "page" && input.several) {
-    const wrong = (Array.isArray(raw) ? raw : [raw]).find((item) => typeof item !== "string" || !PAGE_LINK.test(item.trim()));
-    return [mistake(`“${plain(wrong)}” isn't a link to a page. Remove it, then add the page.`)];
-  }
-  return [mistake(MESSAGES[input.type] ?? problem)];
+/**
+ * What people call an entry: the value of its first text or page field, or nothing while that is blank. `pageName` gives
+ * the name to show for a link.
+ */
+export function entryName(fields: readonly FormField[], entry: unknown, pageName: (target: string) => string = (target) => target): string | undefined {
+  const field = fields.find(({ input }) => input.type === "text" || input.type === "page");
+  if (!field || typeof entry !== "object" || entry === null) return undefined;
+  const value = [(entry as Record<string, unknown>)[field.name]].flat()[0];
+  if (isBlank(value)) return undefined;
+  const target = field.input.type === "page" ? PAGE_LINK.exec(String(value).trim())?.[1]?.trim() : undefined;
+  return target === undefined ? plain(value) : pageName(target);
 }
 
-/** The mistakes in `markdown`'s fields, in their order. */
-export function mistakesIn(markdown: string, forms: PageForms): Mistake[] {
+/** What a field held when the page opened. A field of a new page, or of a new entry, has none. */
+interface Before {
+  readonly raw: unknown;
+}
+
+const listOf = (raw: unknown): unknown[] => (isBlank(raw) ? [] : [raw].flat());
+const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+
+/**
+ * Each of `entries` with the one it was when the page opened, wherever it has moved: the same one unchanged, else the
+ * next that changed. One without is new.
+ */
+function sinceOpened(entries: readonly unknown[], before: readonly unknown[]): (Before | undefined)[] {
+  const left = [...before];
+  const take = (index: number): Before | undefined => (index < 0 || index >= left.length ? undefined : { raw: left.splice(index, 1)[0] });
+  const unchanged = entries.map((entry) => take(left.findIndex((other) => same(entry, other))));
+  return unchanged.map((found) => found ?? take(0));
+}
+
+/**
+ * The mistakes in `raw`, the value of `field` at `path`, that weren't in what the field held `before`. A value the page
+ * came with isn't the reader's mistake, nor is a gap, even when they change something beside it.
+ */
+export function mistakesOf(field: FormField, raw: unknown, path: Path, before?: Before, label = field.label): Mistake[] {
+  const { input } = field;
+  if (isBlank(raw)) {
+    if (!field.required || (before && isBlank(before.raw))) return [];
+    return [{ path, label, message: MISSING[input.type] ?? MESSAGES[input.type] ?? "Fill this in.", missing: true }];
+  }
+  if (input.type === "records") {
+    const entries = [raw].flat();
+    const opened = sinceOpened(entries, listOf(before?.raw));
+    return entries.flatMap((entry: unknown, index) => {
+      const at = Array.isArray(raw) ? [...path, index] : path;
+      const was = opened[index];
+      if (isBlank(entry)) return [];
+      if (typeof entry !== "object" || entry === null || Array.isArray(entry) || entry instanceof Date) {
+        return was && same(entry, was.raw) ? [] : [{ path: at, label, message: `“${plain(entry)}” isn't an entry. Remove it, then add one.` }];
+      }
+      const entryLabel = `${label}, ${entryName(input.fields, entry) ?? `entry ${index + 1}`}`;
+      return input.fields.flatMap((inner) => {
+        const held = was && { raw: valueAt(was.raw, [inner.name]) };
+        return mistakesOf(inner, (entry as Record<string, unknown>)[inner.name], [...at, inner.name], held, `${entryLabel}: ${inner.label}`);
+      });
+    });
+  }
+  if (input.type === "page" && input.several) {
+    // Each on its own: one the page came with doesn't make the reader's additions to the list a mistake.
+    const items = [raw].flat();
+    const opened = sinceOpened(items, listOf(before?.raw));
+    return items.flatMap((item, index) =>
+      field.problem([item]) === undefined || same(item, opened[index]?.raw) ? [] : [{ path, label, message: `“${isBlank(item) ? "" : plain(item)}” isn't a link to a page. Remove it, then add the page.` }]);
+  }
+  const problem = before && same(raw, before.raw) ? undefined : field.problem(raw);
+  return problem === undefined ? [] : [{ path, label, message: MESSAGES[input.type] ?? problem }];
+}
+
+/** The mistakes in `markdown` that aren't in `original`, the page as it opened; blank for a new page. */
+export function newMistakes(markdown: string, original: string, forms: PageForms): Mistake[] {
   const values = readValues(markdown);
-  if (!values) return [];
-  return forms.fields(values)?.flatMap((field) => mistakesOf(field, values[field.name], [field.name])) ?? [];
+  const before = readValues(original);
+  if (!values) {
+    // The site can't build with properties it can't read, so breaking them is a mistake as a whole.
+    return before ? [{ path: [], label: "Properties", message: "These can't be read. Check the lines between the two ---." }] : [];
+  }
+  return forms.fields(values)?.flatMap((field) => mistakesOf(field, values[field.name], [field.name], original.trim() ? { raw: before?.[field.name] } : undefined)) ?? [];
 }
 
 /** The type `markdown` says it has. */

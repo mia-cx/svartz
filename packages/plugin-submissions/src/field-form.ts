@@ -5,11 +5,13 @@
 import type { ChangeSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { CustomInput, FormField, FormInput } from "@svartz/core";
+import type { LinkTarget } from "./api";
 import { encode, Frontmatter, isBlank, readsTyped, toSource, valueAt, type Path } from "./frontmatter";
 import { REMOVE_ICON } from "./icons";
-import { mistakesOf, PAGE_LINK } from "./page-form";
-import { linkTo, pageCalled, pagePicker, type PagePicker } from "./page-picker";
-import type { SiteForms } from "./site-forms";
+import { entryName, mistakesOf, PAGE_LINK } from "./page-form";
+import { linkTo, nameOf, pageCalled, pagePicker, type PagePicker } from "./page-picker";
+import { ASK, type SiteForms } from "./site-forms";
+import { loadLinks } from "./wikilinks";
 
 /** One field where it is now. */
 interface Slot {
@@ -17,8 +19,8 @@ interface Slot {
   readonly path: () => Path;
   /** The keys of the fields before it, which a new key goes after. */
   readonly before: readonly string[];
-  /** Called before the first value of a record that isn't in the note yet. */
-  readonly start?: () => void;
+  /** Writes the first value of a record that isn't in the note yet, as `source`. Answers whether it did. */
+  readonly start?: (source: string) => boolean;
 }
 
 /** What a field's row needs of its input. */
@@ -41,6 +43,12 @@ const HEX = /^#(?:[\da-f]{3}|[\da-f]{6})$/i;
 /** A three-digit hex colour as the six a colour input takes. */
 const sixDigits = (hex: string) => (hex.length === 4 ? `#${[...hex.slice(1)].map((digit) => digit + digit).join("")}` : hex).toLowerCase();
 
+/** What to call the page a link names: as the site's pages do once they are known, else as the link does. */
+const pageName = (target: string, notes: readonly LinkTarget[]) => {
+  const page = pageCalled(target, notes);
+  return page ? nameOf(page, notes) : target;
+};
+
 let ids = 0;
 
 export class FieldForm {
@@ -48,6 +56,8 @@ export class FieldForm {
   /** The keys it shows, which the list of other properties leaves out. */
   names: ReadonlySet<string> = new Set();
   #customs: CustomInput[] = [];
+  /** What to bring up to date once the form has written to the note. */
+  #written: (() => void)[] = [];
   #disabled = false;
 
   /** `dispatch` writes to the note as the panel's own edit. */
@@ -76,6 +86,7 @@ export class FieldForm {
 
   destroy() {
     for (const custom of this.#customs.splice(0)) custom.destroy();
+    this.#written = [];
   }
 
   #sections(fields: readonly FormField[]): HTMLElement[] {
@@ -94,7 +105,9 @@ export class FieldForm {
   #write(change: (frontmatter: Frontmatter) => ChangeSpec[]) {
     const frontmatter = this.#read();
     const changes = frontmatter && change(frontmatter);
-    if (changes?.length) this.dispatch(changes);
+    if (!changes?.length) return;
+    this.dispatch(changes);
+    for (const follow of this.#written) follow();
   }
 
   #raw = (slot: Slot) => valueAt(this.#read()?.values, slot.path());
@@ -108,7 +121,7 @@ export class FieldForm {
   /** Put `text` in the note as the reader types it. `typed` text is a number or a date, which needs no quotes. */
   #type(slot: Slot, text: string, typed = false) {
     if (!text.trim()) return this.#write((frontmatter) => frontmatter.blank(slot.path()));
-    slot.start?.();
+    if (slot.start?.(encode(text.trim(), "", { flow: this.#read()?.inFlow(slot.path()), typed }))) return;
     this.#write((frontmatter) => {
       const path = slot.path();
       const quote = frontmatter.quote(path);
@@ -132,19 +145,25 @@ export class FieldForm {
     const row = make("div", { className: "svartz-submissions-form-field" });
 
     let marked: HTMLElement | undefined;
+    /** Whether a gap is a mistake by now: the reader left the field blank, or tried to save. */
+    let asked = false;
+    const locate = () => void (row.dataset.field = JSON.stringify(slot.path()));
     const check = () => {
       // What a date or number input can't hold never reaches the note.
       const partial = marked instanceof HTMLInputElement && marked.validity.badInput;
       const raw = this.#raw(slot);
-      const own = mistakesOf(field, raw, slot.path()).filter(({ path }) => path.length === slot.path().length);
+      const own = mistakesOf(field, raw, slot.path()).filter(({ path, missing }) => path.length === slot.path().length && (asked || !missing));
       const message = own[0]?.message ?? (partial ? (field.input.type === "date" ? "Enter the whole date." : "Enter a number, such as 40000.") : "");
       if (mistake.textContent !== message) mistake.textContent = message;
-      row.dataset.field = JSON.stringify(slot.path());
       marked?.toggleAttribute("aria-invalid", false);
       if (message) marked?.setAttribute("aria-invalid", "true");
-      return message !== "";
+      return own.some(({ missing }) => !missing) || partial;
     };
-    const control = this.#control(slot, id, check);
+    const ask = () => {
+      asked = true;
+      return check();
+    };
+    const control = this.#control(slot, id, ask);
     marked = control.input;
     marked?.setAttribute("aria-describedby", help.id);
 
@@ -164,8 +183,11 @@ export class FieldForm {
     });
     row.addEventListener("change", (event) => {
       event.stopPropagation();
-      if (!check()) this.#settle(slot);
+      if (!ask()) this.#settle(slot);
     });
+    row.addEventListener(ASK, ask);
+    this.#written.push(locate);
+    locate();
     check();
     return row;
   }
@@ -245,14 +267,14 @@ export class FieldForm {
   /** What a page field shows for a link: the page's title once the site's pages are known, else the name in the link. */
   #pageName(text: string, picker: PagePicker): string {
     const target = PAGE_LINK.exec(text.trim())?.[1]?.trim();
-    return target === undefined ? text : pageCalled(target, picker.notes())?.title ?? target;
+    return target === undefined ? text : pageName(target, picker.notes());
   }
 
   #page(slot: Slot, id: string, suggested: ReadonlySet<string> | undefined): Control {
     const written = this.#shown(slot);
     const input = make("input", { id, type: "text", value: written });
     const picker = pagePicker(input, this.site.endpoint, suggested, (page) => {
-      input.value = page.title;
+      input.value = nameOf(page, picker.notes());
       this.#type(slot, `[[${page.link}]]`);
       input.dispatchEvent(new Event("change", { bubbles: true }));
     }, () => {
@@ -268,6 +290,10 @@ export class FieldForm {
     // Safari drops a list's role along with its markers.
     list.setAttribute("role", "list");
     const input = make("input", { id, type: "text", placeholder: "Add a page" });
+    const shown = () => {
+      draw();
+      check();
+    };
     const items = (): unknown[] => {
       const raw = this.#raw(slot);
       return Array.isArray(raw) ? raw : isBlank(raw) ? [] : [raw];
@@ -275,17 +301,16 @@ export class FieldForm {
     const add = (link: string) => {
       input.value = "";
       if (!link) return;
-      slot.start?.();
-      this.#write((frontmatter) => frontmatter.toList(slot.path()));
+      const flow = `[${encode(link, "", { flow: true })}]`;
+      if (!slot.start?.(flow)) this.#write((frontmatter) => frontmatter.toList(slot.path()));
+      else return shown();
       this.#write((frontmatter) => {
         const path = slot.path();
-        const flow = `[${encode(link, "", { flow: true })}]`;
         const list = valueAt(frontmatter.values, path);
         if (!Array.isArray(list)) return frontmatter.set(path, flow, slot.before);
         return frontmatter.set([...path, list.length], encode(link, "", { flow: frontmatter.inFlow([...path, 0]) }));
       });
-      draw();
-      check();
+      shown();
     };
     const picker = pagePicker(input, this.site.endpoint, suggested, (page) => add(`[[${page.link}]]`), () => draw());
     const draw = () => {
@@ -295,8 +320,7 @@ export class FieldForm {
         remove.setAttribute("aria-label", `Remove ${name}`);
         remove.addEventListener("click", () => {
           this.#write((frontmatter) => frontmatter.removeItem(slot.path(), index));
-          draw();
-          check();
+          shown();
           input.focus();
         });
         return make("li", {}, make("span", { textContent: name }), remove);
@@ -316,9 +340,11 @@ export class FieldForm {
     /** An entry's place in the note: its position, `"alone"` for a record without a list, none before it has a value. */
     interface Entry {
       readonly element: HTMLElement;
+      readonly remove: HTMLElement;
       at?: number | "alone";
     }
     const entries: Entry[] = [];
+    let notes: readonly LinkTarget[] = [];
     const list = make("div", { className: "svartz-submissions-entries" });
     const add = make("button", { type: "button", className: "sv-action", textContent: "Add entry" });
     const written = () => {
@@ -326,27 +352,37 @@ export class FieldForm {
       return Array.isArray(raw) ? raw.length : isBlank(raw) ? 0 : 1;
     };
     const pathOf = (entry: Entry): Path => (entry.at === "alone" ? slot.path() : [...slot.path(), entry.at ?? written()]);
-    const number = () => entries.forEach(({ element }, index) => (element.querySelector("legend")!.textContent = `Entry ${index + 1}`));
+    /** Call each entry by its own first value, and by its place while that is blank. */
+    const name = () => entries.forEach((entry, index) => {
+      const raw = entry.at === undefined ? undefined : valueAt(this.#read()?.values, pathOf(entry));
+      const called = entryName(fields, raw, (target) => pageName(target, notes));
+      entry.element.querySelector("legend")!.textContent = called ?? `Entry ${index + 1}`;
+      entry.remove.setAttribute("aria-label", `Remove entry ${called ?? index + 1}`);
+    });
 
     const draw = (at?: Entry["at"]) => {
       const element = make("fieldset", { className: "svartz-submissions-entry" }, make("legend"));
-      const entry: Entry = { element, at };
+      const remove = make("button", { type: "button", className: "sv-action", textContent: "Remove entry" });
+      const entry: Entry = { element, remove, at };
       entries.push(entry);
-      const start = () => {
-        if (entry.at !== undefined) return;
-        slot.start?.();
+      const start = (key: string, source: string) => {
+        if (entry.at !== undefined) return false;
         this.#write((frontmatter) => frontmatter.toList(slot.path()));
         for (const other of entries) if (other.at === "alone") other.at = 0;
-        entry.at = written();
+        // After the entries that show before it, whichever was filled in first.
+        const place = entries.slice(0, entries.indexOf(entry)).filter(({ at }) => at !== undefined).length;
+        for (const other of entries) if (typeof other.at === "number" && other.at >= place) other.at++;
+        entry.at = place;
+        this.#write((frontmatter) => frontmatter.insertRecord(slot.path(), place, key, source, slot.before));
+        return true;
       };
       const raw = at === undefined ? undefined : valueAt(this.#read()?.values, pathOf(entry));
       if (isBlank(raw) || (typeof raw === "object" && !Array.isArray(raw) && !(raw instanceof Date))) {
-        element.append(...fields.map((field, index) => this.#row({ field, start, before: fields.slice(0, index).map(({ name }) => name), path: () => [...pathOf(entry), field.name] })));
+        element.append(...fields.map((field, index) => this.#row({ field, start: (source) => start(field.name, source), before: fields.slice(0, index).map(({ name }) => name), path: () => [...pathOf(entry), field.name] })));
       } else {
-        const [mistake] = mistakesOf(slot.field, raw, slot.path());
+        const [mistake] = mistakesOf(slot.field, [raw], slot.path());
         element.append(make("p", { className: "svartz-submissions-mistake", textContent: mistake?.message ?? "" }));
       }
-      const remove = make("button", { type: "button", className: "sv-action", textContent: "Remove entry" });
       remove.addEventListener("click", () => {
         const { at: place } = entry;
         if (place !== undefined) {
@@ -355,7 +391,7 @@ export class FieldForm {
         }
         entries.splice(entries.indexOf(entry), 1);
         element.remove();
-        number();
+        name();
         add.focus();
       });
       element.append(remove);
@@ -366,10 +402,18 @@ export class FieldForm {
     const raw = this.#raw(slot);
     if (Array.isArray(raw)) raw.forEach((_, index) => draw(index));
     else if (!isBlank(raw)) draw("alone");
-    number();
+    name();
+    this.#written.push(name);
+    // A link is called by its page's title, once the site's pages are known.
+    if (fields.some(({ input }) => input.type === "page")) {
+      void loadLinks(this.site.endpoint).then((links) => {
+        notes = links?.notes ?? [];
+        name();
+      });
+    }
     add.addEventListener("click", () => {
       const { element } = draw();
-      number();
+      name();
       element.querySelector<HTMLElement>("input, select, textarea")?.focus();
     });
     return { element: make("div", {}, list, add) };
@@ -383,12 +427,11 @@ export class FieldForm {
       id,
       value: isBlank(value) ? undefined : value,
       describedBy: `${id}-help`,
-      invalid: check(),
+      invalid: !isBlank(value) && slot.field.problem(value) !== undefined,
       disabled: this.#disabled,
       onchange: (next) => {
         if (isBlank(next)) this.#write((frontmatter) => frontmatter.remove(slot.path()));
-        else {
-          slot.start?.();
+        else if (!slot.start?.(toSource(next, this.#read()?.inFlow(slot.path())))) {
           this.#write((frontmatter) => frontmatter.set(slot.path(), toSource(next, frontmatter.inFlow(slot.path())), slot.before));
         }
         const invalid = check();

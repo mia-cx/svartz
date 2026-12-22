@@ -74,7 +74,7 @@ it('gives each kind the input that fits it', async () => {
 		input.type === 'records' ? ['records', input.fields.map(shape)] : input.type === 'choice' ? input.options : input.type
 	];
 	expect(fields.map(shape)).toEqual([
-		['image', 'Image', undefined, true, 'The web address of an image', 'text'],
+		['image', 'Image', undefined, true, 'The web address of an image', 'image'],
 		['status', 'Status', undefined, false, undefined, ['maintained', 'griefed']],
 		['owner', 'Owner', undefined, false, undefined, 'page'],
 		['artists', 'Artists', undefined, false, undefined, 'page'],

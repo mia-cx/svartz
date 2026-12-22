@@ -11,7 +11,7 @@
 import { Annotation, StateField, type ChangeSpec, type Text } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { FieldForm } from "./field-form";
-import { encode } from "./frontmatter";
+import { encode, hasOtherFrontmatter } from "./frontmatter";
 import { REMOVE_ICON } from "./icons";
 import { frontmatterEnd } from "./live-preview";
 import { showType, writeType } from "./page-form";
@@ -163,7 +163,7 @@ class Properties {
           this.#type!.focus();
         });
       }
-      this.#form = new FieldForm(view, site, (changes) => this.#write(changes));
+      this.#form = new FieldForm(view, site, (changes) => this.#write(changes, true));
       this.element.append(this.#form.element, this.#others);
     }
     this.element.append(this.#list, this.#add);
@@ -202,16 +202,15 @@ class Properties {
 
   /**
    * Write `changes` to the frontmatter, as the panel's own edit. The rows count properties from the top, so one the
-   * form added or took out moves them; and a row can give the page another type.
+   * form added or took out moves them; and a row can give the page another type, or a field the form shows.
    */
-  #write(changes: ChangeSpec) {
+  #write(changes: ChangeSpec, fromForm = false) {
     const owned = () => this.#properties().filter(({ key }) => this.#form?.names.has(key)).length;
     const [count, type, fields] = [this.#properties().length, this.#typeSource(), owned()];
     this.view.dispatch({ changes, annotations: fromPanel.of(true), userEvent: "input" });
     if (!this.#form) return;
-    const inForm = this.#form.element.contains(document.activeElement);
-    if (this.#typeSource() !== type || (!inForm && owned() !== fields)) this.#render();
-    else if (inForm && this.#properties().length !== count) this.#listOthers();
+    if (this.#typeSource() !== type || (!fromForm && owned() !== fields)) this.#render();
+    else if (fromForm && this.#properties().length !== count) this.#listOthers();
   }
 
   #properties = () => readProperties(this.view.state.doc)?.properties ?? [];
@@ -234,6 +233,8 @@ class Properties {
     const { doc } = this.view.state;
     const shown = (key: string) => this.#form !== undefined && (key === "type" || this.#form.names.has(key));
     this.#list.replaceChildren(...this.#properties().flatMap((property, index) => (shown(property.key) ? [] : [this.#row(index, property.key, fieldOf(doc, property))])));
+    // A property added there would go above what the page has.
+    this.#add.hidden = hasOtherFrontmatter(doc);
     this.#others.hidden = !this.#form || this.#form.element.hidden || !this.#list.hasChildNodes();
     this.#lock(this.#editable);
   }

@@ -14,6 +14,12 @@ export function pageCalled(text: string, notes: readonly LinkTarget[]): LinkTarg
   return notes.find(({ link }) => link.toLowerCase() === name) ?? notes.find(({ title, aliases = [] }) => [title, ...aliases].some((other) => other.toLowerCase() === name));
 }
 
+const folderOf = ({ path }: LinkTarget) => path.slice(0, Math.max(path.lastIndexOf("/"), 0));
+const isShared = ({ title }: LinkTarget, notes: readonly LinkTarget[]) => notes.filter((other) => other.title.toLowerCase() === title.toLowerCase()).length > 1;
+
+/** What to call `page` in the form: its title, or the name links use where another page has the same title. */
+export const nameOf = (page: LinkTarget, notes: readonly LinkTarget[]): string => (isShared(page, notes) ? page.link : page.title);
+
 /** What a link to `text` holds: the page of that name, or the name without what a link can't hold. */
 export function linkTo(text: string, notes: readonly LinkTarget[]): string {
   const name = text.replace(/[[\]|#]/g, " ").replace(/\s+/g, " ").trim();
@@ -74,7 +80,8 @@ export function pagePicker(input: HTMLInputElement, endpoint: string, suggested:
     list.replaceChildren(...shown.map((page, index) => {
       const option = Object.assign(document.createElement("li"), { id: `${list.id}-${index}`, textContent: page.title });
       option.setAttribute("role", "option");
-      if (page.title !== page.link.slice(page.link.lastIndexOf("/") + 1)) option.append(Object.assign(document.createElement("span"), { textContent: page.link }));
+      const detail = isShared(page, notes) ? folderOf(page) || "Top level" : page.title === page.link.slice(page.link.lastIndexOf("/") + 1) ? "" : page.link;
+      if (detail) option.append(" ", Object.assign(document.createElement("span"), { textContent: detail }));
       // The input keeps its focus through a click.
       option.addEventListener("mousedown", (event) => event.preventDefault());
       option.addEventListener("click", () => choose(page));

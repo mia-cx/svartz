@@ -33,9 +33,16 @@ export function readValues(markdown: string): Values | undefined {
 export const valueAt = (values: unknown, path: Path): unknown =>
   path.reduce<unknown>((value, step) => (Array.isArray(value) || isRecord(value) ? (value as Record<string | number, unknown>)[step] : undefined), values);
 
-/** Whether YAML reads `text`, written plain, as something other than text: a number, a date or a boolean. */
+/**
+ * Whether `doc` starts with frontmatter that isn't YAML between two `---` lines: TOML, or a block that never ends. The
+ * editor writes none of it, and must never write YAML above it, which would turn what the page has into body text.
+ */
+export const hasOtherFrontmatter = (doc: Text): boolean => doc.lines > 1 && /^(?:---|\+\+\+)\s*$/.test(doc.line(1).text) && !frontmatterEnd(doc);
+
+/** Whether YAML reads all of `text`, written plain, as something other than text: a number, a date, a boolean or null. */
 export const readsTyped = (text: string) => {
-  const value = readValues(`---\nv: ${text}\n---\n`)?.v;
+  if (/^(?:null|~)$/i.test(text)) return true;
+  const value = text.includes("#") ? undefined : readValues(`---\nv: ${text}\n---\n`)?.v;
   return typeof value === "number" || typeof value === "boolean" || value instanceof Date;
 };
 
@@ -84,8 +91,9 @@ export class Frontmatter {
     private readonly end: number,
   ) {}
 
-  /** `undefined` when there is frontmatter that can't be read, which only Source mode can put right. */
+  /** `undefined` when there is frontmatter the editor can't read or write, which is Source mode's to change. */
   static read(doc: Text, lineBreak: string): Frontmatter | undefined {
+    if (hasOtherFrontmatter(doc)) return undefined;
     const end = frontmatterEnd(doc);
     if (!end) return new Frontmatter("", 0, undefined, {}, lineBreak, 0);
     const start = doc.line(1).to + 1;
@@ -124,7 +132,7 @@ export class Frontmatter {
   blank(path: Path): ChangeSpec[] {
     const { pair } = this.pairAt(path);
     if (!pair) return [];
-    return this.changes([{ from: this.colonEnd(pair), to: this.pairEnd(pair), insert: "" }]);
+    return this.changes([{ from: this.colonEnd(pair), to: this.pairEnd(pair), insert: this.headerComment(pair.value) }]);
   }
 
   /** Take out the key at `path`, or leave it blank where its line holds more: a comment, or a list item's only key. */
@@ -135,9 +143,9 @@ export class Frontmatter {
     const at = items.indexOf(pair);
     const from = pair.key.range![0];
     const to = this.pairEnd(pair);
-    if (map.flow) return this.changes([this.cutFlow(items.map((item) => [item.key.range![0], this.pairEnd(item)]), at)]);
+    if (map.flow) return this.changes(this.cutFlow(items.map((item) => [item.key.range![0], this.pairEnd(item)]), at));
     const line = this.lineStart(from);
-    const commented = this.text.slice(to, this.lineEnd(to)).trim() !== "";
+    const commented = this.text.slice(to, this.lineEnd(to)).trim() !== "" || this.headerComment(pair.value) !== "";
     if (commented) return this.blank(path);
     if (this.text.slice(line, from).trim() === "") {
       // The only property takes the whole frontmatter with it.
@@ -156,7 +164,7 @@ export class Frontmatter {
     const list = this.nodeAt(path);
     if (!isSeq(list) || list.items.length === 1) return this.remove(path);
     const items = list.items as Node[];
-    if (list.flow) return this.changes([this.cutFlow(items.map((item) => [item.range![0], this.endOf(item)]), index)]);
+    if (list.flow) return this.changes(this.cutFlow(items.map((item) => [item.range![0], this.endOf(item)]), index));
     const from = this.lineStart(this.dash(list, index));
     // The dash of a list's first item can share its line with what holds the list; the YAML editors write never does.
     return this.changes([{ from, to: Math.min(this.lineEnd(this.itemEnd(list, index)) + 1, this.text.length), insert: "" }]);
@@ -168,12 +176,33 @@ export class Frontmatter {
     if (!node || isSeq(node) || (isScalar(node) && node.value === null)) return [];
     const [from] = node.range!;
     const to = this.endOf(node);
+    if (isScalar(node)) {
+      // Inside brackets a comma splits a plain value, and a block can't stand at all: such a value is written anew.
+      const value = valueAt(this.values, path);
+      const source = this.text.slice(from, to);
+      const same = JSON.stringify(readValues(`---\nv: [${source}]\n---\n`)?.v) === JSON.stringify([value]);
+      const item = same ? source : toSource(typeof value === "string" ? value.trimEnd() : value, true);
+      return this.changes([{ from, to, insert: `[${item}]${this.headerComment(node)}` }]);
+    }
     if (!isMap(node) || node.flow) return this.changes([{ from, to: from, insert: "[" }, { from: to, to, insert: "]" }]);
     const edits: Edit[] = [{ from, to: from, insert: "- " }];
     for (let at = this.lineEnd(from) + 1; at < to; at = this.lineEnd(at) + 1) {
       if (this.text[at] !== "\n") edits.push({ from: at, to: at, insert: "  " });
     }
     return this.changes(edits);
+  }
+
+  /** Put a new record with one key in the list at `path`, before item `index` or, past the last, at its end. */
+  insertRecord(path: Path, index: number, key: string, source: string, before: readonly string[] = []): ChangeSpec[] {
+    const list = this.nodeAt(path);
+    if (!isSeq(list) || index >= list.items.length) return this.set([...path, index, key], source, before);
+    const entry = `${encode(key, "", { flow: list.flow })}: ${source}`;
+    if (list.flow) {
+      const at = (list.items[index] as Node).range![0];
+      return this.changes([{ from: at, to: at, insert: `{ ${entry} }, ` }]);
+    }
+    const dash = this.dash(list, index);
+    return this.changes([{ from: dash, to: dash, insert: `- ${entry}\n${this.indentOf(dash)}` }]);
   }
 
   private changes(edits: readonly Edit[]): ChangeSpec[] {
@@ -199,7 +228,8 @@ export class Frontmatter {
       // A value on the key's own line is replaced where it is, spacing included.
       const value = pair.value?.range?.[0] ?? from;
       const inPlace = to > from && !source.startsWith("\n") && !this.text.slice(from, value).includes("\n");
-      return [inPlace ? { from: value, to, insert: source } : { from, to, insert: `${source.startsWith("\n") ? "" : " "}${source}` }];
+      const text = `${source}${this.headerComment(pair.value)}`;
+      return [inPlace ? { from: value, to, insert: text } : { from, to, insert: `${source.startsWith("\n") ? "" : " "}${text}` }];
     }
     // A list item that is no record yet, or a note without readable properties.
     if (parentPath.length) return this.place(parentPath, `${key}: ${source}`, before);
@@ -208,7 +238,12 @@ export class Frontmatter {
   }
 
   private replace(node: Node, source: string): Edit {
-    return { from: node.range![0], to: this.endOf(node), insert: source };
+    return { from: node.range![0], to: this.endOf(node), insert: `${source}${this.headerComment(node)}` };
+  }
+
+  /** The comment after a block's `|` or `>`, which stays on the line when the block goes. */
+  private headerComment(node: Node | null): string {
+    return isScalar(node) ? /^[|>][^\s#]*([ \t]+#[^\n]*)/.exec(this.text.slice(node.range![0], node.range![1]))?.[1] ?? "" : "";
   }
 
   private append(list: YAMLSeq, source: string): Edit[] {
@@ -240,11 +275,15 @@ export class Frontmatter {
     return { from: at, to: at, insert: `\n${indent}${entry}` };
   }
 
-  /** One of `spans` between commas, with the comma that goes with it. */
-  private cutFlow(spans: readonly (readonly [from: number, to: number])[], at: number): Edit {
+  /** One of `spans` between commas, with the comma that goes with it. A comment beside that comma stays. */
+  private cutFlow(spans: readonly (readonly [from: number, to: number])[], at: number): Edit[] {
     const [from, to] = spans[at]!;
-    if (at > 0) return { from: spans[at - 1]![1], to, insert: "" };
-    return { from, to: spans[1]?.[0] ?? to, insert: "" };
+    const [start, end] = at > 0 ? [spans[at - 1]![1], from] : [to, spans[1]?.[0] ?? to];
+    const between = this.text.slice(start, end);
+    if (!between.includes("#")) return [{ from: Math.min(start, from), to: Math.max(end, to), insert: "" }];
+    const comma = start + /^(?:\s|#[^\n]*\n)*/.exec(between)![0].length;
+    const cuts = [{ from: comma, to: comma + 1, insert: "" }, { from, to, insert: "" }];
+    return at > 0 ? cuts : cuts.reverse();
   }
 
   private nodeAt(path: Path): Node | undefined {
