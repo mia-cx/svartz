@@ -42,7 +42,8 @@ export {
   ProtectionAuthenticationError,
   type ProtectedEnvelope,
 } from "./protection";
-export { ProtectedSession, mergeProtectedIndex, resolveProtectedBridgeImports, type ProtectedGroupPayload } from "./protected-session";
+export { attachmentPath } from "./attachment-path";
+export { ProtectedSession, encodeProtectedPayload, mergeProtectedIndex, resolveProtectedBridgeImports, type ProtectedGroupPayload } from "./protected-session";
 
 // Plugin contract — types
 export type {

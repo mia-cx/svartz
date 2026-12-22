@@ -4,10 +4,12 @@ import { dirname, resolve } from "node:path";
 import {
   createProtectionSalt,
   deriveProtectionKey,
+  encodeProtectedPayload,
   sealProtectedPayload,
   type Artifact,
   type IndexEntry,
   type PluginContext,
+  type ProtectedGroupPayload,
   type SearchDocument,
 } from "@svartz/core";
 import { lookup } from "mrmime";
@@ -68,11 +70,11 @@ export async function createProtectedGroupArtifact(
   const id = `vault:${ctx.config.id}:group:${token}`;
   const salt = createProtectionSalt();
   const key = await deriveProtectionKey(password, salt);
-  const payload = {
+  const payload: ProtectedGroupPayload = {
     version: 1, notes: compiled.notes, entries, search, graph,
     js: compiled.js, css: compiled.css, assets, bridgeImports: compiled.bridgeImports,
   };
-  const envelope = await sealProtectedPayload(key, salt, id, new TextEncoder().encode(JSON.stringify(payload)));
+  const envelope = await sealProtectedPayload(key, salt, id, encodeProtectedPayload(payload));
   const artifactKey = `assets/__svartz/protected/${token}.json`;
   return {
     key: artifactKey,

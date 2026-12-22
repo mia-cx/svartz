@@ -587,6 +587,15 @@ export const BROWSER_LANGUAGES: readonly { readonly id: BrowserLanguage; readonl
 const MULTIPART_BOUNDARY = 'svartz-example';
 const htmlAttribute = (value: string) => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
 
+/** Not `URL.canParse`: Safari 16 and Chrome before 120, inside Vite's default target, lack it. */
+function parseUrl(value: string): URL | undefined {
+	try {
+		return new URL(value);
+	} catch {
+		return undefined;
+	}
+}
+
 /**
  * A browser route's request: the raw HTTP request, with cookie parameters as
  * its `Cookie` header, and an HTML form when a form can send it (a POST with no
@@ -599,7 +608,7 @@ export function browserSnippets(
 	schemas: Readonly<Record<string, SchemaNode>>
 ): { readonly html?: string; readonly http: string } {
 	const { root, target, headers } = requestOf(operation, baseUrl);
-	const server = URL.canParse(root) ? new URL(root) : undefined;
+	const server = parseUrl(root);
 	const requestTarget = `${server ? server.pathname.replace(/\/$/, '') : root}${target}`;
 	const body = requestBodyExample(operation, schemas);
 	const contentType = operation.requestBody?.contentType ?? 'application/json';
