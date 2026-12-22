@@ -73,7 +73,18 @@ const context = (
 describe("v1 publication boundary", () => {
   it("fails closed for missing protected groups or passwords after publication filtering", () => {
     const unknown = context([note("locked.md", "SECRET", { password_group: "friends" })]);
-    expect(() => filterUnpublished().filterUnpublished!.run(unknown)).toThrow(/undefined password group/);
+    expect(() => filterUnpublished().filterUnpublished!.run(unknown)).toThrow('Note "locked.md" names the password group "friends", which this site doesn\'t have');
+
+    for (const [frontmatter, problem] of [
+      [{ password_group: null }, "needs the name of a password group"],
+      [{ password_group: ["friends"] }, "needs the name of a password group"],
+      [{ hide_locked: true }, "sets hide_locked without a password_group"],
+      [{ password_group: "friends", hide_locked: "yes" }, "needs true or false in hide_locked"],
+    ] as const) {
+      const ctx = context([note("locked.md", "SECRET", frontmatter)]);
+      Object.assign(ctx.config.passwordGroups, { friends: { env: "SVARTZ_TEST_PROTECTED_PASSWORD" } });
+      expect(() => filterUnpublished().filterUnpublished!.run(ctx)).toThrow(`Note "locked.md" ${problem}`);
+    }
 
     const missing = context([note("locked.md", "SECRET", { password_group: "friends" })]);
     Object.assign(missing.config.passwordGroups, { friends: { env: "SVARTZ_TEST_PROTECTED_PASSWORD" } });

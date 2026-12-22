@@ -18,9 +18,9 @@ Direct matches take precedence over the fallback. Use full vault paths when two 
 
 ## Give a page a URL
 
-Svartz normalizes folder and file names into URL segments. For example, `Guides/Setup Notes.md` publishes at `/guides/setup-notes/`. Add `slug: setup` for `/guides/setup/`. The slug must be a nonempty segment. It cannot contain slashes, normalize to `index`, or consist only of dots. Folder notes cannot set it.
+Svartz normalizes folder and file names into URL segments. For example, `Guides/Setup Notes.md` publishes at `/guides/setup-notes/`. Add `slug: setup` for `/guides/setup/`. The slug must be a nonempty segment. It cannot contain slashes, normalize to `index`, or consist only of dots. Folder notes cannot set it. The build warns about a slug it can't use, and the page keeps the address of its file name.
 
-Two explicit slugs that claim the same URL fail the build. Filename collisions receive numeric suffixes, with an exact filename winning over one that normalizes to the same path. A host's authored static route has priority, even over an explicit slug.
+When two notes give the same slug, the first by path has it. The other keeps the address of its file name, and the build warns. Filename collisions receive numeric suffixes, with an exact filename winning over one that normalizes to the same path. A host's authored static route has priority, even over an explicit slug.
 
 Use `aliases`, `alias`, or `permalink` to keep an old address as a redirect. Redirects do not replace canonical URLs or host-owned routes. Changing the `slug` alone does not keep the old address.
 

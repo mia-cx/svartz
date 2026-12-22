@@ -219,11 +219,12 @@ describe("reverting a page", () => {
     ["a revision that isn't one of the page's changes", { revision: "9" }, [], "not-a-change"],
     ["a revision that was a draft", {}, [["a", "---\ndraft: true\n---\n\nSet up the wiki.\n"], ["e", VANDALISED]], "hidden"],
     ["a revision that takes the hidden page's route", {}, [["a", "---\naliases: [secret]\n---\n\nSet up the wiki.\n"], ["e", VANDALISED]], "route"],
+    ["a revision with a slug, when the address of the page's file name is the hidden page's redirect", {}, [["a", "---\nslug: start\n---\n\nSet up the wiki.\n"], ["e", VANDALISED]], "route", { guide: { slug: "secret", href: null } }],
     ["a page that already reads so", {}, [["a", VANDALISED], ["e", VANDALISED]], "unchanged"],
-  ] as const)("refuses %s", async (_case, fields, contents, status) => {
-    const page = await wiki();
+  ] as const)("refuses %s", async (_case, fields, contents, status, aliases = {}) => {
+    const page = await wiki({ aliases });
     const { site, grace, commits: c } = page;
-    await site.grant("grace", "history:reverts:write", "page:wiki/guide");
+    for (const own of ["guide", "start"]) await site.grant("grace", "history:reverts:write", `page:wiki/${own}`);
     const github = replayGitHub([
       firstToken,
       historyExchange(GUIDE_PATH, listOf(page)),

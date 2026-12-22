@@ -104,6 +104,7 @@ const SUBMISSIONS_BUILD: BuildData = {
   routes: ROUTES,
   aliases: {},
   aliasesField: "aliases",
+  passwordGroups: [],
   vaultRoot: "content",
   folders: [""],
   links: [{ ...GUIDE, link: "Guide" }],
@@ -231,10 +232,10 @@ export async function disposeSites(): Promise<void> {
  * A wiki whose content branch is `main`, or with `defaultBranch`, the repository's default branch, unnamed in config.
  * An account reverts at most `revertsPerMinute` times a minute.
  */
-export async function createSite({ defaultBranch = false, revertsPerMinute = 100 } = {}) {
+export async function createSite({ defaultBranch = false, revertsPerMinute = 100, aliases = {} as HistoryData["claims"]["aliases"] } = {}) {
   const unnamed = <T extends { branch?: string }>({ branch: _, ...rest }: T) => rest;
   const source = { ...HISTORY.source, rateLimit: { limit: revertsPerMinute, period: 60 } };
-  const history: HistoryData = { ...HISTORY, source: defaultBranch ? unnamed(source) : source };
+  const history: HistoryData = { ...HISTORY, claims: { ...HISTORY.claims, aliases }, source: defaultBranch ? unnamed(source) : source };
   const submissions = defaultBranch ? unnamed(SUBMISSIONS) : SUBMISSIONS;
   const miniflare = new Miniflare({ modules: true, script: "export default {}", d1Databases: ["SVARTZ_DB"] });
   disposers.push(() => miniflare.dispose());

@@ -1,13 +1,16 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import sharp from "sharp";
 import type { Index, PluginContext, ResolvedConfig, SvartzTheme } from "@svartz/core";
 import { emitImages } from "../src/emit-images";
 
 const roots: string[] = [];
-afterEach(async () => Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))));
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+});
 
 async function context(options: { favicon?: string; host?: boolean; image?: string } = {}): Promise<PluginContext> {
   const root = await mkdtemp(join(tmpdir(), "svartz-images-"));
@@ -67,15 +70,38 @@ it("generates only public note previews and keeps explicit images", async () => 
   expect(ctx.index?.favicon?.svg).toBe("/blog/__svartz/favicon.svg");
 });
 
-it("fails on a missing image, except in a field a plugin checks on that note, which gets the generated preview", async () => {
+it.each(["socialImage", "image", "cover"])("warns about a missing %s and falls back, so one page never stops the build", async (field) => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const build = async (enabled: boolean) => {
+    const ctx = await context({ image: "/fallback.png" });
+    ctx.config.discovery.socialImages.enabled = enabled;
+    ctx.index = { ...ctx.index!, entries: ctx.index!.entries.map((entry) => ({ ...entry, properties: entry.slug === "custom" ? { [field]: "missing.png" } : {} })) };
+    // A plugin checks another field of that note.
+    ctx.meta.set("svartz:checkedImages", new Map([["custom.md", new Set(["banner"])]]));
+    await emitImages().emitArtifacts!.run(ctx);
+    return ctx.index?.entries.map(({ socialImage }) => socialImage);
+  };
+  expect((await build(true))?.[1]).toBe("/blog/__svartz/social/custom.png");
+  expect((await build(false))?.[1]).toBe("/fallback.png");
+  expect(warn.mock.calls).toEqual(Array(2).fill([`[svartz:images] custom.md: \`${field}\` names "missing.png", which isn't a published attachment, so the page has no preview image of its own`]));
+});
+
+it("draws a preview for a title and description with characters XML can't hold", async () => {
+  const ctx = await context();
+  ctx.index = { ...ctx.index!, entries: ctx.index!.entries.map((entry) => ({ ...entry, title: "Pas\u0001ted \uD800 🎨", description: "a\u0000b" })) };
+  await emitImages().emitArtifacts!.run(ctx);
+  const svgTitle = await sharp(ctx.artifacts.get("assets/__svartz/social/plain.png")!.contents).metadata();
+  expect(svgTitle.width).toBe(1200);
+});
+
+it("leaves the warning to a plugin that checks the field", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   const ctx = await context();
   ctx.files = ctx.files.filter(({ path }) => path !== "cover.png");
-  await expect(async () => emitImages().emitArtifacts!.run(ctx)).rejects.toThrow('Social image "cover.png" in "custom.md"');
-  ctx.meta.set("svartz:checkedImages", new Map([["custom.md", new Set(["image"])]]));
-  await expect(async () => emitImages().emitArtifacts!.run(ctx)).rejects.toThrow('Social image "cover.png" in "custom.md"');
   ctx.meta.set("svartz:checkedImages", new Map([["custom.md", new Set(["socialImage"])]]));
   await emitImages().emitArtifacts!.run(ctx);
   expect(ctx.index?.entries.find((entry) => entry.slug === "custom")?.socialImage).toBe("/blog/__svartz/social/custom.png");
+  expect(warn).not.toHaveBeenCalled();
 });
 
 it("takes an uploaded image as a note's social image", async () => {

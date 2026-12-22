@@ -42,25 +42,27 @@ export function pathRoute(path: string): string {
   return routeSlug(sourceSlug(path));
 }
 
-/** The route a note asks for before {@link allocateRoutes} settles clashes: its frontmatter `slug`, else its filename's. */
-export function requestedSlug(file: Pick<ProcessedFile, "path" | "frontmatter">): string {
+/** The route a note asks for, whether its `slug` gives it, and why a `slug` it has is ignored. */
+function readRoute(file: Pick<ProcessedFile, "path" | "frontmatter">): { route: string; explicit: boolean; problem?: string } {
   const source = sourceSlug(file.path);
-  if (!file.frontmatter || !("slug" in file.frontmatter)) return routeSlug(source);
+  const ignored = (problem?: string) => ({ route: routeSlug(source), explicit: false, problem });
+  if (!file.frontmatter || !("slug" in file.frontmatter)) return ignored();
 
   const value = file.frontmatter.slug;
   if (typeof value !== "string" || !value.trim() || value.includes("/") || value.includes("\\")) {
-    throw new Error(`Invalid slug in ${file.path}: expected a non-empty string without "/" or "\\".`);
+    return ignored('must be text without "/" or "\\", in quotes if it is a number');
   }
   const segment = normalizeSlugSegment(value);
-  if (!segment) throw new Error(`Invalid slug in ${file.path}: normalizes to empty.`);
-  if (/^\.+$/.test(segment)) throw new Error(`Invalid slug in ${file.path}: dot segments are not allowed.`);
-  if (segment === "index") throw new Error(`Invalid slug in ${file.path}: "index" names the folder, not a note.`);
-  if (source === "index" || source.endsWith("/index")) {
-    throw new Error(`Invalid slug in ${file.path}: folder notes cannot set slug.`);
-  }
+  if (!segment) return ignored("has nothing an address can use");
+  if (/^\.+$/.test(segment)) return ignored("can't be only dots");
+  if (segment === "index") return ignored('can\'t be "index", which names the folder');
+  if (source === "index" || source.endsWith("/index")) return ignored("can't rename a folder's own page");
   const parent = source.slice(0, source.lastIndexOf("/") + 1);
-  return routeSlug(`${parent}${segment}`);
+  return { route: routeSlug(`${parent}${segment}`), explicit: true };
 }
+
+/** The route a note asks for before {@link allocateRoutes} settles clashes: a usable frontmatter `slug`, else its filename's. */
+export const requestedSlug = (file: Pick<ProcessedFile, "path" | "frontmatter">): string => readRoute(file).route;
 
 function exactName(file: ProcessedFile, slug: string): boolean {
   const sourceStem = file.path.slice(0, -file.extension!.length).toLowerCase();
@@ -92,7 +94,8 @@ function sortPaths(group: readonly ProcessedFile[]): Map<ProcessedFile, string> 
 }
 
 /**
- * Assign canonical slugs before links, giving explicit slugs priority over filenames. Among one folder's notes that
+ * Assign canonical slugs before links, giving explicit slugs priority over filenames. A `slug` that can't be used, or
+ * that another note has, gives a warning and leaves the note its filename's. Among one folder's notes that
  * want one URL, `index` beats `_index` beats a note named after its folder ({@link folderNoteRank}); the rest are
  * numbered.
  */
@@ -102,16 +105,14 @@ export function allocateRoutes(
 ): void {
   const groups = new Map<string, ProcessedFile[]>();
   const explicitClaims = new Map<string, ProcessedFile>();
-  for (const file of files) {
-    if (!isNote(file)) continue;
-    const slug = requestedSlug(file);
-    if (file.frontmatter && "slug" in file.frontmatter) {
-      const existing = explicitClaims.get(slug);
-      if (existing) {
-        throw new Error(`Conflicting slug "${slug}" in ${existing.path} and ${file.path}.`);
-      }
-      explicitClaims.set(slug, file);
-    }
+  // In path order, so two notes with one slug don't trade it when discovery's order changes.
+  for (const file of files.filter(isNote).sort((left, right) => left.path.localeCompare(right.path))) {
+    const { route, explicit, problem } = readRoute(file);
+    const holder = explicit ? explicitClaims.get(route) : undefined;
+    const ignored = problem ?? (holder && `gives the address /${route}/, which ${holder.path} already has`);
+    if (ignored) console.warn(`[svartz:routes] ${file.path}: \`slug\` ${ignored}, so the page keeps the address of its file name`);
+    const slug = holder ? pathRoute(file.path) : route;
+    if (explicit && !holder) explicitClaims.set(slug, file);
     const group = groups.get(slug) ?? [];
     group.push(file);
     groups.set(slug, group);

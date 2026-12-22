@@ -83,8 +83,6 @@ export interface Problem {
 	readonly path: string;
 	readonly field?: string;
 	readonly message: string;
-	/** Nothing sensible can be built until it is fixed, so it fails the build. */
-	readonly fatal?: true;
 }
 
 /** One field a typed page sets. */
@@ -204,9 +202,8 @@ function readRecordFields(raw: Properties, parent: readonly FieldDefinition[] = 
 
 /**
  * The page types `pages` define, by name, and what is wrong with their definitions. A definition with a mistake still
- * defines its type, less the mistake, so one bad edit never takes a wiki's infoboxes down. Types that extend each other
- * in a circle are the one `fatal` problem, though this still answers with types that end. A password-protected note
- * defines nothing: public pages can't depend on what only some readers can open. `metadataFields` are the keys the
+ * defines its type, less the mistake, so one bad edit never takes a wiki's infoboxes down. The one
+ * that closes a circle of types extending each other extends nothing. A password-protected note defines nothing: public pages can't depend on what only some readers can open. `metadataFields` are the keys the
  * vault's config gives its metadata, beyond the default names.
  */
 export function readPageTypes(
@@ -266,7 +263,7 @@ export function readPageTypes(
 		}
 		if (lineage.includes(name)) {
 			const circle = [...lineage.slice(lineage.indexOf(name)), name];
-			problems.push({ path, fatal: true, message: `makes page types extend each other in a circle: ${circle.join(' → ')}` });
+			problems.push({ path, message: `makes page types extend each other in a circle: ${circle.join(' → ')}; it extends nothing until that is put right` });
 			return undefined;
 		}
 		return read(name, lineage);

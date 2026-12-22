@@ -55,6 +55,7 @@ import {
   type SourceResponse,
 } from "./api";
 import { appCommitter, appTokens, type AppCredentials } from "./app";
+import { assertBuildable } from "./buildable";
 import { routeClaims } from "./claims";
 import { commitAttribution } from "./restore";
 import { misconfigured, SubmissionError } from "./errors";
@@ -125,6 +126,8 @@ export interface BuildData {
   readonly aliases: Readonly<Record<string, RouteHolder>>;
   /** The frontmatter field the build reads aliases from, besides `alias` and `permalink`. */
   readonly aliasesField: string;
+  /** The names of the password groups the site has, which a page may be protected with. */
+  readonly passwordGroups: readonly string[];
   /** The vault's folder inside the repository, `""` at its root. */
   readonly vaultRoot: string;
   /** Vault folders that hold a published note, where new notes may go. `""` is the vault's top level. */
@@ -327,6 +330,7 @@ const submissions: ServerModuleFactory<ServerOptions, BuildData> = (options, dat
       if (!reader.identity) throw new SubmissionError("sign_in_required", 401, "Sign in to send edits from this site.");
       throw new SubmissionError("not_allowed", 403, "Your account can't edit this page.");
     }
+    assertBuildable(submission.markdown, data.passwordGroups);
     // Without the SHA of what the reader loaded, a commit couldn't tell whether it overwrites someone's change.
     if (destination === "commit" && submission.kind === "edit" && loaded === undefined) throw invalid();
     await guard({ token: turnstileToken, identity: reader.identity, clientAddress: context.clientAddress, env: context.env });
@@ -488,6 +492,7 @@ const submissions: ServerModuleFactory<ServerOptions, BuildData> = (options, dat
     github: target,
     ...(committer ? { committer } : {}),
     attribution: commitAttribution,
+    passwordGroups: data.passwordGroups,
     publicUrl,
   });
 

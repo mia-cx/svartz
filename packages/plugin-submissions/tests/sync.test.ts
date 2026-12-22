@@ -59,6 +59,7 @@ const BUILD: BuildData = {
   routes: { guide: { slug: "guide", href: "/wiki/guide/" } },
   aliases: {},
   aliasesField: "aliases",
+  passwordGroups: ["staff"],
   vaultRoot: "content",
   folders: [""],
   links: [GUIDE],
