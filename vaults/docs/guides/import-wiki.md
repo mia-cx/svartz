@@ -30,7 +30,9 @@ Give it the wiki's address, or any page on it. The importer shows the licence th
 - An infobox becomes its images and a table, where it sat in the article. Other templates keep what they showed.
 - A table that Markdown can't hold, such as one with merged cells, stays HTML. So does a table readers can fold.
 
-Two notes come with the articles. `Source licence` credits the wiki and is published with them. `Import report` is private and lists what needs a look: templates, missing files, errors, HTML tables, renamed articles and links to articles that didn't come over.
+Two notes come with the articles. `Source licence` credits the wiki and is published with them. `Import report` is private and lists what needs a look: templates, missing files, errors, HTML tables, renamed articles and links to articles that didn't come over. The next import from the same wiki replaces its report. If you already have a note with either name, yours stays and the importer's gets a number.
+
+Each article's `imported-from` property holds its address on the wiki. A later import knows the note by it, even after you move or rename the file, and leaves it as it is. When a note without that property already has an article's name, the article stays behind and the report lists it under Name taken.
 
 ## Leave articles out
 
@@ -50,7 +52,15 @@ hold:
 npx svartz import wikiplace.live --mapping mapping.yaml
 ```
 
-The import stops before it writes anything when the file names an article the wiki doesn't have, so a typo can't let a held article through.
+Write a title in any way the wiki itself accepts. If the wiki has since renamed the article, the old title still counts. The import stops before it writes anything when the file names an article the wiki doesn't have, so a typo can't let a held article through.
+
+## When the wiki's API is elsewhere
+
+A wiki's pages say where its API is. The importer uses that address only when it's on the same host as the page. For any other, such as a wiki on your own machine, give the API's address yourself:
+
+```sh
+npx svartz import http://localhost:8080/api.php
+```
 
 ## Limits
 

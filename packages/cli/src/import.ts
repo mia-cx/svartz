@@ -39,7 +39,7 @@ export function describeOffer(offer: Importer.ImportOffer, vault: string): strin
   ].join("\n");
 }
 
-/** Imports `address` and says how it went. Sets a failing exit code when an article didn't come over. */
+/** Imports `address` and says how it went. Sets a failing exit code when the wiki or the disk kept an article back. */
 export async function importCommand(address: string, flags: ImportFlags): Promise<void> {
   const { importWiki } = await loadImporter();
   const terminal = process.stdin.isTTY && process.stdout.isTTY;
@@ -67,6 +67,9 @@ export async function importCommand(address: string, flags: ImportFlags): Promis
 
   console.log(`Imported ${count(result.written, "article")} into ${flags.vault}.`);
   if (result.existing > 0) console.log(`${count(result.existing, "note")} already there, left unchanged.`);
+  if (result.nameTaken > 0) {
+    console.error(`${count(result.nameTaken, "article")} didn't come over: a note that isn't from this wiki has the name.`);
+  }
   if (result.failed > 0) {
     console.error(`${count(result.failed, "article")} didn't come over. Run the import again to retry.`);
     process.exitCode = 1;

@@ -2,6 +2,7 @@
 import { Effect } from "effect";
 import { readFile } from "node:fs/promises";
 import { parse } from "yaml";
+import { resolveTitles, type Wiki } from "./client";
 import { MappingInvalid } from "./errors";
 
 export interface Mapping {
@@ -46,3 +47,20 @@ export const readMapping = (file: string): Effect.Effect<Mapping, MappingInvalid
     try: () => readFile(file, "utf8"),
     catch: () => new MappingInvalid({ message: `Can't read the mapping file ${file}.` }),
   }).pipe(Effect.flatMap((source) => parseMapping(source, file)));
+
+/**
+ * The mapping with each title as the wiki stores it. The wiki does the spelling, since a hold that misses its article
+ * publishes it. A title that redirects names the article it leads to: renaming an article leaves a redirect behind.
+ */
+export const resolveMapping = (wiki: Wiki, mapping: Mapping) =>
+  Effect.gen(function* () {
+    const resolved = yield* resolveTitles(wiki, [...mapping.skip, ...mapping.hold]);
+    const unknown = [...resolved].filter(([, title]) => title === undefined).map(([asked]) => asked);
+    if (unknown.length > 0) {
+      return yield* new MappingInvalid({
+        message: `The mapping file names articles that ${wiki.name} doesn't have: ${unknown.join(", ")}.`,
+      });
+    }
+    const titles = (asked: readonly string[]) => [...new Set(asked.map((title) => resolved.get(title)!))];
+    return { skip: titles(mapping.skip), hold: titles(mapping.hold) } satisfies Mapping;
+  });

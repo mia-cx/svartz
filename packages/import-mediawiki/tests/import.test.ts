@@ -98,13 +98,33 @@ describe("the mapping file", () => {
     expect(await note("Import report")).toMatch(/## Held\n\n.+\n\n- Secret file\n/);
   });
 
+  it.each([
+    ["however the mapping writes the title", "guide:secret_file", {}],
+    ["when the mapping names a redirect to it, as it does once the wiki renames the article", "Old name", { "Old name": "Guide:Secret file" }],
+  ])("holds an article asked for by name %s", async (_case, hold, redirects) => {
+    const wiki = await smallWiki({ articles: { "Guide:Secret file": "<p>Names</p>", Plain: "<p>Plain</p>" }, redirects });
+    for (const only of [["Guide:Secret file", "Plain"], []]) {
+      const { result, vault } = await run(wiki.address, { mappingFile: `hold:\n  - ${hold}\n`, only });
+      expect(result).toMatchObject({ written: 1, held: 1 });
+      expect((await readdir(vault)).sort()).toEqual(["Import report.md", "Plain.md", "Source licence.md"]);
+    }
+  });
+
+  it("may hold articles a partial import doesn't ask for", async () => {
+    const wiki = await smallWiki({ articles });
+    const { result } = await run(wiki.address, { mappingFile: "hold:\n  - Secret file\n", only: ["Plain"] });
+    expect(result).toMatchObject({ written: 1, held: 0 });
+  });
+
   // A mistake here could publish an article somebody meant to hold.
   it.each([
     ["an unknown key", "held:\n  - Secret file\n", 'doesn\'t know "held"'],
     ["an article the wiki doesn't have", "hold:\n  - Secret flie\n", "doesn't have: Secret flie"],
-  ])("stops the import at %s", async (_problem, mappingFile, message) => {
+    ["an article the wiki doesn't have, in a partial import", "hold:\n  - Secret flie\n", "doesn't have: Secret flie", ["Secret file"]],
+    ["two titles run together", "hold:\n  - Secret file|Plain\n", "doesn't have: Secret file|Plain"],
+  ])("stops the import at %s", async (_problem, mappingFile, message, only?: string[]) => {
     const wiki = await smallWiki({ articles });
-    const error = await run(wiki.address, { mappingFile }).catch((cause: unknown) => cause);
+    const error = await run(wiki.address, { mappingFile, only }).catch((cause: unknown) => cause);
     expect(error).toBeInstanceOf(MappingInvalid);
     expect((error as Error).message).toContain(message);
   });
@@ -116,8 +136,65 @@ describe("files", () => {
     const vault = await temporaryFolder();
     await writeFile(path.join(vault, "index.md"), "Ours\n");
     const { result } = await run(wiki.address, { vault });
-    expect(result).toMatchObject({ written: 1, existing: 1 });
+    expect(result).toMatchObject({ written: 1, nameTaken: 1 });
     expect(await readFile(path.join(vault, "index.md"), "utf8")).toBe("Ours\n");
+    expect(await readFile(result!.report, "utf8")).toMatch(/## Name taken\n\n.+\n\n- Home: \[\[index\]\]\n/);
+  });
+
+  it("replaces its own report, and never a note somebody else wrote", async () => {
+    const wiki = await smallWiki({ articles: { Home: "<p>Hi</p>" } });
+    const vault = await temporaryFolder();
+    for (const name of ["Import report", "Source licence"]) await writeFile(path.join(vault, `${name}.md`), "Ours\n");
+    await run(wiki.address, { vault });
+    const { result } = await run(wiki.address, { vault });
+    for (const name of ["Import report", "Source licence"]) expect(await readFile(path.join(vault, `${name}.md`), "utf8")).toBe("Ours\n");
+    expect((await readdir(vault)).sort()).toEqual([
+      "Import report (2).md", "Import report.md", "Source licence (2).md", "Source licence.md", "index.md",
+    ]);
+    expect(result!.report).toBe(path.join(vault, "Import report (2).md"));
+    // The second import found the first one's article, and its report says so.
+    expect(await readFile(result!.report, "utf8")).toContain("## Already in the vault");
+  });
+
+  it("keeps each article's file name when a later import brings more of them", async () => {
+    const wiki = await smallWiki({ articles: { "A:B": "<p>Colon</p>", "A-B": "<p>Dash</p>", Links: '<p><a rel="mw:WikiLink" href="./A:B">c</a></p>' } });
+    const vault = await temporaryFolder();
+    const read = (name: string) => readFile(path.join(vault, `${name}.md`), "utf8");
+    await run(wiki.address, { vault, only: ["A:B"] });
+    const { result } = await run(wiki.address, { vault });
+    expect(result).toMatchObject({ written: 2, existing: 1, nameTaken: 0 });
+    expect(await read("A-B")).toContain("Colon");
+    expect(await read("A-B (2)")).toContain("Dash");
+    expect(await read("Links")).toContain("[[A-B|c]]");
+  });
+
+  it("gives a held article its file name already, so lifting the hold moves no other", async () => {
+    const wiki = await smallWiki({ articles: { "What-": "<p>Dash</p>", "What?": "<p>Mark</p>" } });
+    const vault = await temporaryFolder();
+    const read = (name: string) => readFile(path.join(vault, `${name}.md`), "utf8");
+    const mapping = path.join(await temporaryFolder(), "mapping.yaml");
+    await writeFile(mapping, "hold:\n  - What-\n");
+    await run(wiki.address, { vault, mapping });
+    const { result } = await run(wiki.address, { vault });
+    expect(result).toMatchObject({ written: 1, existing: 1, nameTaken: 0 });
+    expect(await read("What-")).toContain("Dash");
+    expect(await read("What- (2)")).toContain("Mark");
+  });
+
+  it("keeps an article below another whose file has the folder's name", async () => {
+    const wiki = await smallWiki({ articles: { Guide: "<p>1</p>", "Guide.md/Start": "<p>2</p>", Later: "<p>3</p>" } });
+    const { result, note } = await run(wiki.address);
+    expect(result).toMatchObject({ written: 3 });
+    expect(await note("Guide-md/Start")).toContain('title: "Guide.md/Start"');
+  });
+
+  it("goes on when a file in the vault stands where an article needs a folder", async () => {
+    const wiki = await smallWiki({ articles: { "Guide/Start": "<p>1</p>", Later: "<p>2</p>" } });
+    const vault = await temporaryFolder();
+    await writeFile(path.join(vault, "Guide"), "");
+    const { result } = await run(wiki.address, { vault });
+    expect(result).toMatchObject({ written: 1, failed: 1 });
+    expect(await readFile(result!.report, "utf8")).toMatch(/## Not imported\n\n.+\n\n- Guide\/Start: /);
   });
 
   it("gives every article a name of its own that a file can have, and keeps the old name working", async () => {
@@ -132,8 +209,10 @@ describe("files", () => {
       "ABC.md", "Abc (2).md", "Escape.md", "Import report (2).md", "Import report.md", "Links.md", "Source licence.md",
       "Tools", "Tools/Index (article).md", "What-.md",
     ]);
-    expect(await note("What-")).toBe('---\ntitle: "What?"\naliases:\n  - "What?"\n---\n\n1\n');
-    expect(await note("Links")).toBe("[[Abc (2)|x]] [[What-|y]]\n");
+    expect(await note("What-")).toBe(
+      '---\ntitle: "What?"\naliases:\n  - "What?"\nimported-from: "https://small.example/wiki/What%3F"\n---\n\n1\n',
+    );
+    expect(await note("Links")).toContain("\n[[Abc (2)|x]] [[What-|y]]\n");
   });
 });
 
@@ -177,6 +256,14 @@ describe("requests", () => {
     expect(wiki.requests).toHaveLength(1);
   });
 
+  it("don't follow a wiki to an API on another host, unless given its address", async () => {
+    const other = await smallWiki({ articles: { Home: "<p>Hi</p>" } });
+    const wiki = await smallWiki({ articles: {}, namesApi: `${other.address}/api.php` });
+    await expect(run(wiki.address)).rejects.toThrow(`${other.address}/api.php`);
+    expect(other.requests).toHaveLength(0);
+    expect((await run(`${other.address}/api.php`)).result).toMatchObject({ written: 1 });
+  });
+
   it("say so when the address isn't a wiki", async () => {
     const wiki = await smallWiki({ articles: {}, intercept: () => ({ body: "<h1>A shop</h1>" }) });
     await expect(run(wiki.address)).rejects.toBeInstanceOf(WikiNotFound);
@@ -189,7 +276,7 @@ it("turns categories into tags, except those the wiki hides", async () => {
     articles: { One: `<p>1</p>${category("Official_events#key")}${category("Pages_with_errors")}` }, hiddenCategories: ["Pages with errors"],
   });
   const { note } = await run(wiki.address);
-  expect(await note("One")).toBe('---\ntags:\n  - "official-events"\n---\n\n1\n');
+  expect(await note("One")).toMatch(/^---\ntags:\n {2}- "official-events"\nimported-from: /);
 });
 
 it("follows links on a wiki without short addresses", async () => {
@@ -201,7 +288,7 @@ it("follows links on a wiki without short addresses", async () => {
     },
   });
   const { note } = await run(wiki.address);
-  expect(await note("One")).toBe("[[R&D#Lab|lab]] [past](https://small.example/index.php?title=R%26D&action=history)\n");
+  expect(await note("One")).toContain("[[R&D#Lab|lab]] [past](https://small.example/index.php?title=R%26D&action=history)\n");
 });
 
 it("imports only the articles asked for, and links to the others as left out", async () => {

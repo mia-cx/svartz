@@ -51,6 +51,18 @@ const CASES: Record<string, { html: string; markdown: string }> = {
     html: `<p>A${reference("src-1", "src")} b${reference("src-1", "src")} c${reference("2")}</p><h2>References</h2>${references(["src-1", "Source"], ["2", "Other"])}`,
     markdown: "A[^src] b[^src] c[^2]\n\n[^src]: Source\n\n[^2]: Other\n",
   },
+  "footnotes that read alike and lead elsewhere stay apart": {
+    html: `<p>A${reference("1")} b${reference("2")}</p>${references(["1", '<a href="https://a.example/">Statement</a>'], ["2", '<a href="https://b.example/">Statement</a>'])}`,
+    markdown: "A[^1] b[^2]\n\n[^1]: [Statement](https://a.example/)\n\n[^2]: [Statement](https://b.example/)\n",
+  },
+  "a footnote marked up as newer Parsoid does": {
+    html: `<p>A${reference("1")}</p>${references(["1", "Why"]).replace('"reference-text"', '"mw-reference-text"')}`,
+    markdown: "A[^1]\n\n[^1]: Why\n",
+  },
+  "a footnote inside inline HTML follows it": {
+    html: `<p>A <small>detail${reference("1")}</small>.</p>${references(["1", "Why"])}`,
+    markdown: "A <small>detail</small>[^1].\n\n[^1]: Why\n",
+  },
   "a simple table": {
     html: `<table class="wikitable"><caption>Scores</caption><tbody><tr><th>Team</th><th>Points</th></tr><tr><th>Void</th><td><div>1</div><div>${link("./Target", "best | last")}</div></td></tr></tbody></table>`,
     markdown: "**Scores**\n\n| Team | Points |\n| - | - |\n| **Void** | 1<br>[[Target\\|best last]] |\n",
@@ -83,6 +95,14 @@ const CASES: Record<string, { html: string; markdown: string }> = {
     html: `<p>Before</p>${infobox({ place: "Paris", unused: "x" })}<p>After</p>`,
     markdown: "Before\n\n| Small box | |\n| - | - |\n| **Where** | |\n| Place | Paris |\n| Size | unknown |\n\nAfter\n",
   },
+  "an infobox with values keeps them beside a blank one": {
+    html: `<aside class="portable-infobox" about="#mwt9"><h2 class="pi-title">Full</h2><div class="pi-data"><h3 class="pi-data-label">Size</h3><div class="pi-data-value">Big</div></div></aside><p>And</p>${infobox({ place: "Paris" })}`,
+    markdown: "| Full | |\n| - | - |\n| Size | Big |\n\nAnd\n\n| Small box | |\n| - | - |\n| **Where** | |\n| Place | Paris |\n| Size | unknown |\n",
+  },
+  "an infobox inside a table that stays HTML gets its values and links": {
+    html: `<table><tbody><tr><td colspan="2">${infobox({ place: "Paris" })}</td></tr><tr><td><aside class="portable-infobox"><div class="pi-data"><div class="pi-data-value">${link("./Target", "T")}</div></div></aside></td></tr></tbody></table>`,
+    markdown: '<table><tbody>\n<tr><td colspan="2"><p></p><div> <div> Small box </div> <div> Where </div> <div> <div> Place </div> <div> Paris </div> </div> <div> <div> Size </div> <div> unknown </div> </div> </div></td></tr>\n<tr><td><aside><div><div><a href="../target/">T</a></div></div></aside></td></tr></tbody>\n</table>\n',
+  },
   "terms, inline HTML, and formatting with blanks inside it": {
     html: "<dl><dt>Term</dt><dd>Meaning</dd></dl><p>H<sub>2</sub>O is<b> wet </b>and <s>dry</s><script>track()</script></p>",
     markdown: "**Term**\n\nMeaning\n\nH<sub>2</sub>O is **wet** and ~~dry~~\n",
@@ -105,5 +125,6 @@ beforeAll(async () => {
 });
 
 it.each(Object.entries(CASES).map(([name, { markdown }], index) => ({ name, markdown, index })))("$name", async ({ markdown, index }) => {
-  expect(await readFile(path.join(vault, `Case ${index}.md`), "utf8")).toBe(markdown);
+  const note = await readFile(path.join(vault, `Case ${index}.md`), "utf8");
+  expect(note.replace(/^---\n.*?\n---\n\n/s, "")).toBe(markdown);
 });

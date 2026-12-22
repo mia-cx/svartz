@@ -6,9 +6,9 @@ import type { Element, ElementContent, Properties } from "hast";
 import { toHtml } from "hast-util-to-html";
 import GithubSlugger from "github-slugger";
 import { visit } from "unist-util-visit";
-import type { Wiki } from "./client";
+import { articleAddress, type Wiki } from "./client";
 import {
-  attribute, element, findElement, findElements, hasClass, isBlank, isElement, isInfobox, parseBody, parseData, plainText, relations, roles, text,
+  attribute, element, findElement, findElements, hasClass, isBlank, isBlankInfobox, isElement, isInfobox, parseBody, parseData, plainText, relations, roles, text,
   type TemplateData,
 } from "./html";
 import { BLOCK_SOURCE, FOOTNOTE, INLINE_SOURCE, writeMarkdown, type FootnoteText } from "./markdown";
@@ -123,7 +123,7 @@ export function linkCategories(markdown: string, note: Note, wiki: Wiki, tags: R
     const tag = categoryTag(category);
     return tags.has(tag)
       ? relativeAddress(note, `tags/${tag}`)
-      : wiki.articleUrl.replace("$1", () => `Category:${encodeURIComponent(category.replaceAll(" ", "_"))}`);
+      : articleAddress(wiki, `Category:${category}`);
   });
 }
 
@@ -183,7 +183,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
   const notesById = new Map<string, Element>();
   const collectNotes = (root: Element, prefix: string) => {
     for (const item of findElements(root, (node) => node.tagName === "li" && /^cite_note-/.test(attribute(node, "id") ?? ""))) {
-      const content = findElement(item, (node) => hasClass(node, "reference-text"));
+      const content = findElement(item, (node) => hasClass(node, "mw-reference-text") || hasClass(node, "reference-text"));
       if (content) notesById.set(prefix + attribute(item, "id")!, content);
     }
   };
@@ -201,8 +201,10 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     const id = fragment === undefined ? undefined : notePrefix + decodeFragment(fragment);
     const content = id === undefined ? undefined : notesById.get(id);
     if (id === undefined || content === undefined) return undefined;
-    // The same note in an infobox and in the text is one footnote.
-    const key = plainText(content) || id;
+    // The same note in an infobox and in the text is one footnote. Notes that only read the same can cite other sources.
+    const targets = findElements(content, (child) => child.tagName === "a" || isMedia(child))
+      .map((child) => linkUrl(attribute(child, "href") ?? attribute(child, "src") ?? ""));
+    const key = plainText(content) || targets.length > 0 ? JSON.stringify([plainText(content), targets]) : id;
     const known = labels.get(key);
     if (known !== undefined) return known;
 
@@ -301,7 +303,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     const hasMedia = findElement(node, isMedia) !== undefined;
     if (target.kind === "none" || isImageLink(node)) return convertAll(node.children);
     if (target.kind === "note" || target.kind === "unwritten") {
-      if (hasMedia) return target.kind === "note" ? [inlineHtml(node)] : convertAll(node.children);
+      if (hasMedia) return target.kind === "note" ? inlineHtml(node) : convertAll(node.children);
       const path = target.kind === "note" ? target.note.path : wikilinkPart(target.title);
       const section = target.kind === "note" && target.section ? `#${wikilinkPart(target.section.replaceAll("#", " "))}` : "";
       const label = wikilinkPart(plainText(node)) || path;
@@ -318,14 +320,22 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
   /** `value` written as it is, where the tree around it reads `label`. */
   const inlineSource = (value: string, label: string) => element(INLINE_SOURCE, { value }, [text(label)]);
   const footnoteReference = (label: string) => element(FOOTNOTE, { value: label }, [text(label)]);
-  const inlineHtml = (node: Element) => inlineSource(htmlSource(node).html, plainText(node) || node.tagName);
+
+  /** HTML within a line, then the footnotes it refers to: Svartz lists a footnote only when Markdown refers to it. */
+  function inlineHtml(node: Element): ElementContent[] {
+    const { html, footnotes: used } = htmlSource(node, false);
+    return [inlineSource(html, plainText(node) || node.tagName), ...used.map(footnoteReference)];
+  }
 
   /** Encodes what Svartz would still read as Obsidian syntax inside HTML. */
   const protectHtml = (html: string) =>
     html.replace(/==/g, "&#61;&#61;").replace(/%%/g, "&#37;&#37;").replace(/\[\[/g, "&#91;&#91;");
 
-  /** `node` as one run of HTML without blank lines, which would end it in Markdown, and the footnotes it refers to. */
-  function htmlSource(node: Element): { html: string; footnotes: string[] } {
+  /**
+   * `node` as one run of HTML without blank lines, which would end it in Markdown, and the footnotes it refers to.
+   * `marksFootnotes` says whether the HTML shows where each one belongs.
+   */
+  function htmlSource(node: Element, marksFootnotes: boolean): { html: string; footnotes: string[] } {
     const used: string[] = [];
     const clean = (child: ElementContent, literal: boolean): ElementContent[] => {
       if (child.type === "text") {
@@ -333,11 +343,12 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
       }
       if (child.type !== "element" || DROPPED.has(child.tagName) || isHidden(child)) return [];
       const inside = (parent: Element) => parent.children.flatMap((grandchild) => clean(grandchild, literal || parent.tagName === "pre"));
-      if (isInfobox(child)) return infobox(child).flatMap((part) => clean(part, literal));
+      if (isBlankInfobox(child) && filledInfoboxes.has(child)) return fromFilled(child, (box) => clean(box, literal));
       if (isReference(child)) {
         const label = footnoteLabel(child);
         if (label === undefined) return [];
         if (!used.includes(label)) used.push(label);
+        if (!marksFootnotes) return [];
         const number = [...labels.values()].indexOf(label) + 1;
         return [element("sup", {}, [element("a", { href: `#user-content-fn-${label.toLowerCase()}` }, [text(`[${number}]`)])])];
       }
@@ -378,7 +389,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
   }
 
   function blockHtml(node: Element): ElementContent[] {
-    const { html, footnotes: used } = htmlSource(node);
+    const { html, footnotes: used } = htmlSource(node, true);
     if (!html) return [];
     // Svartz lists a footnote only when Markdown refers to it, so the ones the HTML uses follow it.
     const references = used.map(footnoteReference);
@@ -405,7 +416,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
   function media(node: Element, standsAlone: boolean, caption = ""): ElementContent[] {
     const src = attribute(node, "src") || findElement(node, (child) => child.tagName === "source") ? mediaSource(node) : undefined;
     if (!src) return [];
-    if (node.tagName !== "img") return [inlineHtml(element(node.tagName, { controls: true, src }, []))];
+    if (node.tagName !== "img") return inlineHtml(element(node.tagName, { controls: true, src }, []));
     const large = Number(attribute(node, "width") ?? 0) >= ICON_WIDTH;
     // MediaWiki falls back to the file's name, which describes nothing.
     const alt = attribute(node, "alt") ?? "";
@@ -659,13 +670,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
       return label === undefined ? [] : [footnoteReference(label)];
     }
     if (isReferenceList(node)) return [element(REFERENCES, {}, [])];
-    if (isInfobox(node)) {
-      const box = filledInfoboxes.get(node);
-      notePrefix = box ? FILLED : "";
-      const content = infobox(box ?? node);
-      notePrefix = "";
-      return content;
-    }
+    if (isInfobox(node)) return filledInfoboxes.has(node) ? fromFilled(node, infobox) : infobox(node);
     if (isGallery(node)) return gallery(node);
     if (node.tagName === "figure") return figure(node);
     if (isFile(node) && !findElement(node, isMedia)) {
@@ -678,7 +683,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     if (node.tagName === "a") return link(node);
     if (isMedia(node)) return media(node, false);
     if (node.tagName === "iframe") return blockHtml(node);
-    if (INLINE_HTML.has(node.tagName)) return plainText(node) || findElement(node, isMedia) ? [inlineHtml(node)] : [];
+    if (INLINE_HTML.has(node.tagName)) return plainText(node) || findElement(node, isMedia) ? inlineHtml(node) : [];
     if (EMPHASIS.has(node.tagName)) return formatted(node, node.tagName);
     if (["s", "strike", "del"].includes(node.tagName)) return formatted(node, "del");
     if (node.tagName === "tt") return [element("code", {}, node.children)];
@@ -697,10 +702,18 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
   const filledInfoboxes = new Map<Element, Element>();
   if (filled) {
     const boxes = findElements(filled, isInfobox);
-    findElements(body, isInfobox).forEach((blank, index) => {
+    findElements(body, isBlankInfobox).forEach((blank, index) => {
       const box = boxes[index];
       if (box) filledInfoboxes.set(blank, box);
     });
+  }
+
+  /** Reads the filled infobox that stands for `blank`, with its own numbering of footnotes. */
+  function fromFilled(blank: Element, read: (box: Element) => ElementContent[]): ElementContent[] {
+    notePrefix = FILLED;
+    const content = read(filledInfoboxes.get(blank)!);
+    notePrefix = "";
+    return content;
   }
 
   // An infobox's headings become table rows, so they neither take a slug nor count for the shift.

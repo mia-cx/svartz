@@ -57,6 +57,9 @@ export function parseBody(html: string): Element {
 }
 
 export const isInfobox = (node: Element): boolean => hasClass(node, "portable-infobox");
+/** An infobox Parsoid rendered without its values. */
+export const isBlankInfobox = (node: Element): boolean =>
+  isInfobox(node) && !findElement(node, (child) => ["pi-data", "pi-data-value", "pi-image"].some((name) => hasClass(child, name)));
 
 /** What Parsoid attaches to an expanded template. */
 export interface TemplateData {

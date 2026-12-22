@@ -27,6 +27,8 @@ export class MappingInvalid extends Data.TaggedError("MappingInvalid")<{
 /** A file of the vault couldn't be read or written. */
 export class VaultWriteFailed extends Data.TaggedError("VaultWriteFailed")<{
   readonly path: string;
+  /** What the file system calls the problem, such as `ENOSPC`. */
+  readonly code?: string;
   readonly message: string;
 }> {}
 

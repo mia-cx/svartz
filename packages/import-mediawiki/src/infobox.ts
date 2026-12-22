@@ -7,14 +7,14 @@ import { Effect } from "effect";
 import { isPageFailure, readPage, renderWikitext, type Wiki } from "./client";
 import type { WikiRequestFailed } from "./errors";
 import {
-  attribute, findElement, findElements, hasClass, isElement, isInfobox, parseBody, parseData, roles, type TemplateData,
+  attribute, findElement, findElements, isBlankInfobox, isElement, parseBody, parseData, roles, type TemplateData,
 } from "./html";
 
 /** The width MediaWiki gives an infobox's images. */
 const IMAGE_WIDTH = 270;
 
 interface FilledInfoboxes {
-  /** One `portable-infobox` for each the article has, in order. */
+  /** One infobox for each blank one the article has, in order. */
   readonly html: string;
   /** Whether the wiki refused to render the values, so `html` holds their wikitext. */
   readonly raw: boolean;
@@ -24,8 +24,6 @@ const EXTENSION = "mw:Extension/infobox";
 /** The infobox's XML, which an extension tag carries where it was written. */
 const definitionOn = (node: Element | undefined): string | undefined =>
   node && parseData<{ body: { extsrc?: string } }>(node).body?.extsrc;
-
-const isBlank = (box: Element) => !findElement(box, (node) => hasClass(node, "pi-data") || hasClass(node, "pi-image"));
 
 /** An image parameter names a file, alone or as an embed of any size. */
 function imageWikitext(value: string): string {
@@ -101,8 +99,8 @@ export function infoboxFiller(wiki: Wiki) {
   return (html: string, title: string): Effect.Effect<FilledInfoboxes | undefined, WikiRequestFailed> =>
     Effect.gen(function* () {
       const body = parseBody(html);
-      const boxes = findElements(body, isInfobox);
-      if (!boxes.some(isBlank)) return undefined;
+      const boxes = findElements(body, isBlankInfobox);
+      if (boxes.length === 0) return undefined;
 
       const infoboxes: { definition: string; parameters: Record<string, string> }[] = [];
       for (const box of boxes) {

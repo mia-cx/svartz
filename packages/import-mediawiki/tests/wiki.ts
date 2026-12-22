@@ -79,6 +79,8 @@ export interface SmallWiki {
   redirects?: Record<string, string>;
   rights?: { text: string; url: string };
   hiddenCategories?: string[];
+  /** The API address its pages name, its own by default. */
+  namesApi?: string;
   /** Where articles live, `/wiki/$1` by default. */
   articlePath?: string;
   /** Other pages by title, such as templates. */
@@ -87,15 +89,22 @@ export interface SmallWiki {
   intercept?: (request: Request) => Answer | undefined;
 }
 
+/** A title as MediaWiki normalises it: `guide:how_to` is `Guide:How to`. */
+const normalise = (title: string) => {
+  const capital = (part: string) => part.charAt(0).toUpperCase() + part.slice(1);
+  const spaced = title.replaceAll("_", " ").trim();
+  return spaced.toLowerCase().startsWith("guide:") ? `Guide:${capital(spaced.slice(6).trim())}` : capital(spaced);
+};
+
 /** A wiki laid out as wiki.gg's are, with its API at the root. It lists two pages at a time, so listings continue. */
-export const smallWiki = ({ articles, redirects = {}, rights, hiddenCategories = [], articlePath = "/wiki/$1", pages = {}, intercept }: SmallWiki): Promise<TestWiki> => {
+export const smallWiki = ({ articles, redirects = {}, rights, hiddenCategories = [], articlePath = "/wiki/$1", namesApi, pages = {}, intercept }: SmallWiki): Promise<TestWiki> => {
   const titles = Object.keys(articles);
   const document = (body: string): Answer => ({ body: `<!DOCTYPE html><html><head></head><body>${body}</body></html>` });
   return serve((request, origin) => {
     const intercepted = intercept?.(request);
     if (intercepted) return intercepted;
     const { path: pathname, query } = request;
-    if (pathname === "/") return { body: `<link rel="EditURI" type="application/rsd+xml" href="//${new URL(origin).host}/api.php?action=rsd">` };
+    if (pathname === "/") return { body: `<link rel="EditURI" type="application/rsd+xml" href="${namesApi ?? `//${new URL(origin).host}/api.php`}?action=rsd">` };
     const revision = /^\/rest\.php\/v1\/revision\/(\d+)\/html$/.exec(pathname)?.[1];
     if (revision) return document(articles[titles[Number(revision) - 1]!]!);
     const page = /^\/rest\.php\/v1\/page\/(.+)\/html$/.exec(pathname)?.[1];
@@ -110,16 +119,18 @@ export const smallWiki = ({ articles, redirects = {}, rights, hiddenCategories =
         rightsinfo: rights ?? { text: "", url: "" },
         namespaces: Object.fromEntries([
           { id: 0, name: "", content: true }, { id: 2, name: "User", content: false }, { id: 6, name: "File", content: false },
-          { id: 10, name: "Template", content: false }, { id: 14, name: "Category", content: false },
+          { id: 10, name: "Template", content: false }, { id: 14, name: "Category", content: false }, { id: 110, name: "Guide", content: true },
         ].map((namespace) => [namespace.id, namespace])),
       } });
     }
     if (query.get("list") === "allcategories") {
       return json({ query: { allcategories: hiddenCategories.map((category) => ({ category, hidden: true })) } });
     }
-    const found = (title: string) => ({ title, lastrevid: titles.indexOf(title) + 1, length: articles[title]!.length, contentmodel: "wikitext" });
+    const found = (title: string) => ({ ns: title.startsWith("Guide:") ? 110 : 0, title, lastrevid: titles.indexOf(title) + 1, length: articles[title]!.length, contentmodel: "wikitext" });
     if (query.get("generator") === "allpages") {
-      const all = query.get("gapfilterredir") === "redirects" ? Object.keys(redirects).map((title) => ({ title })) : titles.map(found);
+      const inNamespace = (title: string) => title.startsWith("Guide:") === (query.get("gapnamespace") === "110");
+      const all = (query.get("gapfilterredir") === "redirects" ? Object.keys(redirects).map((title) => ({ title })) : titles.map(found))
+        .filter(({ title }) => inNamespace(title));
       const start = Number(query.get("gapcontinue") ?? 0);
       return json({
         query: { pages: all.slice(start, start + 2) },
@@ -127,9 +138,18 @@ export const smallWiki = ({ articles, redirects = {}, rights, hiddenCategories =
       });
     }
     const asked = (query.get("titles") ?? "").split("|");
+    const followed = new Map<string, string>();
+    const ends = asked.map(normalise).map((title) => {
+      let end = title;
+      for (; redirects[end] !== undefined; end = redirects[end]!) followed.set(end, redirects[end]!);
+      return end;
+    });
     return json({ query: {
-      redirects: Object.entries(redirects).map(([from, to]) => ({ from, to })),
-      pages: asked.map((title) => (title in articles ? found(title) : { title, missing: true })),
+      normalized: asked.filter((title) => normalise(title) !== title).map((from) => ({ fromencoded: false, from, to: normalise(from) })),
+      redirects: [...followed].map(([from, to]) => ({ from, to })),
+      pages: [...new Set(ends)].map((title) => (title in articles
+        ? { ...found(title), redirects: Object.keys(redirects).filter((from) => redirects[from] === title).map((from) => ({ title: from })) }
+        : { title, missing: true })),
     } });
   });
 };

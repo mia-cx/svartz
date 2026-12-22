@@ -1,8 +1,6 @@
 /** Decides, before any article is read, which note each one becomes, so every link can be written the first time. */
 import { pathRoute } from "@svartz/plugins/routes";
-import { Effect } from "effect";
-import type { Redirect, Wiki, WikiContents, WikiPage } from "./client";
-import { MappingInvalid } from "./errors";
+import { articleAddress, type Redirect, type Wiki, type WikiContents, type WikiPage } from "./client";
 import type { Mapping } from "./mapping";
 
 export const REPORT_NOTE = "Import report";
@@ -64,7 +62,9 @@ function titlePath(wiki: Wiki, title: string): string {
   const segments = [...(namespace ? [namespace.name] : []), ...name.split("/")]
     // Discovery ignores names that start with a dot, and Windows drops a dot at the end.
     .map((segment) => segment.replace(REFUSED, "-").replace(/^[\s.]+|[\s.]+$/g, ""))
-    .filter(Boolean);
+    .filter(Boolean)
+    // Another article's file may have the folder's name: `Guide.md/Start` beside `Guide`.
+    .map((segment, index, all) => (index < all.length - 1 ? segment.replace(/\.md$/i, "-md") : segment));
   const path = segments.join("/") || "Untitled";
   // `index` names a folder's home, not an article.
   return /(?:^|\/)_?index$/i.test(path) ? `${path} (article)` : path;
@@ -85,74 +85,61 @@ function followRedirect(redirects: ReadonlyMap<string, Redirect>, title: string)
 }
 
 /**
- * Lays the wiki's articles out as notes, leaving out what the mapping says. `partial` says the contents are only some
- * of the wiki, so the mapping may name articles that aren't among them.
+ * Lays the wiki's articles out as notes, leaving out what the mapping says in the wiki's own spelling. `imported` has
+ * the path of every article the vault holds already, by its address: those keep the path they have.
  */
-export const planVault = (
-  wiki: Wiki, contents: WikiContents, mapping: Mapping, partial = false,
-): Effect.Effect<Plan, MappingInvalid> =>
-  Effect.gen(function* () {
-    const pages = new Map(contents.pages.map((page) => [page.title, page]));
-    const redirects = new Map(contents.redirects.map((redirect) => [redirect.from, redirect]));
-    const exists = (title: string) => pages.has(title) || redirects.has(title);
-    const listed = (titles: readonly string[]) =>
-      new Set(titles.map((title) => canonicalTitle(wiki, title)).filter((title) => !partial || exists(title)));
-    const skipped = listed(mapping.skip);
-    const held = listed(mapping.hold);
-    const unknown = [...skipped, ...held].filter((title) => !exists(title));
-    if (unknown.length > 0) {
-      return yield* new MappingInvalid({
-        message: `The mapping file names articles that ${wiki.name} doesn't have: ${unknown.join(", ")}.`,
-      });
+export function planVault(wiki: Wiki, contents: WikiContents, mapping: Mapping, imported: ReadonlyMap<string, string>): Plan {
+  const pages = new Map(contents.pages.map((page) => [page.title, page]));
+  const redirects = new Map(contents.redirects.map((redirect) => [redirect.from, redirect]));
+  // A partial import leaves most of the wiki out already, so only the articles it asked for count.
+  const held = mapping.hold.filter((title) => pages.has(title));
+  const skipped = mapping.skip.filter((title) => pages.has(title) && !held.includes(title));
+  const leftOut = new Set([...held, ...skipped]);
+
+  const aliases = new Map<string, string[]>();
+  const deadRedirects: Redirect[] = [];
+  for (const redirect of contents.redirects) {
+    const end = followRedirect(redirects, redirect.from)?.title;
+    if (end === undefined || !pages.has(end)) deadRedirects.push(redirect);
+    else aliases.set(end, [...aliases.get(end) ?? [], redirect.from]);
+  }
+
+  const home = followRedirect(redirects, canonicalTitle(wiki, wiki.mainPage))?.title;
+  const routes = new Set([REPORT_NOTE, LICENCE_NOTE, "index", ...imported.values()].map((path) => pathRoute(`${path}.md`)));
+  const renamed: Note[] = [];
+  // Articles that stay behind get a path too, so one that comes over later moves no other.
+  const notes = [...pages.values()].sort((a, b) => (a.title < b.title ? -1 : 1)).map((page): Note => {
+    const kept = imported.get(articleAddress(wiki, page.title));
+    const wanted = page.title === home ? "index" : titlePath(wiki, page.title);
+    let path = kept ?? wanted;
+    if (kept === undefined && page.title !== home) {
+      for (let copy = 2; routes.has(pathRoute(`${path}.md`)); copy++) path = `${wanted} (${copy})`;
     }
-    const leftOut = (title: string) => skipped.has(title) || held.has(title);
+    const route = pathRoute(`${path}.md`);
+    routes.add(route);
+    const names = [...(path === page.title ? [] : [page.title]), ...aliases.get(page.title) ?? []];
+    const note = { page, path, route, aliases: names };
+    if (kept === undefined && page.title !== home && path !== page.title && !leftOut.has(page.title)) renamed.push(note);
+    return note;
+  }).filter((note) => !leftOut.has(note.page.title));
 
-    const aliases = new Map<string, string[]>();
-    const deadRedirects: Redirect[] = [];
-    for (const redirect of contents.redirects) {
-      if (leftOut(redirect.from)) continue;
-      const end = followRedirect(redirects, redirect.from)?.title;
-      if (end === undefined || !pages.has(end)) deadRedirects.push(redirect);
-      else aliases.set(end, [...aliases.get(end) ?? [], redirect.from]);
+  const notesByTitle = new Map(notes.map((note) => [note.page.title, note]));
+  // MediaWiki tells `la commune` from `La Commune`; readers and Svartz don't, so a link in another casing works here.
+  const titlesInAnyCase = new Map([...redirects.keys(), ...pages.keys()].map((title) => [title.toLowerCase(), title]));
+  const find = (raw: string): TitleTarget => {
+    const title = canonicalTitle(wiki, raw);
+    const { namespace, name } = splitNamespace(wiki, title);
+    if (namespace?.id === CATEGORY_NAMESPACE) return { kind: "category", name };
+    const full = namespace ? `${namespace.name}:${name}` : title;
+    const known = pages.has(full) || redirects.has(full) ? full : titlesInAnyCase.get(full.toLowerCase());
+    if (known === undefined) {
+      return namespace && !namespace.content ? { kind: "other", title: full } : { kind: "unwritten", title: full };
     }
+    const end = followRedirect(redirects, known);
+    const note = end && notesByTitle.get(end.title);
+    if (note) return { kind: "note", note, section: end.section };
+    return end && pages.has(end.title) ? { kind: "left-out", title: end.title } : { kind: "other", title: known };
+  };
 
-    const home = followRedirect(redirects, canonicalTitle(wiki, wiki.mainPage))?.title;
-    const routes = new Set([REPORT_NOTE, LICENCE_NOTE, "index"].map((path) => pathRoute(`${path}.md`)));
-    const renamed: Note[] = [];
-    const notes = [...pages.values()]
-      .filter((page) => !leftOut(page.title))
-      .sort((a, b) => (a.title < b.title ? -1 : 1))
-      .map((page): Note => {
-        const wanted = page.title === home ? "index" : titlePath(wiki, page.title);
-        let path = wanted;
-        if (page.title !== home) {
-          for (let copy = 2; routes.has(pathRoute(`${path}.md`)); copy++) path = `${wanted} (${copy})`;
-        }
-        const route = pathRoute(`${path}.md`);
-        routes.add(route);
-        const names = [...(path === page.title ? [] : [page.title]), ...aliases.get(page.title) ?? []];
-        const note = { page, path, route, aliases: names };
-        if (page.title !== home && path !== page.title) renamed.push(note);
-        return note;
-      });
-
-    const notesByTitle = new Map(notes.map((note) => [note.page.title, note]));
-    // MediaWiki tells `la commune` from `La Commune`; readers and Svartz don't, so a link in another casing works here.
-    const titlesInAnyCase = new Map([...redirects.keys(), ...pages.keys()].map((title) => [title.toLowerCase(), title]));
-    const find = (raw: string): TitleTarget => {
-      const title = canonicalTitle(wiki, raw);
-      const { namespace, name } = splitNamespace(wiki, title);
-      if (namespace?.id === CATEGORY_NAMESPACE) return { kind: "category", name };
-      const full = namespace ? `${namespace.name}:${name}` : title;
-      const known = pages.has(full) || redirects.has(full) ? full : titlesInAnyCase.get(full.toLowerCase());
-      if (known === undefined) {
-        return namespace && !namespace.content ? { kind: "other", title: full } : { kind: "unwritten", title: full };
-      }
-      const end = followRedirect(redirects, known);
-      const note = end && notesByTitle.get(end.title);
-      if (note) return { kind: "note", note, section: end.section };
-      return end && pages.has(end.title) ? { kind: "left-out", title: end.title } : { kind: "other", title: known };
-    };
-
-    return { notes, skipped: [...skipped], held: [...held], renamed, deadRedirects, find };
-  });
+  return { notes, skipped, held, renamed, deadRedirects, find };
+}

@@ -46,6 +46,10 @@ export interface Wiki {
   readonly namespaces: readonly Namespace[];
 }
 
+/** Where readers find the page `title` on the wiki. */
+export const articleAddress = (wiki: Wiki, title: string): string =>
+  wiki.articleUrl.replace("$1", () => encodeURIComponent(title.replaceAll(" ", "_")).replaceAll("%3A", ":").replaceAll("%2F", "/"));
+
 export interface WikiPage {
   readonly title: string;
   readonly revision: number;
@@ -70,6 +74,7 @@ export interface WikiContents {
 }
 
 interface ApiPage {
+  ns?: number;
   title: string;
   missing?: boolean;
   invalid?: boolean;
@@ -99,6 +104,7 @@ interface ApiAnswer {
     namespacealiases?: { id: number; alias: string }[];
     pages?: ApiPage[];
     redirects?: { from: string; to: string; tofragment?: string }[];
+    normalized?: { from: string; to: string }[];
     allcategories?: { category: string; hidden?: boolean }[];
   };
 }
@@ -227,6 +233,12 @@ export const openWiki = (address: string): Effect.Effect<Wiki, WikiNotFound | Wi
       }
       const found = new URL(link.replaceAll("&amp;", "&"), page.url);
       api = `${found.origin}${found.pathname}`;
+      // The page is the wiki's to write, so it can't send the importer to another machine, such as one on this network.
+      if (found.host !== new URL(page.url).host) {
+        return yield* new WikiNotFound({
+          address, message: `${page.url} says its API is on another host. If ${api} is right, import from that address.`,
+        });
+      }
     }
 
     const { query } = yield* callApi(api, {
@@ -315,6 +327,29 @@ export const readContents = (wiki: Wiki, only: readonly string[] = []) =>
         .filter((category) => category.hidden).map(({ category }) => category),
     };
     return contents;
+  });
+
+/**
+ * The article each title names, by the title as asked, in the spelling MediaWiki stores and after any redirects. A
+ * title that names no article maps to undefined.
+ */
+export const resolveTitles = (wiki: Wiki, titles: readonly string[]) =>
+  Effect.gen(function* () {
+    // The API reads `|` as the start of the next title.
+    const askable = titles.filter((title) => !title.includes("|"));
+    const answers = (yield* Effect.forEach(chunks(askable, TITLES_PER_REQUEST), (some) => callApiFully(wiki.api, {
+      action: "query", prop: "info", redirects: "1", titles: some.map((title) => title.normalize("NFC")).join("|"),
+    }))).flat();
+    const steps = new Map(answers.flatMap(({ query }) => [...query?.normalized ?? [], ...query?.redirects ?? []])
+      .map(({ from, to }) => [from, to]));
+    const articles = new Set(wiki.namespaces.filter((namespace) => namespace.content).map(({ id }) => id));
+    const existing = new Set(mergePages(answers)
+      .filter((page) => !page.missing && !page.invalid && articles.has(page.ns ?? 0)).map((page) => page.title));
+    return new Map(titles.map((asked) => {
+      let title = asked.normalize("NFC");
+      for (const seen = new Set<string>(); steps.has(title) && !seen.has(title); title = steps.get(title)!) seen.add(title);
+      return [asked, existing.has(title) ? title : undefined];
+    }));
   });
 
 const restUrl = (wiki: Wiki, path: string) => `${wiki.api.replace(/api\.php$/, "rest.php")}/v1/${path}`;

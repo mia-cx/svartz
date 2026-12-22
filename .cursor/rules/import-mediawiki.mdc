@@ -8,6 +8,8 @@ alwaysApply: false
 
 - Read articles as Parsoid HTML by revision id, and keep `convertArticle` unaware of which revision it gets. History imports run older revisions through the same converter.
 - Parsoid renders the PortableInfobox extension with its headings and no values. `infobox.ts` takes the values from the template parameters in `data-mw` and has the REST `transform` endpoint render them.
+- Held articles are held for people's privacy. Have the wiki resolve every mapping title (`resolveMapping`), redirects included, and stop when one names no article. Never compare titles with our own idea of how MediaWiki spells them.
+- `imported-from` in a note's frontmatter is the article's address, and how a later import knows the note. An article in the vault keeps its path, and articles that stay behind get one too, so no import moves another article's file.
 - Don't use `action=parse`: Miraheze answers Node with a Cloudflare challenge there. A `cf-mitigated: challenge` answer is a refusal. Never change headers or clients to get past one.
 - Cloudflare appends its own `<script>` to Parsoid responses. Drop scripts before reading any text.
 - Svartz leaves wikilinks inside raw HTML alone, so HTML that stays HTML needs addresses. Build them from `pathRoute` in `@svartz/plugins/routes`, relative to the note.
