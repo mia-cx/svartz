@@ -428,7 +428,7 @@ describe("v1 publication boundary", () => {
     for (const value of [false, "no", "Off", 0, "", null]) expect([value, published(value)]).toEqual([value, false]);
     expect(warn).not.toHaveBeenCalled();
     for (const value of [
-      "never", "maybe 2027", "2026-02-30", "2026-04-31T10:00", "February 30, 2026", "31 Apr 2026", "2026/02/30", "02/30/2026", "02/30/26", "2026 Feb 30", 2026, ["2026-01-02"], new Date(Number.NaN), toml("07:32:00"), toml("2026-02-30"),
+      "never", "maybe 2027", "2026-02-30", "2026-04-31T10:00", "February 30, 2026", "31 Apr 2026", "2026/02/30", "02/30/2026", "02/30/26", "2026 Feb 30", 2026, ["2026-01-02"], new Date(Number.NaN), toml("07:32:00"), toml("2026-02-30"), toml("2026-02-30\n[old]\nat = 2026-03-02"),
       // A day some reader would find in these, but not the same one for everybody, or none at all.
       "02/03/26", "03/31/2026", "2026/04/01", "1 Apr 26", "2026-04", "2026-04 10:00", "2026", "20260401", "2026-W14", "Mar 2026", "Sept 1, 2026", "Wed, 01 Apr 2026 10:00:00 GMT",
     ]) expect([value, published(value), published(value, "DD.MM.YYYY")]).toEqual([value, false, false]);

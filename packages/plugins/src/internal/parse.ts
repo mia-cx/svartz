@@ -73,20 +73,39 @@ function sanitizeFrontmatterSource(frontmatterSource: string): string {
   return frontmatterSource.replace(TEMPLATER_TAG_REGEX, TEMPLATER_STAND_IN);
 }
 
+/** Stands in for a TOML value, to see which line sets a property. */
+const TOML_STAND_IN = "svartz-stand-in";
+
+/**
+ * The value of the property `key` as `source` writes it. The parser says which line sets it: the one where another value
+ * changes what the property holds. Reading the lines here would take one in a table or in a text for it.
+ */
+function writtenInToml(source: string, key: string): string | undefined {
+  const lines = source.split("\n");
+  for (const [index, line] of lines.entries()) {
+    // A quoted key may hold an equals sign too.
+    for (let at = line.indexOf("="); at >= 0; at = line.indexOf("=", at + 1)) {
+      const changed = [...lines.slice(0, index), `${line.slice(0, at + 1)} "${TOML_STAND_IN}"`, ...lines.slice(index + 1)];
+      try {
+        if (parseToml(changed.join("\n"))[key] === TOML_STAND_IN) return line.slice(at + 1).split("#", 1)[0]!.trim();
+      } catch {
+        // The line isn't one that sets a property.
+      }
+    }
+  }
+  return undefined;
+}
+
 /**
  * TOML fields, with a date that isn't a day as the text it is, as YAML keeps one: the parser makes March 2 of
  * 2026-02-30, and a day in the year 0 of a time alone.
  */
 function readToml(source: string): Record<string, unknown> {
-  const lines = source.split(/\r?\n/);
   return Object.fromEntries(Object.entries(parseToml(source)).map(([key, value]) => {
     if (!(value instanceof TomlDate)) return [key, value];
-    // More than one when a text over several lines holds one that looks the same.
-    const written = lines
-      .filter((line) => line.split("=", 1)[0]!.trim().replace(/^["']|["']$/g, "") === key)
-      .map((line) => line.slice(line.indexOf("=") + 1).split("#", 1)[0]!.trim());
-    const day = value.isTime() ? undefined : value.toISOString().slice(0, "2026-01-01".length);
-    return [key, day !== undefined && written.some((text) => text.startsWith(day)) ? value : written.at(-1) ?? value];
+    // Without the line nobody can tell, and this text is no date to anyone.
+    const written = writtenInToml(source, key) ?? "unknown date";
+    return [key, !value.isTime() && written.startsWith(value.toISOString().slice(0, "2026-01-01".length)) ? value : written];
   }));
 }
 
