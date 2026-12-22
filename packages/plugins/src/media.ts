@@ -5,6 +5,7 @@
  */
 import type { Element, Root } from "hast";
 import { visit } from "unist-util-visit";
+import { mapSrcset } from "./internal/srcset";
 
 /** How a page shows a file: as an image, in a player, or as a link that downloads it. */
 export type MediaKind = "image" | "video" | "file";
@@ -64,13 +65,6 @@ export const mediaReference = ({ name, size }: Pick<MediaReference, "name" | "si
 /** Where a vault at `root`, its deployment base and mount path, serves the file `name`. */
 export const mediaUrl = (root: string, name: string): string => `${root}/_svartz/media/${name}/`;
 
-/** `srcset` with each upload among its images replaced by the URL `url` gives for it; the rest stays as written. */
-const resolveSrcset = (srcset: string, url: (name: string) => string): string =>
-  srcset.replace(/(^|[\s,])(media:[^\s,]+)/g, (raw, before: string, reference: string) => {
-    const media = parseMediaReference(reference);
-    return media ? `${before}${url(media.name)}` : raw;
-  });
-
 /** What an image that names `media` becomes: an image that reserves its space, an inline player, or a download link. */
 function mediaElement(image: Element, media: MediaReference, src: string, inLink: boolean): void {
   const { alt, title } = image.properties;
@@ -101,7 +95,12 @@ export function rehypeMedia({ root }: { readonly root: string }) {
     visit(tree, "element", (element: Element) => {
       if (element.tagName === "a") visit(element, "element", (inside: Element) => void (inside.tagName === "img" && linked.add(inside)));
       const { srcSet } = element.properties;
-      if (typeof srcSet === "string") element.properties.srcSet = resolveSrcset(srcSet, (name) => mediaUrl(root, name));
+      if (typeof srcSet === "string" && srcSet.includes("media:")) {
+        element.properties.srcSet = mapSrcset(srcSet, (url) => {
+          const media = parseMediaReference(url);
+          return media ? mediaUrl(root, media.name) : url;
+        });
+      }
       for (const name of ["src", "href", "poster"] as const) {
         const value = element.properties[name];
         const media = typeof value === "string" ? parseMediaReference(value) : undefined;

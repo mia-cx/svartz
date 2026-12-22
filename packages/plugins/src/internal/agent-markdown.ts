@@ -16,6 +16,7 @@ import { parseMediaReference, type MediaReference } from "../media";
 import remarkGfm from "./gfm";
 import { linkDestination } from "./link-spans";
 import { findLinkSpans } from "./parse";
+import { mapSrcset } from "./srcset";
 import { IMAGE_EXTENSIONS, splitEmbedInner } from "./attachments";
 
 const markdownParser = unified().use(remarkParse);
@@ -247,7 +248,8 @@ const writeDestination = (url: string) => {
   return /[\s()<>]/.test(url) ? `<${escaped}>` : escaped;
 };
 const writeTitle = (title: string | null | undefined) => (title ? ` "${title.replace(/[\\"]/g, "\\$&")}"` : "");
-const writeAttribute = (value: string) => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;");
+/** An attribute's value, with `|` encoded too: a raw one would end a GFM table cell. */
+const writeAttribute = (value: string) => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("|", "&#124;");
 
 /** The offset of the `]` closing the label that opens at `start`, skipping escaped brackets. */
 function labelEnd(markdown: string, start: number): number {
@@ -259,10 +261,6 @@ function labelEnd(markdown: string, start: number): number {
 }
 
 type HtmlNode = DefaultTreeAdapterMap["childNode"];
-
-/** A `srcset` with each image's URL replaced by what `url` gives for it, its descriptors kept. */
-const mapSrcset = (value: string, url: (url: string) => string): string =>
-  srcsetCandidates(value).map((candidate) => [url(candidate.url), candidate.descriptors].filter(Boolean).join(" ")).join(", ");
 
 /**
  * Where an offset into an HTML node's `value` is in `raw`, its source. Inside a blockquote or a list each source line
@@ -295,37 +293,6 @@ function* urlAttributes(html: string): Generator<{ name: string; value: string; 
       if (URL_ATTRIBUTES.has(name) && location) yield { name, value, start: location.startOffset, end: location.endOffset };
     }
   }
-}
-
-const isHtmlSpace = (char: string | undefined) => char === " " || char === "\t" || char === "\n" || char === "\f" || char === "\r";
-
-/**
- * A `srcset` value's candidates as the HTML spec reads them: a URL is a run of non-whitespace minus trailing commas,
- * so a comma inside one stays put, and its descriptors run to the next comma outside parentheses.
- */
-function srcsetCandidates(value: string): { url: string; descriptors: string }[] {
-  const candidates: { url: string; descriptors: string }[] = [];
-  let at = 0;
-  while (at < value.length) {
-    while (isHtmlSpace(value[at]) || value[at] === ",") at++;
-    if (at >= value.length) break;
-    const start = at;
-    while (at < value.length && !isHtmlSpace(value[at])) at++;
-    let url = value.slice(start, at);
-    if (url.endsWith(",")) {
-      while (url.endsWith(",")) url = url.slice(0, -1);
-      candidates.push({ url, descriptors: "" });
-      continue;
-    }
-    const descriptorsStart = at;
-    for (let depth = 0; at < value.length && (value[at] !== "," || depth > 0); at++) {
-      if (value[at] === "(") depth++;
-      else if (value[at] === ")") depth--;
-    }
-    candidates.push({ url, descriptors: value.slice(descriptorsStart, at).trim() });
-    at++;
-  }
-  return candidates;
 }
 
 /**

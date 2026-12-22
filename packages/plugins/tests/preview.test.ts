@@ -240,6 +240,13 @@ describe("uploads", () => {
     expect(html).toContain(`<a href="https://example.test/art"><img src="/docs/wiki/_svartz/media/${image}.png/" alt="A mural"></a>`);
   });
 
+  it("resolve in a srcset as whole images only, never inside another site's address", async () => {
+    const cdn = `https://cdn.test/render?layers=base,media:${image}.png`;
+    const html = await render(`<img srcset="media:${image}.png 1x, ${cdn} 2x" src="a.png">`);
+
+    expect(html).toContain(`srcset="/docs/wiki/_svartz/media/${image}.png/ 1x, ${cdn} 2x"`);
+  });
+
   it("keep the size an author gave an image", async () => {
     const html = await render(`<img src="media:${image}.png#640x480" width="300">`);
 

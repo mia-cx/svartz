@@ -548,3 +548,13 @@ it("keeps a link whole when an upload labels it", async () => {
 
   expect(links).toEqual([["Trailer\\", "https://film.test/a"], ["Part 1 | *Dawn* [HD]", "https://film.test/b"]]);
 });
+
+// Proves a pipe in an attribute doesn't split the table cell its image is in.
+it("keeps an image in its table cell when an address beside an upload holds a pipe", async () => {
+  const asset = await emit(build([file("art.md", `| Art |\n| - |\n| <img srcset="media:${"a".repeat(64)}.png 1x, https://cdn.test/a&#124;b.png 2x"> |`)]));
+  const cells: string[] = [];
+  visit(unified().use(remarkParse).use(remarkGfm).parse(asset("art.md")!), "tableCell", (cell) => void cells.push(cell.children.map((child) => ("value" in child ? child.value : "")).join("")));
+
+  expect(cells).toHaveLength(2);
+  expect(cells[1]).toMatch(/^<img srcset="[^"]*\/a{64}\.png\/ 1x, https:\/\/cdn\.test\/a&#124;b\.png 2x">$/);
+});
