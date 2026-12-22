@@ -103,6 +103,18 @@ describe("optional content formats", () => {
     expect(html).toContain('<audio controls src="../media/clip.mp3"></audio>');
   });
 
+  // Roam's player may have its address on the next line.
+  it.each(["{{[[audio]]:\nmedia/clip.mp3}}", "{{[[audio]]:  media/clip.mp3}}", "{{[[audio]]:media/clip.mp3}}"])("shows a player for %j", async (marker) => {
+    const ctx = context("/vault", marker);
+    ctx.files.push({ path: "media/clip.mp3", slug: "media/clip.mp3", extension: ".mp3", content: "", sourcePath: "/vault/media/clip.mp3" });
+    const roam = roamFlavoredMarkdown();
+    parseFrontmatter().parseFrontmatter!.run(ctx);
+    roam.parseFrontmatter!.run(ctx);
+    resolveLinks().resolveLinks!.run(ctx);
+    roam.transformGfm!.run(ctx);
+    expect(await renderMarkdown(ctx, ctx.files[0]!.content)).toContain('<audio controls src="../media/clip.mp3"></audio>');
+  });
+
   it("lets Roam options disable controls and rejects executable media URLs", async () => {
     const markdown = '{{or:a" onclick="alert(1)|safe}} {{[[TODO]]}}\n\n{{[[video]]: javascript:alert(1)}}';
     const ctx = context("/vault", markdown);

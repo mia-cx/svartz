@@ -201,7 +201,7 @@ function isRoamMarker(markdown: string, start: number, end: number, target: stri
   if (markdown.slice(start - 2, start) !== "{{") return false;
   const suffix = markdown.slice(end);
   return (/^(?:TODO|DONE)$/i.test(target) && suffix.startsWith("}}")) ||
-    (/^(?:audio|video|pdf)$/i.test(target) && /^:(?:(?!\{\{)[^}\r\n])+\}\}/.test(suffix));
+    (/^(?:audio|video|pdf)$/i.test(target) && /^:\s*(?!\s)(?:(?!\{\{)[^}\r\n])+\}\}/.test(suffix));
 }
 
 /** What may stand in a wikilink's label beside plain text. */

@@ -8,6 +8,7 @@ describe.each(['"', "'"])("a tag with another one between its %s", (quote) => {
   it.each([
     [`<img src=${text("tide.png")} alt=${text("Example of an <a> element")}>`, "tide.png"],
     [`<img src=${text("tide.png")} alt=${text("An <img src=x")}>`, "tide.png"],
+    [`<img src=${text("tide.png")} alt=${text("Use <img for raster diagrams")}>`, "tide.png"],
     [`<a href=${text("tide.pdf")} title=${text("Shows <video> and <source>")}>Tide</a>`, "tide.pdf"],
     [`<audio src=${text("tide.mp3")} title=${text("<audio> tag")}></audio>`, "tide.mp3"],
     [`<video poster=${text("tide.png")} src=${text("tide.mp4")} title=${text("<a <img")}></video>`, "tide.mp4"],
