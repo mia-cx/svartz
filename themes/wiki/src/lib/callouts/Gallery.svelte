@@ -9,9 +9,9 @@
 	import X from '@lucide/svelte/icons/x';
 	import type { ContentComponentProps } from '@svartz/ui';
 	import { flushSync } from 'svelte';
-	import { isUntitled, provideGallery } from './callouts.js';
+	import { provideGallery } from './callouts.js';
 
-	let { calloutType = 'gallery', title, children }: ContentComponentProps = $props();
+	let { title, untitled, children }: ContentComponentProps = $props();
 
 	let grid: HTMLElement;
 	let dialog: HTMLDialogElement;
@@ -19,7 +19,6 @@
 	let tiles = $state.raw<readonly HTMLButtonElement[]>([]);
 	let index = $state(0);
 
-	const untitled = $derived(isUntitled(calloutType, title));
 	const image = $derived(tiles[index]?.querySelector('img'));
 
 	provideGallery((tile) => {

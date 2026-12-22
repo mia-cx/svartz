@@ -7,21 +7,18 @@
 	import { getContentPage, type ContentComponentProps } from '@svartz/ui';
 	import NoticeRow from './NoticeRow.svelte';
 	import NoticeText from './NoticeText.svelte';
-	import { noticeId, type Notice } from './notices.js';
+	import type { Notice } from './notices.js';
 
-	let { notice, title = '', text, children }: ContentComponentProps & { notice: Notice } = $props();
+	let { notice, untitled, bodiless, children }: ContentComponentProps & { notice: Notice } = $props();
 
 	const page = getContentPage();
-	/** The pipeline titles a callout with its type's name when the author wrote no title. */
-	const untitled = $derived(noticeId(title) === notice.id);
-	const bare = $derived(text.trim() === title.trim());
 </script>
 
 <NoticeRow {notice}>
 	<div class="section-notice" class:untitled>
 		{#if untitled}<strong>{notice.title}</strong>{/if}
 		{@render children?.()}
-		{#if bare}<NoticeText {notice} pageTitle={page()?.title} entries={page()?.vault.entries ?? []} />{/if}
+		{#if bodiless}<NoticeText {notice} pageTitle={page()?.title} entries={page()?.vault.entries ?? []} />{/if}
 	</div>
 </NoticeRow>
 

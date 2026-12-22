@@ -65,6 +65,9 @@ function list(ctx: PluginContext) {
 		const own = `${mountPath}${noticeListPath(notice.id)}`;
 		// The theme's list there is gone from its routes when the host app or a hidden note has the address, and gives way to any other note.
 		const generated = theme.includes(own) && !index.routes.notes.includes(own);
+		// The theme's routes are fixed, so its list also answers before a category or folder the vault's `theme.routes` puts there.
+		const listing = generated ? [...index.tags, ...index.folders].find(({ href }) => href === own) : undefined;
+		if (listing) warn({ path: own, message: `lists the pages with the notice "${notice.id}", so the category or folder "${listing.slug}" can't be opened there; set \`theme.routes\` to another path than \`notices\`` });
 		const defined = index.entries.find(({ path }) => notice.path !== undefined && path === notice.path)?.href;
 		const free = generated || !(index.routes.all.includes(own) || reserved?.has(noticeListPath(notice.id).slice(1, -1)));
 		if (defined && free) redirects.set(own, defined);

@@ -10,6 +10,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { visit } from "unist-util-visit";
 import { transformMarkdown } from "./internal/ofm";
+import { hiddenSlugs } from "./internal/routes";
 
 export { transformInlineTags, transformMarkdown } from "./internal/ofm";
 
@@ -49,11 +50,12 @@ export const transformOfm = definePlugin(() => ({
   transformOfm: {
     run(ctx) {
       const routes = ctx.config.theme.routes as { tags?: string } | undefined;
+      const hidden = hiddenSlugs(ctx.files);
       let mermaid = false;
       for (const file of ctx.files) {
         if (!file.extension || ![".md", ".mdx", ".svx"].includes(file.extension)) continue;
 
-        const transformed = transformMarkdown(file.content, file.slug, routes?.tags ?? "tags", file.extension === ".svx");
+        const transformed = transformMarkdown(file.content, file.slug, routes?.tags ?? "tags", file.extension === ".svx", hidden);
         file.content = transformed.content;
         file.inlineTags = transformed.tags;
         mermaid ||= hasMermaid(file.content);

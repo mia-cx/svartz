@@ -5,12 +5,11 @@
 -->
 <script lang="ts">
 	import type { ContentComponentProps } from '@svartz/ui';
-	import { isUntitled } from './callouts.js';
 
-	let { calloutType = 'timeline', title, children }: ContentComponentProps = $props();
+	let { untitled, children }: ContentComponentProps = $props();
 </script>
 
-<div class="wiki-timeline" class:untitled={isUntitled(calloutType, title)}>{@render children?.()}</div>
+<div class="wiki-timeline" class:untitled>{@render children?.()}</div>
 
 <style>
 	.wiki-timeline {
