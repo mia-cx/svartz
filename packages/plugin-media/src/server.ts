@@ -11,18 +11,19 @@
  * - `POST <sha-256>.<extension>/remove/`, a form post from the dashboard, takes the file down everywhere for an account
  *   holding `media:uploads:delete` on the vault, and redirects to the form's `returnTo`, or to its `pendingTo` when the
  *   bytes couldn't be deleted yet. `POST …/allow/` lets a file that was taken down be uploaded again.
+ * - `POST remove/` does the same as one file's `remove/` for every file its form names as `file`, all in one transaction.
  *
  * A script stores files without a browser session: call {@link storeUpload} with the site's bindings.
  */
 import { ACCOUNTS_DATABASE_ENV, can, readSignIn, type Account } from "@svartz/auth/server";
 import { sameSitePath, type EnvReference, type ServerContext, type ServerModuleFactory } from "@svartz/core";
-import { parseMediaName, type MediaKind } from "@svartz/plugins/media";
+import { MEDIA_TYPES, parseMediaName, type MediaKind } from "@svartz/plugins/media";
 import { limitsFor, type KindLimits, type RoleLimits } from "./limits";
 import { DELETE_UPLOADS, WRITE_UPLOADS } from "./permissions";
 import { serveFile } from "./serve";
-import { findFiles, migrate, spendUpload, type Database } from "./store";
-import { allow, sweep, takeDown } from "./takedown";
-import { storeUpload, type Bucket, type MediaStorage, type UploadRefusal } from "./upload";
+import { filesBy, findFiles, migrate, spendUpload, type Database, type FileDetails } from "./store";
+import { allow, MOST_AT_ONCE, sweep, takeDown } from "./takedown";
+import { bucketId, fileName, storeUpload, type Bucket, type MediaStorage, type UploadRefusal } from "./upload";
 
 export { importStorage, type ImportStorage } from "./importing";
 export type { KindLimits, RoleLimits } from "./limits";
@@ -59,6 +60,8 @@ export interface UploadedFile {
   readonly kind: MediaKind;
   /** The id of the account that uploaded it. */
   readonly uploader: string;
+  /** When the site first got it, as an ISO time. */
+  readonly uploadedAt: string;
   readonly removed: boolean;
   /** Whether it was removed but a bucket still holds its bytes. */
   readonly pending: boolean;
@@ -66,10 +69,22 @@ export interface UploadedFile {
   readonly pages: readonly string[];
 }
 
+/** One of an account's uploads. */
+export interface AccountUpload extends UploadedFile {
+  /** Whether only other vaults' buckets hold it, so its address here answers 404. */
+  readonly elsewhere: boolean;
+}
+
 /** What `context.provided("media")` answers the vault's other plugins. */
 export interface MediaProvides {
   /** The files with these names (`<sha-256>.<extension>`) that the site knows, by name, in one database call. */
   files(context: ServerContext, names: readonly string[]): Promise<ReadonlyMap<string, UploadedFile>>;
+  /**
+   * The first `limit` files, by name, that the account with id `uploader` was the first to upload, removed ones included,
+   * newest first, in one database call. `next` is there when older ones follow: pass it as `after` for those. Answers
+   * `undefined` for an `after` it never gave.
+   */
+  uploadsOf(context: ServerContext, uploader: string, limit: number, after?: string): Promise<{ readonly files: ReadonlyMap<string, AccountUpload>; readonly next?: string } | undefined>;
 }
 
 const MINUTE_SECONDS = 60;
@@ -78,6 +93,8 @@ const SWEEP_INTERVAL_MS = 60_000;
 /** Most bytes of a form post taken: a few paths fit many times over. */
 const MAX_FORM_BYTES = 16 * 1024;
 const SHA_256 = /^[0-9a-f]{64}$/;
+/** The time and SHA-256 of the last file of a list, which the next one starts after. */
+const CURSOR = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)_([0-9a-f]{64})$/;
 
 const STATUSES = {
   unsupported_type: 415, type_not_allowed: 403, too_large: 413, wrong_hash: 400, removed: 410,
@@ -135,19 +152,22 @@ async function upload(request: Request, context: ServerContext, options: MediaSe
   return Response.json({ media: result.media }, { status: result.created ? 201 : 200, headers: { "cache-control": "no-store" } });
 }
 
-/** Take the file `name` down, or allow it again, for a moderator, and go back to where the form says. */
-async function moderate(request: Request, context: ServerContext, options: MediaServerOptions, name: string, verb: "remove" | "allow"): Promise<Response> {
+/** Take the file `name` down, or allow it again, for a moderator, and go back to where the form says. Without a `name`, the files the form names. */
+async function moderate(request: Request, context: ServerContext, options: MediaServerOptions, name: string | undefined, verb: "remove" | "allow"): Promise<Response> {
   const write = await writer(request, context, options, DELETE_UPLOADS, "remove");
   if (write instanceof Response) return write;
   const { account, storage } = write;
-  if (Number(request.headers.get("content-length")) > MAX_FORM_BYTES) return failure(413, "too_large", "Send only returnTo and pendingTo.");
+  if (Number(request.headers.get("content-length")) > MAX_FORM_BYTES) return failure(413, "too_large", "This form is too long.");
   const form = await request.formData().catch(() => undefined);
   const url = new URL(request.url);
   const to = (field: string) => sameSitePath(String(form?.get(field) ?? ""), url);
-  const file = parseMediaName(name);
-  const result = file ? await (verb === "remove"
-    ? takeDown(storage.database, bucketsOf(context, options), context.vault.id, file.hash, account)
-    : allow(storage.database, context.vault.id, file.hash, account)) : "missing";
+  const named = name === undefined ? form?.getAll("file") ?? [] : [name];
+  const hashes = [...new Set(named.flatMap((each) => parseMediaName(String(each))?.hash ?? []))];
+  if (hashes.length > MOST_AT_ONCE) return failure(400, "too_many", `Remove up to ${MOST_AT_ONCE} files at a time.`);
+  const [first] = hashes;
+  const result = first === undefined ? "missing" : await (verb === "remove"
+    ? takeDown(storage.database, bucketsOf(context, options), context.vault.id, hashes, account)
+    : allow(storage.database, context.vault.id, first, account));
   if (result === "missing") return failure(404, "not_found", "The site has no such file.");
   const home = `${context.base.slice(0, -"/_svartz/media".length)}/`;
   const location = (result === "pending" ? to("pendingTo") : undefined) ?? to("returnTo") ?? home;
@@ -167,18 +187,41 @@ const mediaServer: ServerModuleFactory<MediaServerOptions, MediaData | undefined
     context.waitUntil(sweep(storage.database, bucketsOf(context, options)));
   };
 
+  /** The bindings, for the vault's other plugins. */
+  const storageOf = async (context: ServerContext): Promise<MediaStorage> => {
+    const storage = await storageFor(context, options);
+    if (storage instanceof Response) throw new Error("[svartz:media] a binding is missing");
+    return storage;
+  };
+  /** `file`, called `name`, as the vault's other plugins are told of it. */
+  const told = (name: string, kind: MediaKind, { uploader, uploadedAt, removed, pending }: FileDetails): UploadedFile =>
+    ({ kind, uploader, uploadedAt, removed, pending, pages: data && Object.hasOwn(data.uses, name) ? data.uses[name]! : [] });
+
   const provides: MediaProvides = {
     async files(context, names) {
-      const storage = await storageFor(context, options);
-      if (storage instanceof Response) throw new Error("[svartz:media] a binding is missing");
       const asked = names.flatMap((name) => parseMediaName(name) ?? []);
-      const known = await findFiles(storage.database, asked.map(({ hash }) => hash));
+      const known = await findFiles((await storageOf(context)).database, asked.map(({ hash }) => hash));
       return new Map(asked.flatMap(({ name, hash, extension, kind }) => {
         const file = known.get(hash);
-        if (file?.extension !== extension) return [];
-        const pages = data && Object.hasOwn(data.uses, name) ? data.uses[name]! : [];
-        return [[name, { kind, uploader: file.uploader, removed: file.removed, pending: file.pending, pages }] as const];
+        return file?.extension === extension ? [[name, told(name, kind, file)] as const] : [];
       }));
+    },
+    async uploadsOf(context, uploader, limit, after) {
+      const [, uploadedAt, hash] = CURSOR.exec(after ?? "") ?? [];
+      if (after !== undefined && hash === undefined) return undefined;
+      const { database, bucket } = await storageOf(context);
+      const here = await bucketId(bucket);
+      // One more than asked for says whether older ones follow.
+      const found = await filesBy(database, uploader, limit + 1, hash === undefined ? undefined : { uploadedAt: uploadedAt!, hash });
+      const files = found.slice(0, limit);
+      const last = files.at(-1);
+      return {
+        files: new Map(files.map((file) => {
+          const name = fileName(file);
+          return [name, { ...told(name, MEDIA_TYPES[file.extension].kind, file), elsewhere: file.buckets.length > 0 && !file.buckets.includes(here) }];
+        })),
+        ...last && found.length > limit && { next: `${last.uploadedAt}_${last.hash}` },
+      };
     },
   };
 
@@ -189,6 +232,9 @@ const mediaServer: ServerModuleFactory<MediaServerOptions, MediaData | undefined
       if (path === "/") {
         if (request.method !== "GET") return failure(405, "method_not_allowed", "Use GET.", { allow: "GET" });
         return Response.json({ limits: await readerLimits(request, context, options) }, { headers: { "cache-control": "no-store" } });
+      }
+      if (path === "/remove/") {
+        return request.method === "POST" ? moderate(request, context, options, undefined, "remove") : failure(405, "method_not_allowed", "Use POST.", { allow: "POST" });
       }
       const [, name, verb] = FILE_PATH.exec(path) ?? [];
       if (name === undefined) return undefined;

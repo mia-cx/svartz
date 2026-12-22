@@ -3,7 +3,8 @@
  * every suspension in force, and with `?handle=<handle>` the form that suspends that account, which also shows its
  * suspension in force and lifts it. The Reports panel and the Suspend action on user pages link here with a
  * `returnTo`, which the page offers to go back to. Its forms post to this plugin's `accounts/suspend/` and
- * `accounts/lift/` routes (`server.ts`), which come back here.
+ * `accounts/lift/` routes (`server.ts`), which come back here. On a vault with media, a viewer who may remove files also
+ * finds the account's uploads there (`uploads.ts`), whether or not it's suspended: suspending removes none of them.
  */
 import { can, findSuspension, listSuspensions, readAccount, type Account, type Suspension } from "@svartz/auth/server";
 import { sameSitePath, type DashboardPanel, type PageContext, type PluginPage } from "@svartz/core";
@@ -11,6 +12,8 @@ import { REASON_MAX_LENGTH } from "./api";
 import { escape } from "./html";
 import { panelPath } from "./paths";
 import { WRITE_ACCOUNTS } from "./permissions";
+import type { BuildData } from "./targets";
+import { removesUploads, removeUploadsPage, uploadsSection } from "./uploads";
 
 /** The panel's id below the plugin's, so it lives at `/-/dashboard/moderation/suspensions/`. */
 export const SUSPENSIONS_PANEL = "suspensions";
@@ -90,8 +93,11 @@ ${items.length ? `<ol class="sv-moderation-reports">${items.join("\n")}</ol>` : 
   };
 }
 
-/** The form that suspends the account with `handle`, with its suspension in force and the form that lifts it. */
-async function accountPage(request: Request, context: PageContext, handle: string, viewer: Account): Promise<PluginPage> {
+/**
+ * The form that suspends the account with `handle`, with its suspension in force and the form that lifts it, and for who
+ * may remove files, its uploads or the page that asks before some of them go.
+ */
+async function accountPage(request: Request, context: PageContext, data: BuildData, handle: string, viewer: Account): Promise<PluginPage | undefined> {
   const url = new URL(request.url);
   const query = url.searchParams;
   const subject = await findSuspension(handle, context.env);
@@ -101,6 +107,15 @@ async function accountPage(request: Request, context: PageContext, handle: strin
   const self = suspensionPath(context, subject.handle, back);
   const routes = `${context.base}/accounts`;
   const at = `@${escape(subject.handle)}`;
+  let uploads = "";
+  if (await removesUploads(context, data, viewer)) {
+    const place = { context, data, query, subject, path: self };
+    const asking = await removeUploadsPage(place);
+    if (asking) return asking;
+    const section = await uploadsSection(place);
+    if (section === undefined) return undefined;
+    uploads = section;
+  }
   const backLabel = back?.startsWith(panelPath(context, REPORTS_PANEL)) ? "Back to reports" : "Back";
 
   const current = subject.suspension
@@ -135,12 +150,13 @@ ${back ? `<p class="sv-moderation-back"><a href="${escape(back)}">${backLabel}</
 ${statusMessage(query, subject.handle)}
 ${current}
 ${form}
+${uploads}
 </div>`,
   };
 }
 
 /** The Suspensions panel, which the dashboard shows to viewers holding `moderation:accounts:write` on the vault. */
-export const suspensionsPanel: DashboardPanel = {
+export const suspensionsPanel = (data: BuildData): DashboardPanel => ({
   id: SUSPENSIONS_PANEL,
   title: TITLE,
   permission: WRITE_ACCOUNTS,
@@ -154,6 +170,6 @@ export const suspensionsPanel: DashboardPanel = {
     if (asked === null) return listPage(context, query);
     const handle = typedHandle(asked);
     if (!handle || handle.length > MAX_HANDLE_LENGTH) return undefined;
-    return accountPage(request, context, handle, viewer);
+    return accountPage(request, context, data, handle, viewer);
   },
-};
+});

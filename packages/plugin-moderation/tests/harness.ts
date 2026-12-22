@@ -36,11 +36,11 @@ interface Statement {
   run(): Promise<unknown>;
 }
 
-/** A fresh, empty D1 database, and an empty R2 bucket for uploads. */
+/** A fresh, empty D1 database, and an empty R2 bucket for uploads, or with `name` another vault's. */
 export async function createDatabase() {
-  const miniflare = new Miniflare({ modules: true, script: "export default {}", d1Databases: ["DB"], r2Buckets: ["MEDIA"] });
+  const miniflare = new Miniflare({ modules: true, script: "export default {}", d1Databases: ["DB"], r2Buckets: ["MEDIA", "OTHER_MEDIA"] });
   const db = await miniflare.getD1Database("DB") as unknown as Database;
-  return { db, bucket: async () => await miniflare.getR2Bucket("MEDIA") as unknown as Bucket, dispose: () => miniflare.dispose() };
+  return { db, bucket: async (name: "MEDIA" | "OTHER_MEDIA" = "MEDIA") => await miniflare.getR2Bucket(name) as unknown as Bucket, dispose: () => miniflare.dispose() };
 }
 
 export interface SiteOptions {
@@ -62,8 +62,10 @@ export interface SiteOptions {
   readonly admins?: readonly string[];
   /** Put the history plugin on the vault, with `garden.md` and `users/grace.md` as its Markdown pages. */
   readonly history?: boolean;
-  /** Put the media plugin on the vault, keeping files in this bucket, with the published pages that name each. */
-  readonly media?: { readonly bucket: Bucket; readonly uses?: Readonly<Record<string, readonly string[]>> };
+  /** Have the vault hold user pages, so `users/<handle>` is that account's own. */
+  readonly userPages?: boolean;
+  /** Put the media plugin on the vault, keeping files in this bucket, with the published pages that name each; `shared` when another vault has it too. */
+  readonly media?: { readonly bucket: Bucket; readonly shared?: boolean; readonly uses?: Readonly<Record<string, readonly string[]>> };
 }
 
 /** What media declares, as auth collects it when media is on the vault. */
@@ -82,7 +84,7 @@ const HISTORY_PERMISSIONS: PermissionDeclaration[] = [
  */
 export function createSite(db: Database, {
   vault = "notes", annotations = true, submissions = true, reportsPerHour = DEFAULT_REPORTS_PER_HOUR, accounts = true, comments = "SVARTZ_DB", pages = PAGES,
-  admins = [], history = false, notices, media,
+  admins = [], history = false, notices, media, userPages = false,
 }: SiteOptions = {}) {
   const data: BuildData = {
     pages,
@@ -91,6 +93,7 @@ export function createSite(db: Database, {
     ...history && { history: { paths: { "garden.md": "garden", "users/grace.md": "users/grace" } } },
     ...notices && { notices },
     ...media && { media: true as const },
+    ...media?.shared && { sharesMedia: true as const },
   };
   const options: ModerationServerOptions = { limits: { reportsPerHour } };
   const server = createServer({
@@ -103,6 +106,7 @@ export function createSite(db: Database, {
           providers: { github: { clientId: "fake-client-id", clientSecret: { env: "PRIVATE_GITHUB_SECRET" } } },
           permissions: [...PERMISSIONS, ...OTHERS, ...history ? HISTORY_PERMISSIONS : [], ...media ? MEDIA_PERMISSIONS : []],
           admins,
+          ...userPages && { userPageVault: vault },
         },
         data: { permissions: [], paths: [] },
       },
