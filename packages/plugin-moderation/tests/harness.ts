@@ -62,6 +62,8 @@ export interface SiteOptions {
   readonly admins?: readonly string[];
   /** Put the history plugin on the vault, with `garden.md` and `users/grace.md` as its Markdown pages. */
   readonly history?: boolean;
+  /** Have the vault hold user pages, so `users/<handle>` is that account's own. */
+  readonly userPages?: boolean;
   /** Put the media plugin on the vault, keeping files in this bucket, with the published pages that name each. */
   readonly media?: { readonly bucket: Bucket; readonly uses?: Readonly<Record<string, readonly string[]>> };
 }
@@ -82,7 +84,7 @@ const HISTORY_PERMISSIONS: PermissionDeclaration[] = [
  */
 export function createSite(db: Database, {
   vault = "notes", annotations = true, submissions = true, reportsPerHour = DEFAULT_REPORTS_PER_HOUR, accounts = true, comments = "SVARTZ_DB", pages = PAGES,
-  admins = [], history = false, notices, media,
+  admins = [], history = false, notices, media, userPages = false,
 }: SiteOptions = {}) {
   const data: BuildData = {
     pages,
@@ -103,6 +105,7 @@ export function createSite(db: Database, {
           providers: { github: { clientId: "fake-client-id", clientSecret: { env: "PRIVATE_GITHUB_SECRET" } } },
           permissions: [...PERMISSIONS, ...OTHERS, ...history ? HISTORY_PERMISSIONS : [], ...media ? MEDIA_PERMISSIONS : []],
           admins,
+          ...userPages && { userPageVault: vault },
         },
         data: { permissions: [], paths: [] },
       },

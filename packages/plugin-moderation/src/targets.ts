@@ -40,6 +40,8 @@ export interface UploadedFile {
   readonly kind: "image" | "video" | "file";
   /** The id of the account that uploaded it. */
   readonly uploader: string;
+  /** When the site first got it, as an ISO time. */
+  readonly uploadedAt: string;
   /** Whether a moderator took it down. */
   readonly removed: boolean;
   /** Whether it was taken down but its stored copy isn't deleted yet. */
@@ -55,15 +57,29 @@ export interface UploadedFile {
 export interface Uploads {
   /** The files with these names that the site knows, by name, in one database call. */
   files(context: ServerContext, names: readonly string[]): Promise<ReadonlyMap<string, UploadedFile>>;
+  /**
+   * The first `limit` files, by name, the account with id `uploader` was the first to upload, removed ones included,
+   * newest first, in one database call. `next`, when older ones follow, is the `after` that asks for them. Answers
+   * `undefined` for an `after` it never gave.
+   */
+  uploadsOf(context: ServerContext, uploader: string, limit: number, after?: string): Promise<{ readonly files: ReadonlyMap<string, UploadedFile>; readonly next?: string } | undefined>;
+}
+
+/** What the vault's media plugin provides. Throws when it provides nothing. */
+async function uploadsFrom(context: ServerContext): Promise<Uploads> {
+  const uploads = await context.provided<Uploads>("media");
+  if (!uploads) throw new Error("[svartz:moderation] the media plugin provides no files");
+  return uploads;
 }
 
 /** The files `names` name, read through the vault's media plugin. Throws when it can't tell. */
 export async function uploadedFiles(context: ServerContext, names: readonly string[]): Promise<ReadonlyMap<string, UploadedFile>> {
-  if (names.length === 0) return new Map();
-  const uploads = await context.provided<Uploads>("media");
-  if (!uploads) throw new Error("[svartz:moderation] the media plugin provides no files");
-  return uploads.files(context, names);
+  return names.length === 0 ? new Map() : (await uploadsFrom(context)).files(context, names);
 }
+
+/** A page of what an account uploaded, as {@link Uploads.uploadsOf} answers it. Throws when it can't tell. */
+export const accountUploads = async (context: ServerContext, uploader: string, limit: number, after?: string) =>
+  (await uploadsFrom(context)).uploadsOf(context, uploader, limit, after);
 
 /** Why a target can't be reported, as the route answers it. */
 export interface Refusal {

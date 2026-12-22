@@ -81,6 +81,8 @@ const MIGRATIONS: readonly (readonly string[])[] = [
     `CREATE INDEX IF NOT EXISTS media_deletions_due ON media_deletions (bucket, due_at)`,
     `CREATE INDEX IF NOT EXISTS media_deletions_by_hash ON media_deletions (hash)`,
   ],
+  // For {@link filesBy}: an account's files in the order it lists them, without reading anyone else's.
+  ["CREATE INDEX IF NOT EXISTS media_files_by_uploader ON media_files (uploader_id, created_at, hash)"],
 ];
 
 const migrated = new WeakMap<Database, Promise<void>>();
@@ -162,6 +164,8 @@ export async function findCopies(db: Database, bucket: string | undefined, hashe
 export interface FileDetails extends Omit<StoredFile, "copies" | "size"> {
   /** The id of the account that uploaded it. */
   readonly uploader: string;
+  /** When the site first got it, as an ISO time. */
+  readonly uploadedAt: string;
   /** Whether it was taken down but some bucket still holds its bytes. */
   readonly pending: boolean;
 }
@@ -169,13 +173,33 @@ export interface FileDetails extends Omit<StoredFile, "copies" | "size"> {
 /** SQL true when a copy of the file with hash `f.hash` is due to be deleted, given the time as parameter 1. */
 const DUE = "EXISTS (SELECT 1 FROM media_deletions d WHERE d.hash = f.hash AND d.due_at <= ?1)";
 
+/** SQL for the {@link FileDetails} of the files `f`, given the time as parameter 1. */
+const DETAILS = `SELECT hash, extension, bytes, uploader_id, created_at, removed_at, removed_at IS NOT NULL AND ${DUE} AS pending FROM media_files f`;
+
+interface DetailsRow {
+  readonly hash: string;
+  readonly extension: MediaExtension;
+  readonly bytes: number;
+  readonly uploader_id: string;
+  readonly created_at: string;
+  readonly removed_at: string | null;
+  readonly pending: number;
+}
+
+const detailsOf = ({ hash, extension, bytes, uploader_id, created_at, removed_at, pending }: DetailsRow): FileDetails =>
+  ({ hash, extension, bytes, uploader: uploader_id, uploadedAt: created_at, removed: removed_at !== null, pending: pending === 1 });
+
 /** The files with these SHA-256s that the site knows, by hash, in one query. */
 export async function findFiles(db: Database, hashes: readonly string[]): Promise<Map<string, FileDetails>> {
-  const { results } = await db.prepare(`SELECT hash, extension, bytes, uploader_id, removed_at, removed_at IS NOT NULL AND ${DUE} AS pending
-      FROM media_files f WHERE hash IN (SELECT value FROM json_each(?2))`).bind(Date.now(), JSON.stringify(hashes))
-    .all<{ hash: string; extension: MediaExtension; bytes: number; uploader_id: string; removed_at: string | null; pending: number }>();
-  return new Map(results.map(({ hash, extension, bytes, uploader_id, removed_at, pending }) =>
-    [hash, { hash, extension, bytes, uploader: uploader_id, removed: removed_at !== null, pending: pending === 1 }]));
+  const { results } = await db.prepare(`${DETAILS} WHERE hash IN (SELECT value FROM json_each(?2))`).bind(Date.now(), JSON.stringify(hashes)).all<DetailsRow>();
+  return new Map(results.map((row) => [row.hash, detailsOf(row)]));
+}
+
+/** Up to `limit` files `uploader` was the first to upload, taken down ones included, the newest first, after the file `after` in that order. */
+export async function filesBy(db: Database, uploader: string, limit: number, after?: Pick<FileDetails, "uploadedAt" | "hash">): Promise<FileDetails[]> {
+  const { results } = await db.prepare(`${DETAILS} WHERE uploader_id = ?2 ${after ? "AND (created_at, hash) < (?4, ?5)" : ""} ORDER BY created_at DESC, hash DESC LIMIT ?3`)
+    .bind(Date.now(), uploader, limit, ...after ? [after.uploadedAt, after.hash] : []).all<DetailsRow>();
+  return results.map(detailsOf);
 }
 
 /** A copy an upload is about to write, or has. */
@@ -229,9 +253,9 @@ export async function dueDeletions(db: Database, bucket: string, now: number, li
   return results.map(({ key }) => key);
 }
 
-/** Whether a copy of the file with this hash is still to be deleted. */
-export async function isDeletionDue(db: Database, hash: string): Promise<boolean> {
-  const { results } = await db.prepare("SELECT 1 FROM media_deletions WHERE hash = ? AND due_at <= ? LIMIT 1").bind(hash, Date.now()).all();
+/** Whether a copy of any of the files with these hashes is still to be deleted. */
+export async function isDeletionDue(db: Database, hashes: readonly string[]): Promise<boolean> {
+  const { results } = await db.prepare("SELECT 1 FROM media_deletions WHERE hash IN (SELECT value FROM json_each(?)) AND due_at <= ? LIMIT 1").bind(JSON.stringify(hashes), Date.now()).all();
   return results.length > 0;
 }
 
@@ -240,8 +264,8 @@ export async function forgetDeletions(db: Database, keys: readonly string[]): Pr
   await db.prepare("DELETE FROM media_deletions WHERE key IN (SELECT value FROM json_each(?))").bind(JSON.stringify(keys)).run();
 }
 
-/** The statements that queue every copy of the file with this hash for deletion, for the batch that takes it down. */
-export const releaseCopies = (db: Database, hash: string): Statement[] => [
-  db.prepare("INSERT INTO media_deletions (key, bucket, hash, due_at) SELECT key, bucket, hash, ?2 FROM media_copies WHERE hash = ?1").bind(hash, Date.now()),
-  db.prepare("DELETE FROM media_copies WHERE hash = ?").bind(hash),
+/** The statements that queue every copy of the files with these hashes for deletion, for the batch that takes them down. */
+export const releaseCopies = (db: Database, hashes: readonly string[]): Statement[] => [
+  db.prepare("INSERT INTO media_deletions (key, bucket, hash, due_at) SELECT key, bucket, hash, ?2 FROM media_copies WHERE hash IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(hashes), Date.now()),
+  db.prepare("DELETE FROM media_copies WHERE hash IN (SELECT value FROM json_each(?))").bind(JSON.stringify(hashes)),
 ];

@@ -98,6 +98,41 @@ describe("taking a file down", () => {
   });
 });
 
+describe("taking several files down at once", () => {
+  const removeAll = (names: readonly string[], cookie: string, origin = ORIGIN) => site.fetch(`${MEDIA}/remove/`, {
+    method: "POST", headers: { cookie, origin, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams([...names.map((name) => ["file", name]), ["returnTo", REPORT]]).toString(),
+  });
+
+  it("takes just those, bytes and all, with an entry each, and one that was down already gets none", async () => {
+    const [first, second, down, kept] = [await stored(), await stored(), await stored(), await stored()];
+    await site.post(`${down.name}/remove`, moderator, { returnTo: REPORT });
+    const before = (await site.audited()).length;
+
+    const answer = await removeAll([first.name, second.name, down.name, first.name, `${"0".repeat(64)}.png`, "nonsense"], moderator);
+
+    expect([answer.status, answer.headers.get("location")]).toEqual([303, REPORT]);
+    expect(await Promise.all([first, second, down, kept].map(async ({ url }) => (await site.fetch(url)).status))).toEqual([410, 410, 410, 200]);
+    const left = await site.stored();
+    expect([first, second, kept].map(({ name }) => left.includes(name))).toEqual([false, false, true]);
+    const entries = (await site.audited()).slice(before);
+    expect(entries).toHaveLength(2);
+    expect(entries).toEqual(expect.arrayContaining([first, second].map(({ name }) => ({ by: "alan", action: "media:file:remove", target: `media:${name}` }))));
+  });
+
+  it("takes the permission, a session, this site, and files the site has, up to a hundred", async () => {
+    const { name, url } = await stored();
+
+    expect((await removeAll([name], "")).status).toBe(401);
+    expect((await removeAll([name], ada)).status).toBe(403);
+    expect((await removeAll([name], moderator, "https://evil.test")).status).toBe(403);
+    expect((await removeAll([], moderator)).status).toBe(404);
+    expect((await removeAll([name, ...Array.from({ length: 100 }, (_, n) => `${String(n).padStart(64, "0")}.png`)], moderator)).status).toBe(400);
+    expect((await site.fetch(`${MEDIA}/remove/`)).status).toBe(405);
+    expect((await site.fetch(url)).status).toBe(200);
+  });
+});
+
 /** Queue `count` deletions due at `at` in bucket `bucket`, answering their keys. */
 async function queue(bucket: string, at: number, count = 150) {
   const keys = Array.from({ length: count }, () => `old/${crypto.randomUUID()}`);

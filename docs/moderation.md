@@ -85,6 +85,14 @@ Moderators reach the form from the Reports panel and from user pages: on a [user
 
 Each suspension and lift commits with its audit entry, `auth:account:suspend` (with the reason and end) or `auth:account:lift`, on `account:<handle>`.
 
+### An account's uploads
+
+On a vault with [media](media.md), the account's page ends with its **Uploads**, for a moderator who holds `media:uploads:delete`. Nobody else is told the list exists. It's there for any account, suspended or not: suspending removes nothing by itself, since other people's pages may rely on a harmless picture.
+
+The list is newest first, 20 at a time, each file with the published pages that show it. As in the Reports panel, **Show image** or **Show video** shows one only when asked, and a PDF is a download. A file belongs to the first account that uploaded it, so the same picture sent by someone else later isn't in their list.
+
+Select files and press **Remove selected files** to take them down together, as [a takedown](media.md#taking-a-file-down) does. It asks first, and names the pages showing each file that aren't the account's own [user page](auth.md#user-pages). They go in one transaction, all or none, with an audit entry for each file. A removed file stays in the list, marked removed, where **Allow image again** lets it be uploaded again.
+
 ## The Audit log panel
 
 `/-/dashboard/moderation/audit/` shows auth's audit log: every entry from every plugin, newest first, 50 at a time, with who made it (their handle then), what they did, on what, when, and its detail. **Who** keeps the entries of one account, under any handle it has held, and **On what** those on one target, exactly as listed. Both are GET parameters, `?actor=<handle>&target=<target>`, so a filtered view can be linked; each entry's handle and target link to the log filtered by them. The log is the whole site's, so a grant on one vault shows every vault's entries. The panel only reads: the log is append-only.
