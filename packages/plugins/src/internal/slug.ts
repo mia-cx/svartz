@@ -34,7 +34,7 @@ export const fileToSlug = (filePath: string): string => {
 
 /**
  * A category's title as Obsidian spells a tag: `Griefed artworks` → `griefed-artworks`. A slash nests one tag in
- * another.
+ * another. A tag ending in `index` would get the address of the list above it, so a category called that has another.
  */
 export const tagFromTitle = (title: string): string =>
   title
@@ -42,7 +42,8 @@ export const tagFromTitle = (title: string): string =>
     .split("/")
     .map((part) => part.replace(/[^-_\p{L}\p{M}\p{N}\p{Extended_Pictographic}]+/gu, "-").replace(/^-+|-+$/g, ""))
     .filter(Boolean)
-    .join("/");
+    .join("/")
+    .replace(/(^|\/)index$/, "$1index-category");
 
 /** {@link folderNoteRank} of a file that isn't a folder note. */
 const NOT_FOLDER_NOTE = 3;
