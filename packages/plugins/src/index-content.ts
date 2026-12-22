@@ -414,11 +414,12 @@ export const indexContent = definePlugin(() => ({
       const folderRoutes = [foldersRoot, ...folders.map((entry) => entry.href), ...naturalFolderRoutes]
         .filter((href) => !isTaken(href));
       const feedRoutes = entries.length > 0 && !isTaken(feedRoot) ? [feedRoot] : [];
-      const listingPaths = [home, ...tagRoutes, ...folderRoutes, ...feedRoutes, ...themeRoutes]
+      // Every note's address is taken, a protected one's and a hidden one's too, which `allocateRedirects` isn't told of.
+      const takenPaths = [home, ...noteRouteSet, ...tagRoutes, ...folderRoutes, ...feedRoutes, ...themeRoutes]
         .map((href) => href.slice(mountPath.length).replace(/^\/+|\/+$/g, ""));
       const redirects = allocateRedirects(
         ctx.files.filter((file) => !file.protection), mountPath,
-        new Set([...reservedPaths, ...listingPaths]), fm.aliasesField,
+        new Set([...reservedPaths, ...takenPaths]), fm.aliasesField,
       );
 
       const pluginPages = (ctx.plugins ?? []).flatMap(({ server }) => server?.pages ?? []).map((name) => `${mountPath}/-/${name}/`);
