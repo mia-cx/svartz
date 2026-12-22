@@ -61,7 +61,7 @@ function warnAboutAccess(config: ResolvedConfig, { path, frontmatter }: Processe
     if (key !== "draft" || !published) warn(name, value, `which is neither true nor false, so ${CONSEQUENCES[key]}`);
   }
   const { unclear } = publicationOverride(frontmatter, config.frontmatter);
-  if (unclear && !published) warn(unclear.field, unclear.value, "which is neither true nor a date, so it doesn't publish the page");
+  if (unclear && !published) warn(unclear.field, unclear.value, "which is neither true nor a date written like 2026-04-01, so it doesn't publish the page");
   if (published && access.encrypted && !access.protected) {
     console.warn(`[svartz:publication] ${path}: everyone can read this page. \`encrypted\` only keeps it out of feeds, sitemaps and llms.txt. Use \`password_group\` to protect it, or \`private: true\` to keep it out`);
   }

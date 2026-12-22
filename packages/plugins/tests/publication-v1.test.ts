@@ -7,6 +7,7 @@ import { createCorePlugins } from "../src/index";
 import { compileNoteVersion } from "../src/note-version";
 import { discoverFiles } from "../src/discover-files";
 import { parseFrontmatter } from "../src/parse-frontmatter";
+import { extractFrontmatter } from "../src/internal/parse";
 import { filterUnpublished } from "../src/filter-unpublished";
 import { resolveLinks } from "../src/resolve-links";
 import { transformEmbeds } from "../src/transform-embeds";
@@ -407,21 +408,31 @@ describe("v1 publication boundary", () => {
 
   it("releases a draft for a yes or a date, and for nothing else", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const toml = (date: string) => extractFrontmatter(`+++\nat = ${date}\n+++\n`).frontmatter!.at;
     const published = (value: unknown, dateFormat?: string) => {
       const ctx = context([note("draft.md", "", { draft: true, published_at: value })]);
       Object.assign(ctx.config.frontmatter, { dateFormat });
       filterUnpublished().filterUnpublished!.run(ctx);
       return ctx.files.length === 1;
     };
-    for (const value of [true, "yes", "2026-01-02", new Date("2026-01-02"), "April 1, 2026", "Wed, 01 Apr 2026 10:00:00 GMT", "2 May 2026", "31 May 2026", "Tue, 31 Mar 2026 22:30:00 -0500", "03/31/2026", "2026-04-01T12:00:00.30Z", "2026-04-01T10:31", "April 1, 2026 10:29", "Mar 2026"]) {
+    for (const value of [
+      true, "yes", new Date("2026-01-02"), "2026-01-02", " 2026-01-02 ", "2026-04-01T10:31", "2026-04-01 10:31", "2026-04-01T10:31:07", "2026-04-01T12:00:00.30Z", "2026-04-01T10:31+02:00",
+      "1 April 2026", "2 May 2026", "31 May 2026", "01 Apr 2026", "April 1, 2026", "apr 1, 2026", "April 1, 2026 10:29", "1 Apr 2026 9:05", "April 1, 2026 9:05 pm", "Apr 01, 2026 10:29:30",
+      toml("2026-04-01"), toml("2026-04-01T10:31:07"),
+    ]) {
       expect([value, published(value)]).toEqual([value, true]);
     }
-    expect(published("30.01.2026", "DD.MM.YYYY")).toBe(true);
+    for (const [value, format] of [["30.01.2026", "DD.MM.YYYY"], ["2026-30-01", "YYYY-DD-MM"], ["2026-01-30", "YYYY-DD-MM"], ["1 April 2026", "DD.MM.YYYY"], ["02/03/26", "MM/DD/YY"]]) {
+      expect([value, published(value, format)]).toEqual([value, true]);
+    }
     for (const value of [false, "no", "Off", 0, "", null]) expect([value, published(value)]).toEqual([value, false]);
-    // Moment has its own say about dates such as "April 1, 2026".
-    expect(warn.mock.calls.filter(([message]) => String(message).startsWith("[svartz"))).toEqual([]);
-    for (const value of ["never", "maybe 2027", "2026-02-30", "February 30, 2026", "31 Apr 2026", "2026/02/30", "02/30/2026", "2026 Feb 30", 2026, ["2026-01-02"]]) expect([value, published(value), published(value, "DD.MM.YYYY")]).toEqual([value, false, false]);
-    expect(warn).toHaveBeenCalledWith('[svartz:publication] draft.md: `published_at` is "never", which is neither true nor a date, so it doesn\'t publish the page');
+    expect(warn).not.toHaveBeenCalled();
+    for (const value of [
+      "never", "maybe 2027", "2026-02-30", "2026-04-31T10:00", "February 30, 2026", "31 Apr 2026", "2026/02/30", "02/30/2026", "02/30/26", "2026 Feb 30", 2026, ["2026-01-02"], new Date(Number.NaN), toml("07:32:00"), toml("2026-02-30"),
+      // A day some reader would find in these, but not the same one for everybody, or none at all.
+      "02/03/26", "03/31/2026", "2026/04/01", "1 Apr 26", "2026-04", "2026-04 10:00", "2026", "20260401", "2026-W14", "Mar 2026", "Sept 1, 2026", "Wed, 01 Apr 2026 10:00:00 GMT",
+    ]) expect([value, published(value), published(value, "DD.MM.YYYY")]).toEqual([value, false, false]);
+    expect(warn).toHaveBeenCalledWith('[svartz:publication] draft.md: `published_at` is "never", which is neither true nor a date written like 2026-04-01, so it doesn\'t publish the page');
     warn.mockRestore();
   });
 
@@ -432,7 +443,7 @@ describe("v1 publication boundary", () => {
     ctx.files.push(note("draft.md", "", { draft: true, publish: "2026-04-01" }), note("private.md", "", { private: true, publish: "2026-04-01" }));
     filterUnpublished().filterUnpublished!.run(ctx);
     expect(ctx.files.map(({ path }) => path)).toEqual(["0.md", "1.md", "4.md", "draft.md"]);
-    expect(warn.mock.calls.flat()).toEqual(['[svartz:publication] 3.md: `publish` is "later", which is neither true nor a date, so it doesn\'t publish the page']);
+    expect(warn.mock.calls.flat()).toEqual(['[svartz:publication] 3.md: `publish` is "later", which is neither true nor a date written like 2026-04-01, so it doesn\'t publish the page']);
     warn.mockRestore();
   });
 

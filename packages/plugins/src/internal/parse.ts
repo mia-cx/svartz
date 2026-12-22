@@ -9,7 +9,7 @@ import type { TocEntry } from "@svartz/core";
 import type { Heading } from "mdast";
 import { toString } from "mdast-util-to-string";
 import remarkParse from "remark-parse";
-import { parse as parseToml } from "smol-toml";
+import { parse as parseToml, TomlDate } from "smol-toml";
 import { unified } from "unified";
 import { SKIP, visit } from "unist-util-visit";
 import { maskHiddenComments } from "./asset-references";
@@ -74,6 +74,21 @@ function sanitizeFrontmatterSource(frontmatterSource: string): string {
 }
 
 /**
+ * TOML fields, with a date that isn't a day as the text it is, as YAML keeps one: the parser makes March 2 of
+ * 2026-02-30, and a day in the year 0 of a time alone.
+ */
+function readToml(source: string): Record<string, unknown> {
+  const lines = source.split(/\r?\n/);
+  return Object.fromEntries(Object.entries(parseToml(source)).map(([key, value]) => {
+    if (!(value instanceof TomlDate)) return [key, value];
+    const line = lines.find((candidate) => candidate.split("=", 1)[0]!.trim().replace(/^["']|["']$/g, "") === key);
+    const written = line?.slice(line.indexOf("=") + 1).split("#", 1)[0]!.trim();
+    const isWritten = !value.isTime() && written?.startsWith(value.toISOString().slice(0, "2026-01-01".length));
+    return [key, isWritten || written === undefined ? value : written];
+  }));
+}
+
+/**
  * A note's frontmatter and the body below it, for the build, servers and the browser alike. A note without a block has
  * no `frontmatter`. Throws when a block is there but can't be read, so nobody takes a private note for a public one.
  */
@@ -88,7 +103,7 @@ export const extractFrontmatter = (
 
   const [block, fence, source] = frontmatterMatch as unknown as [string, string, string];
   const parsed: unknown = fence === "+++"
-    ? parseToml(source)
+    ? readToml(source)
     // The whole block: a stray line such as `----` is an error, never the end, or a `private: true` below it is lost.
     : yaml.safeLoad(sanitizeFrontmatterSource(source), { schema: FRONTMATTER_SCHEMA });
   // Blank, only comments or `null`, it sets nothing.

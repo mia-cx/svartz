@@ -238,8 +238,9 @@ export const indexContent = definePlugin(() => ({
 
         let publishedAt: Date | undefined;
         if (fm.publishedField) {
-          const { date } = publicationOverride(frontmatter, fm);
-          publishedAt = date === true ? createdAt : date;
+          const { date, unclear } = publicationOverride(frontmatter, fm);
+          // The note is public by now, so its date may be read as leniently as any other.
+          publishedAt = date === true ? createdAt : date ?? normalizeDateTime(unclear?.value, fm.dateFormat) ?? undefined;
         }
 
         const wc = countWords(file.content);
