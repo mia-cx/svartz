@@ -155,6 +155,40 @@ Set `theme.typesFolder` to keep page types in another folder. The nested `infobo
 
 The build and an editor can read types with [[reference/api/theme-wiki/page-types/index|@svartz/theme-wiki/page-types]].
 
+## Callouts
+
+Five callouts render the wiki's own way. In a theme without them, each is an ordinary callout box.
+
+```md
+> [!main] [[Alliance wars]]
+
+> [!see] [[Guilds]], [[Storm lantern]]
+
+> [!timeline]
+> - 2026-08-03 The mode opens in early access.
+> - 2026-09-04 – 2026-09-07 A weekend event floods every turn.
+> - 2026-10 Two more turns are added.
+
+> [!gallery]
+> ![[before.png|Before the raid]]
+> ![[after.png|After the raid]]
+
+> [!spoiler] The thirteenth turn
+> A tenth lantern is burning on the sea floor.
+```
+
+| Callout | Renders as |
+| --- | --- |
+| `main` | "Main article:" and its links, on a line under a heading |
+| `see` | "See also:" and its links, on a line under a heading |
+| `timeline` | The list as a vertical timeline, in the order written. An item starts with its date, `2026-09-04` or `2026-09`, or with a range of two joined by a dash. An item without a date keeps its place |
+| `gallery` | The images as a grid, each captioned with its alt text, with a lightbox. The arrow keys move through it and Escape closes it |
+| `spoiler` | Its title above a blurred preview. The text stays hidden, from screen readers and the browser's find in page too, until the reader opens it |
+
+A title is optional on `timeline`, `gallery` and `spoiler`. A spoiler's title always shows, and its text is still in the page's source, in site search and in the Markdown copy. Fold marks (`+` and `-`) change nothing on these five.
+
+[[plugins/submissions|The on-site editor]] inserts each of them from **More callouts** in its Rich text toolbar.
+
 ## Extending the theme
 
 The theme extends [[themes/minimal|minimal]], retaining its search, drawer, contents, and shared options. Wiki swaps the article chrome and listings. Its ordinary feed lists built notes. On a site with live [[plugins/history|history]], **Recent changes** in the navigation opens the page of every edit instead.

@@ -13,11 +13,12 @@ import { toHtml } from "hast-util-to-html";
 import { visit } from "unist-util-visit";
 import { attachmentResolver, encodeAttachmentPath, renderAssetEmbed, splitEmbedInner, urlSuffix } from "./internal/attachments";
 import remarkGfm from "./internal/gfm";
-import { findLinkSpans, replaceEmbeds, type PositionedLink } from "./internal/link-spans";
+import { findLinkSpans, mediaEmbeds, replaceEmbeds, type PositionedLink } from "./internal/link-spans";
 import { markdownProcessor } from "./internal/markdown-processor";
 import { buildSlugMap, resolveLink } from "./internal/resolve";
 import { pathRoute, routeHref } from "./internal/routes";
 import { transformMarkdown } from "./internal/ofm";
+import { rehypeMedia } from "./media";
 
 /** A published note a preview's links can name. */
 export interface PreviewNote {
@@ -91,7 +92,7 @@ function prepare(
 
   // core:parse-frontmatter, then core:resolve-links: attachments and published notes link, other wikilinks show
   // unresolved. Markdown links to attachments resolve with the page's other URLs, in renderPreview.
-  const body = markdown.replace(FRONTMATTER, "");
+  const body = mediaEmbeds(markdown.replace(FRONTMATTER, ""));
   const linked = findLinkSpans(body).reduceRight((content, link) => {
     const label = escapeHtml(link.label ?? link.target);
     const asset = link.type === "wikilink" ? attachment(link.section ? `${link.target}#${link.section}` : link.target)?.href : undefined;
@@ -143,7 +144,7 @@ export async function renderPreview(markdown: string, options: PreviewOptions): 
     return { path: asset, href };
   };
 
-  const processor = markdownProcessor([remarkGfm]);
+  const processor = markdownProcessor([remarkGfm], [[rehypeMedia, { root: `${base}${mountPath}` }]]);
   // A new note's file joins the sources links resolve from under a key no slug can be, so they resolve from its own
   // folder even when its path's slug names another note.
   const from = note ? { slug: note.slug, sources: notes } : { slug: NEW_NOTE, sources: [...notes, { slug: NEW_NOTE, path }] };

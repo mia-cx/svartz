@@ -76,6 +76,36 @@ describe("renderPreview", () => {
     );
   });
 
+  it("marks the date each timeline item starts with, and leaves every other date alone", async () => {
+    const html = await render([
+      "> [!timeline] The siege",
+      "> - 2025-08-14 Walls go up",
+      "> - 2025-08: Scouts at [[Ada]]",
+      "> - 2025-08-20 – 2025-08-22 - Siege",
+      "> - Undated, 2025-08-23",
+      "> - 2025-13-40 no such date",
+      "",
+      "- 2025-08-14 Outside",
+      "",
+      "> [!note]",
+      "> - 2025-08-14 Another callout",
+    ].join("\n"));
+    const time = (date: string) => `<time datetime="${date}">${date}</time>`;
+
+    expect(html).toContain(`<li><span class="callout-date">${time("2025-08-14")}</span> Walls go up</li>`);
+    expect(html).toContain(`<li><span class="callout-date">${time("2025-08")}</span><span class="callout-date-separator">:</span> Scouts at <a `);
+    expect(html).toContain(`<li><span class="callout-date">${time("2025-08-20")} – ${time("2025-08-22")}</span><span class="callout-date-separator"> -</span> Siege</li>`);
+    for (const item of ["Undated, 2025-08-23", "2025-13-40 no such date", "2025-08-14 Outside", "2025-08-14 Another callout"]) {
+      expect(html).toContain(`<li>${item}</li>`);
+    }
+  });
+
+  it("goes on marking a timeline's dates after a callout nested in it", async () => {
+    const html = await render("> [!timeline]\n> - 2025-08-14 War\n>\n> > [!timeline]\n> > - 2025-08-15 Raid\n>\n> - 2025-08-20 Peace");
+
+    expect(html.match(/<time datetime="[^"]+"/g)).toEqual(['<time datetime="2025-08-14"', '<time datetime="2025-08-15"', '<time datetime="2025-08-20"']);
+  });
+
   it("renders callouts, highlights, GFM and anchored headings, without the frontmatter", async () => {
     const html = await render("---\ntitle: Guide\n---\n\n## Setup\n\n> [!warning]- Careful\n> Mind the ==gap==.\n\n| a |\n| - |\n| 1 |\n\n- [x] done\n");
 
@@ -189,5 +219,23 @@ describe("renderPreview of a new folder note", () => {
     ];
     const html = await render("[Setup](Setup.md)", { path: "Guides/Guides.md", notes });
     expect(html).toContain('href="/docs/wiki/guides/setup/"');
+  });
+});
+
+describe("uploads", () => {
+  const [image, video, pdf] = ["a", "b", "c"].map((digit) => digit.repeat(64));
+
+  it("show as on the site: an image in its own space, a video in a player, a PDF as a download", async () => {
+    const html = await render(`![A mural](media:${image}.png#640x480)\n\n![[media:${video}.mp4|The making of]]\n\n![Report](media:${pdf}.pdf)`);
+
+    expect(html).toContain(`<img src="/docs/wiki/_svartz/media/${image}.png/" alt="A mural" width="640" height="480">`);
+    expect(html).toContain(`<video src="/docs/wiki/_svartz/media/${video}.mp4/" controls playsinline preload="metadata" aria-label="The making of"></video>`);
+    expect(html).toContain(`<a href="/docs/wiki/_svartz/media/${pdf}.pdf/" download>Report</a>`);
+  });
+
+  it("keep the size an author gave an image", async () => {
+    const html = await render(`<img src="media:${image}.png#640x480" width="300">`);
+
+    expect(html).toContain(`<img src="/docs/wiki/_svartz/media/${image}.png/" width="300">`);
   });
 });

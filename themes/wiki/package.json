@@ -55,12 +55,12 @@
 	"dependencies": {
 		"@lucide/svelte": "^1.48.0",
 		"@svartz/core": "workspace:*",
+		"@svartz/plugins": "workspace:*",
 		"@svartz/theme-minimal": "workspace:*",
 		"@svartz/ui": "workspace:*"
 	},
 	"devDependencies": {
 		"@svartz/plugin-annotations": "workspace:*",
-		"@svartz/plugins": "workspace:*",
 		"@svartz/theme-blog": "workspace:*",
 		"@svartz/theme-docs": "workspace:*",
 		"@sveltejs/kit": "^3.3.1",

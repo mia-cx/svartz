@@ -21,6 +21,15 @@ infobox:
 | Harbour | 9 | Hardest to reach after the first tide |
 | Guild Row | 6 | Refuel here without spending a turn |
 
+## One night
+
+> [!gallery]
+> ![[vessa-dusk.svg|Dusk: every district lit]]
+> ![[vessa-high-tide.svg|High tide: the low districts go dark]]
+> ![[vessa-first-light.svg|First light: three districts held]]
+
 ## History
+
+> [!main] [[the-long-night|The Long Night]]
 
 Vessa kept its lanterns lit through forty winters before the events of [[the-long-night|the Long Night]].

@@ -1,0 +1,73 @@
+/**
+ * The media plugin as deployed: bundled into a real Worker in Miniflare, with a real D1 and R2, and GitHub stubbed for
+ * signing in. Uploads stream only in a Worker, so tests go through one.
+ */
+import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import { Miniflare, Response as WorkerResponse } from "miniflare";
+import sharp from "sharp";
+import type { Bucket, Database } from "../src/server";
+
+export const ORIGIN = "https://wiki.test";
+export const MEDIA = "/wiki/_svartz/media";
+/** The other vault's uploads, in a bucket of its own. */
+export const BLOG_MEDIA = "/blog/_svartz/media";
+const AUTH = "/wiki/_svartz/auth";
+
+export const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
+
+/** A PNG no other call makes, `width` by `height`: each test stores its own file. */
+let made = 0;
+export const png = (width = 8, height = 6): Promise<Buffer> =>
+  sharp({ create: { width, height, channels: 3, background: { r: ++made % 256, g: (made >> 8) % 256, b: 90 } } }).png().toBuffer();
+
+export async function startSite() {
+  const bundle = await build({
+    entryPoints: [fileURLToPath(new URL("./worker.ts", import.meta.url))], bundle: true, write: false, format: "esm", platform: "browser",
+    conditions: ["worker"], logLevel: "error",
+  });
+  /** Who GitHub says is signing in. */
+  let person = { id: 0, login: "" };
+  const miniflare = new Miniflare({
+    modules: true, script: bundle.outputFiles[0]!.text, compatibilityDate: "2026-01-01",
+    d1Databases: ["SVARTZ_DB"], r2Buckets: ["MEDIA", "BLOG_MEDIA"],
+    bindings: { PRIVATE_SVARTZ_SESSION_SECRET: "test-secret-0123456789-abcdefghijklmnop", PRIVATE_GITHUB_SECRET: "fake-client-secret" },
+    outboundService: (request) => new URL(request.url).hostname === "api.github.com"
+      ? WorkerResponse.json({ ...person, name: person.login })
+      : WorkerResponse.json({ access_token: "fake-access-token", token_type: "Bearer" }),
+  });
+  const db = await miniflare.getD1Database("SVARTZ_DB") as unknown as Database;
+  const bucket = await miniflare.getR2Bucket("MEDIA");
+  const fetch = (path: string, init: { method?: string; headers?: Record<string, string>; body?: Uint8Array | string } = {}) =>
+    miniflare.dispatchFetch(`${ORIGIN}${path}`, { redirect: "manual", ...init });
+
+  /** Sign `login` up through auth's real routes, with `roles` stored for the account, and answer its session cookie. */
+  async function signIn(login: string, roles: readonly string[] = []): Promise<string> {
+    person = { id: 1000 + [...login].reduce((sum, letter) => sum * 31 + letter.charCodeAt(0), 7) % 1e9, login };
+    type Answer = Awaited<ReturnType<typeof fetch>>;
+    const cookies = (response: Answer) => response.headers.getSetCookie().map((header) => header.split(";")[0]!).filter((pair) => !pair.endsWith("="));
+    const start = await fetch(`${AUTH}/start/github/?returnTo=%2Fwiki%2F`);
+    const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+    const back = await fetch(`${AUTH}/callback/github/?code=issued-code&state=${state}`, { headers: { cookie: cookies(start).join("; ") } });
+    const chosen = await fetch(`${AUTH}/handle/`, {
+      method: "POST", headers: { cookie: cookies(back).join("; "), origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" }, body: `handle=${login}`,
+    });
+    const session = cookies(chosen).find((pair) => pair.startsWith("__Host-svartz-session="));
+    if (!session) throw new Error(`sign-in answered ${chosen.status}: ${await chosen.text()}`);
+    for (const role of roles) {
+      await db.prepare("INSERT OR IGNORE INTO auth_roles (name, created_at) VALUES (?, '2026-12-01T00:00:00.000Z')").bind(role).run();
+      await db.prepare(`INSERT INTO auth_role_members (role, account_id, added_at)
+        SELECT ?, id, '2026-12-01T00:00:00.000Z' FROM auth_accounts WHERE handle = ?`).bind(role, login).run();
+    }
+    return session;
+  }
+
+  /** Upload `bytes` as `cookie`'s account, naming their own hash unless told otherwise. */
+  const upload = (bytes: Uint8Array, cookie: string, { hash = sha256(bytes), headers = {} as Record<string, string>, media = MEDIA } = {}) =>
+    fetch(`${media}/${hash}/`, { method: "PUT", headers: { cookie, origin: ORIGIN, "content-length": String(bytes.byteLength), ...headers }, body: bytes });
+
+  const stored = async () => (await bucket.list()).objects.map(({ key }) => key);
+
+  return { fetch, signIn, upload, stored, db, bucket: bucket as unknown as Bucket, dispose: () => miniflare.dispose() };
+}

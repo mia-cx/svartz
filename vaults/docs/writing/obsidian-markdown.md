@@ -25,6 +25,8 @@ Use a blockquote for a callout:
 > Write the pin number on each lead.
 ```
 
+The [[themes/wiki#Callouts|wiki theme]] adds callouts for main articles, timelines, galleries and spoilers.
+
 Code keeps its original text, even where it contains Markdown markers. Mermaid renders in the browser. Footnotes, task lists, tables, and strikethrough need no extra plugin. Inline tags join frontmatter tags in tag listings. Links in code do not enter the link graph.
 
 Open the [minimal demo](https://minimal.demo.svartz.dev) for working examples, or see its [callouts note](https://minimal.demo.svartz.dev/reference/callouts/).

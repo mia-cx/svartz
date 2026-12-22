@@ -41,6 +41,11 @@ describe('assetHref', () => {
 		expect(assetHref({ routes: { mountPath: '' }, assets: [] }, { path: 'map.md' }, 'https:/')).toBeUndefined();
 	});
 
+	it('resolves an upload to the address the site serves it at', () => {
+		const name = `${'a'.repeat(64)}.png`;
+		expect(assetHref({ routes: { mountPath: '/base/wiki' }, assets: [] }, { path: 'station.md' }, `media:${name}#640x480`)).toBe(`/base/wiki/_svartz/media/${name}/`);
+	});
+
 	it('picks the attachment beside the note when two share a name', () => {
 		const vault = { routes: { mountPath: '' }, assets: [{ path: 'posts/a/hero.jpg' }, { path: 'posts/b/hero.jpg' }] };
 		expect(assetHref(vault, { path: 'posts/b/index.md' }, 'hero.jpg')).toBe('/posts/b/hero.jpg');

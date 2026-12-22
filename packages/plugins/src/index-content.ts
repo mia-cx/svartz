@@ -28,6 +28,7 @@ import { folderNoteRank, isFolderNote, normalizeSlugSegment, tagFromTitle } from
 import { portableMarkdown } from "./internal/agent-markdown";
 import { createAssetResolver } from "./internal/asset-references";
 import { buildSlugMap, resolveLink } from "./internal/resolve";
+import { mediaUrl } from "./media";
 import { DERIVED_PROPERTIES, type DerivedProperties } from "./transform-description";
 
 const INDEX_VERSION = "1.0.0";
@@ -66,6 +67,7 @@ function withMarkdown(ctx: PluginContext, entries: readonly IndexEntry[]): Index
         const path = resolveAsset(file, target);
         return path && `${mountPath}/${path.split("/").map(encodeURIComponent).join("/")}`;
       },
+      media: (name) => mediaUrl(mountPath, name),
     });
     return { ...entry, markdown };
   });

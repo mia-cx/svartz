@@ -443,14 +443,15 @@
 
 /*
  * The pipeline puts the type marker, bold title, and first body line in one
- * paragraph. Dissolve that paragraph and hide the repeated title.
+ * paragraph. Dissolve that paragraph and hide the repeated title. Only the
+ * callout's own: one inside it may show its title from there, as a theme decides.
  */
 .sv-prose .sv-callout-body > p:has(> .callout-marker) {
 	display: contents;
 }
 
-.sv-prose .sv-callout-body .callout-marker,
-.sv-prose .sv-callout-body .callout-marker + strong {
+.sv-prose .sv-callout-body > p > .callout-marker,
+.sv-prose .sv-callout-body > p > .callout-marker + strong {
 	display: none;
 }
 

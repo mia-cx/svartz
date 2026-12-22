@@ -110,6 +110,20 @@ it('shows invalid values and unknown fields as plain text, and prefers the type 
 	expect(document.querySelector('.infobox :is(a, .sv-badge)')).toBeNull();
 });
 
+it('shows uploaded images in media fields, in the lead and in a row, and any other upload as text', async () => {
+	const name = (digit: string, extension: string) => `${digit.repeat(64)}.${extension}`;
+	const type = entry('types/Artwork.md', 'Artwork', {
+		defines: 'artwork',
+		fields: { image: { kind: 'media' }, detail: { kind: 'media', section: 'Gallery' }, making: { kind: 'media', section: 'Gallery' } }
+	});
+	const making = `media:${name('c', 'mp4')}`;
+	show(entry('art/Tide.md', 'Tide', { type: 'artwork', image: `media:${name('a', 'png')}#640x480`, detail: `media:${name('b', 'webp')}`, making }), { type });
+	const infobox = page.getByRole('complementary', { name: 'Summary of Tide' });
+	await expect.element(infobox.getByRole('img', { name: 'Tide', exact: true })).toHaveAttribute('src', `/_svartz/media/${name('a', 'png')}/`);
+	await expect.element(infobox.getByRole('img', { name: 'Tide: Detail' })).toHaveAttribute('src', `/_svartz/media/${name('b', 'webp')}/`);
+	expect(lines()).toEqual(['Gallery', 'Detail', '', 'Making', making]);
+});
+
 it("shows an image that isn't a URL as text", async () => {
 	show(entry('art/Tide.md', 'Tide', { type: 'artwork', image: 'https:/' }));
 	await expect.element(page.getByRole('complementary', { name: 'Summary of Tide' })).toBeVisible();
