@@ -19,19 +19,48 @@ const markdownParser = unified().use(remarkParse).use(remarkGfm);
 const CODE: ReadonlySet<string> = new Set(["code", "inlineCode"]);
 const CODE_AND_HTML: ReadonlySet<string> = new Set([...CODE, "html"]);
 
-/** Replace each `![[…]]` that no parsed node of a `kept` type holds. */
-function replaceEmbedsOutside(markdown: string, kept: ReadonlySet<string>, render: (raw: string, inner: string, offset: number) => string): string {
+/** Where the parsed nodes of `types` are in `markdown`. */
+function nodeSpans(markdown: string, types: ReadonlySet<string>): { start: number; end: number }[] {
   const spans: { start: number; end: number }[] = [];
   visit(markdownParser.parse(markdown), (node) => {
-    if (!kept.has(node.type)) return;
+    if (!types.has(node.type)) return;
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     if (start !== undefined && end !== undefined) spans.push({ start, end });
   });
-  return markdown.replace(/!\[\[([^\]]+)\]\]/g, (raw, inner: string, offset: number) =>
-    spans.some(({ start, end }) => offset < end && offset + raw.length > start) ? raw : render(raw, inner, offset),
-  );
+  return spans;
 }
+
+/** An `![[…]]` in a note's source, and what is between its brackets. */
+export interface EmbedSpan {
+  readonly start: number;
+  readonly end: number;
+  readonly inner: string;
+}
+
+/** Each `![[…]]` that no parsed node of a `kept` type holds or cuts. Its label may be formatted, inline code included. */
+function embedsOutside(markdown: string, kept: ReadonlySet<string>): EmbedSpan[] {
+  if (!markdown.includes("![[")) return [];
+  const spans = nodeSpans(markdown, kept);
+  return [...markdown.matchAll(/!\[\[([^\]]+)\]\]/g)]
+    .map(({ index, 0: raw, 1: inner }) => ({ start: index, end: index + raw.length, inner: inner! }))
+    .filter((embed) => {
+      const separator = markdown.indexOf("|", embed.start);
+      return !spans.some(({ start, end }) => embed.start < end && embed.end > start && !(markdown[start] === "`" && separator >= 0 && separator < start && end < embed.end));
+    });
+}
+
+function replaceEmbedsOutside(markdown: string, kept: ReadonlySet<string>, render: (raw: string, inner: string, offset: number) => string): string {
+  return embedsOutside(markdown, kept).reduceRight((content, { start, end, inner }) =>
+    content.slice(0, start) + render(markdown.slice(start, end), inner, start) + content.slice(end), markdown);
+}
+
+/** The embeds in prose that {@link replaceEmbeds} fills in, raw HTML's included. */
+export const findEmbeds = (markdown: string): EmbedSpan[] => embedsOutside(markdown, CODE).filter(({ inner }) => !mediaEmbed(inner));
+
+/** The embeds in Markdown prose, without those in raw HTML or behind a backslash. */
+export const findProseEmbeds = (markdown: string): EmbedSpan[] =>
+  embedsOutside(markdown, CODE_AND_HTML).filter(({ start, inner }) => !isEscaped(markdown, start) && !mediaEmbed(inner));
 
 /** The upload `![[inner]]` embeds and its label, or `undefined` when it embeds a note or an attachment. */
 function mediaEmbed(inner: string) {
@@ -181,9 +210,11 @@ function isRoamMarker(markdown: string, start: number, end: number, target: stri
 /** What may stand in a wikilink's label beside plain text. */
 const LABEL_MARKUP: ReadonlySet<string> = new Set(["emphasis", "strong", "delete", "inlineCode"]);
 
-/** Whether `node` is formatting that a wikilink's label may hold: nothing in it is a link, a picture or HTML. */
-const isLabelMarkup = (node: Nodes): boolean =>
-  LABEL_MARKUP.has(node.type) && (!("children" in node) || node.children.every((child) => child.type === "text" || isLabelMarkup(child)));
+/** Whether `node` is formatting that a wikilink's label may hold: nothing in it is a link, a picture, HTML or another wikilink. */
+const isLabelMarkup = (node: Nodes, markdown: string): boolean =>
+  LABEL_MARKUP.has(node.type) && (!("children" in node) || node.children.every((child) => (child.type === "text"
+    ? !markdown.slice(child.position?.start.offset, child.position?.end.offset).includes("[[")
+    : isLabelMarkup(child, markdown))));
 
 /** Stands for formatting in an {@link InlineRun}. */
 const MARKUP = "\0";
@@ -212,7 +243,7 @@ function inlineRun(markdown: string, parent: Nodes, skipped: (offset: number) =>
   for (const child of placed) {
     const [from, to] = [child.position!.start.offset!, child.position!.end.offset!];
     const source = markdown.slice(from, to);
-    const formatted = isLabelMarkup(child) && !source.includes("[[");
+    const formatted = isLabelMarkup(child, markdown);
     if (formatted) markup.push({ start: from, end: to, words: toString(child) });
     text = text.padEnd(from - start, WALL) + (child.type === "text" && !skipped(from) ? source : (formatted ? MARKUP : WALL).repeat(source.length));
   }
@@ -265,11 +296,12 @@ function collectLinkSpans(markdown: string, roamReserved = false): PositionedLin
   return links.sort((left, right) => left.start - right.start);
 }
 
-const CODE_SPAN = /(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/.source;
-
-/** Applies `escape` to `label` outside its inline code, which shows every character as it is. */
-export const escapeOutsideCode = (label: string, special: RegExp, escape: (character: string) => string): string =>
-  label.replace(new RegExp(`${CODE_SPAN}|${special.source}`, "g"), (match) => (match.length > 1 ? match : escape(match)));
+/** Applies `escape` to each `special` character of `label` outside its inline code, which shows every character as it is. */
+export function escapeOutsideCode(label: string, special: RegExp, escape: (character: string) => string): string {
+  // A letter in front keeps a label such as `- one` from being read as a list.
+  const code = label.includes("`") ? nodeSpans(`x${label}`, CODE) : [];
+  return label.replace(special, (character, offset: number) => (code.some(({ start, end }) => start <= offset + 1 && offset + 1 < end) ? character : escape(character)));
+}
 
 const HTML_ENTITIES: Readonly<Record<string, string>> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
@@ -279,7 +311,7 @@ export const wikilinkLabel = ({ raw, target }: Pick<RawLink, "raw" | "target">):
 /** What a link shows, to stand between HTML tags in the note's Markdown, which still formats a wikilink's label. */
 export function linkLabelHtml(link: Pick<RawLink, "raw" | "target" | "label" | "type">): string {
   const escape = (character: string) => HTML_ENTITIES[character]!;
-  if (link.type === "wikilink") return escapeOutsideCode(wikilinkLabel(link), /[&<>"']/, escape);
+  if (link.type === "wikilink") return escapeOutsideCode(wikilinkLabel(link), /[&<>"']/g, escape);
   return (link.label ?? link.target).replace(/[&<>"']/g, escape);
 }
 

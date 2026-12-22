@@ -373,8 +373,11 @@ describe("Markdown copies for LLM agents", () => {
   });
 
   it("keeps a wikilink's formatting in the page's copy", async () => {
-    const asset = await emit(build([file("setup.md", "---\ntitle: Setup\n---\nSee [[next|the *next* `steps[0]`]] and [[gone|the *old* one]]."), file("next.md", "---\ntitle: Next\n---\nMore.")]));
+    const asset = await emit(build([file("setup.md", "---\ntitle: Setup\n---\nSee [[next|the *next* `steps[0]`]] and [[gone|the *old* one]].\n\n[[next|a \\` then `steps[0]`]]\n\n![[next|the *next* one]]\n\n| Step |\n| - |\n| ![[next\\|the next]] |"), file("next.md", "---\ntitle: Next\n---\nMore.")]));
     expect(asset("setup.md")).toMatch(/See \[the \*next\* `steps\[0\]`\]\([^)]*next\.md\) and the \*old\* one\./);
+    expect(asset("setup.md")).toMatch(/^\[a \\` then `steps\[0\]`\]\([^)]*next\.md\)$/m);
+    expect(asset("setup.md")).toMatch(/^\[the \*next\* one\]\([^)]*next\.md\)$/m);
+    expect(asset("setup.md")).toMatch(/^\| \[the next\]\([^)]*next\.md\) \|$/m);
   });
 
   it("keeps each page's references and fences to itself in llms-full.txt", async () => {

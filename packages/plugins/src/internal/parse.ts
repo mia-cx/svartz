@@ -15,7 +15,7 @@ import { SKIP, visit } from "unist-util-visit";
 import { maskHiddenComments } from "./asset-references";
 import { hasImpossibleDay } from "./calendar";
 import remarkGfm from "./gfm";
-import { replaceEmbeds } from "./link-spans";
+import { findWikilinkSpans, replaceEmbeds, wikilinkLabel } from "./link-spans";
 
 const FRONTMATTER_OPEN_REGEX = /^(---|\+\+\+)\s*\r?\n/;
 const FRONTMATTER_BLOCK_REGEX = /^(---|\+\+\+)\s*\r?\n([\s\S]*?)\r?\n\1\s*(?:\r?\n|$)/;
@@ -124,7 +124,8 @@ const WIKI_EMBED = /!\[\[[^\]]*\]\]/g;
 /** The first paragraph's text: top-level prose first, else one in a list or callout, else a table's cells. */
 function firstParagraph(markdown: string): string {
   // GFM, so tables and footnotes are what they are instead of prose with marks in it.
-  const source = markdown.replace(/<!--[\s\S]*?-->|%%[\s\S]*?%%/g, " ");
+  const shown = markdown.replace(/<!--[\s\S]*?-->|%%[\s\S]*?%%/g, " ");
+  const source = findWikilinkSpans(shown).reduceRight((text, link) => text.slice(0, link.start) + wikilinkLabel(link) + text.slice(link.end), shown);
   const tree = gfmParser.parse(source);
   // `toString` drops a hard break, which would join the sentences on either side of it.
   visit(tree, "break", (_node, index, parent) => {
@@ -137,7 +138,6 @@ function firstParagraph(markdown: string): string {
   });
   const text = (node: Parameters<typeof toString>[0]) => toString(node, { includeHtml: false, includeImageAlt: false })
     .replace(WIKI_EMBED, "")
-    .replace(/\[\[([^\]|]*?)(?:\|([^\]]*))?\]\]/g, (_match, target: string, label?: string) => label ?? target)
     .replace(/^\[![\w-]+\][+-]?/, "")
     .replace(/\s+/g, " ")
     .trim();

@@ -102,6 +102,15 @@ describe("note embeds", () => {
     expect(source.content).not.toContain(other);
   });
 
+  it("fills in an embed with code in its label, and none that code holds or cuts", () => {
+    const cut = "![[Dawn|a `b]] c` d";
+    const source = note("home.md", `![[Dawn|the \`raid\`]]\n\n${cut}\n\n![[\`Dawn\`|x]]`);
+    transformEmbeds().transformEmbeds!.run(context([source, note("Dawn.md", "Won.")]));
+    expect(source.content).toContain('<a href="../Dawn/">the `raid`</a>');
+    expect(source.content).toContain("Won.");
+    expect(source.content).toMatch(/!\[\[Dawn\|a `b\]\] c` d\n\n!\[\[`Dawn`\|x\]\]$/);
+  });
+
   it("formats the label of a wikilink in what it transcludes", () => {
     const source = note("home.md", "![[Report]]");
     transformEmbeds().transformEmbeds!.run(context([source, note("Report.md", "Told in [[Dawn|the *raid* `<x>`]]."), note("Dawn.md", "Won.")]));

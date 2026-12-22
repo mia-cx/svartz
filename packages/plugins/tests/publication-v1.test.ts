@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { PluginContext, ProcessedFile } from "@svartz/core";
+import { runStages, STAGE_NAMES, type PluginContext, type ProcessedFile } from "@svartz/core";
+import { createCorePlugins } from "../src/index";
+import { compileNoteVersion } from "../src/note-version";
 import { discoverFiles } from "../src/discover-files";
 import { parseFrontmatter } from "../src/parse-frontmatter";
 import { filterUnpublished } from "../src/filter-unpublished";
@@ -215,6 +217,40 @@ describe("v1 publication boundary", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  // Proves a file isn't lost, nor let out, when all that names it is a link or an embed with a formatted label.
+  it("publishes files named beside a formatted label, and keeps a locked note's locked", () => {
+    vi.stubEnv("FRIENDS_PASSWORD", "fake-password");
+    const ctx = context([
+      note("public.md", "[[brief.zip|the *brief*]], [[deep/map.svg|the `map`]] and ![[horn.mp3|the *horn*]]\n\n| File |\n| - |\n| [[table.zip\\|the *table*]] |"),
+      note("locked.md", "[[plans.zip|the *plans*]] and ![[call.mp3|the `call`]]", { password_group: "friends" }),
+      ...["brief.zip", "deep/map.svg", "horn.mp3", "table.zip", "plans.zip", "call.mp3", "unused.zip"].map(asset),
+    ]);
+    ctx.config.passwordGroups = { friends: { env: "FRIENDS_PASSWORD" } } as never;
+    ctx.meta.set("svartz:protectionReady", true);
+    parseFrontmatter().parseFrontmatter!.run({ ...ctx, files: ctx.files.filter(({ path }) => path === "public.md") });
+    filterUnpublished().filterUnpublished!.run(ctx);
+    resolveLinks().resolveLinks!.run(ctx);
+    vi.unstubAllEnvs();
+
+    expect([...(ctx.meta.get("svartz:publicAssetPaths") as Set<string>)].sort()).toEqual(["brief.zip", "deep/map.svg", "horn.mp3", "table.zip"]);
+    expect([...(ctx.meta.get("svartz:protectedAssetPaths") as Map<string, Set<string>>).get("friends")!].sort()).toEqual(["call.mp3", "plans.zip"]);
+    expect(ctx.files.map(({ path }) => path)).not.toContain("unused.zip");
+    expect(ctx.files[0]!.content).toContain('<a href="../brief.zip">the *brief*</a>');
+  });
+
+  it("brings along a file that an older version names beside a formatted label", async () => {
+    const plugins = createCorePlugins();
+    const ctx = { ...context([note("report.md", "Now.")]), plugins };
+    await runStages(plugins, ctx, STAGE_NAMES.slice(STAGE_NAMES.indexOf("parseFrontmatter"), STAGE_NAMES.indexOf("transformEmbeds") + 1));
+    const version = await compileNoteVersion(ctx, { slug: "report", path: "report.md", href: "/report/" }, { path: "report.md", markdown: "[[old.zip|the *old* brief]]" }, {
+      attachments: [asset("old.zip"), asset("unused.zip")], prefix: "../../", published: () => false,
+    });
+
+    expect(version.attachments).toEqual(["old.zip"]);
+    expect(version.markup).toContain("old.zip");
+    expect(version.markup).not.toContain("svartz-unresolved-link");
   });
 
   it("does not publish assets mentioned only in hidden comments", () => {

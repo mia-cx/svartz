@@ -195,6 +195,8 @@ describe("wikilinks with formatting in their label", () => {
     ["| Raid |\n| - |\n| [[Dawn\\|the *raid*]] |", "[[Dawn\\|the *raid*]]", "the raid"],
     ["*Told in [[Dawn|the **raid**]]*", "[[Dawn|the **raid**]]", "the raid"],
     ["An [[ open bracket, *then* [[Dawn|the *raid*]]", "[[Dawn|the *raid*]]", "the raid"],
+    // Brackets in code start no other link, in emphasis either.
+    ["[[Dawn|write `[[` *or `[[x]]`*]]", "[[Dawn|write `[[` *or `[[x]]`*]]", "write [[ or [[x]]"],
   ])("reads the one in %s", (markdown, raw, label) => {
     expect(extractRawLinks(markdown)).toEqual([{ raw, target: "Dawn", section: raw.includes("#") ? "Losses" : undefined, label, type: "wikilink" }]);
   });
@@ -208,7 +210,7 @@ describe("wikilinks with formatting in their label", () => {
     // Neither a link nor a picture fits in a link's label.
     "[[Dawn|see [the *raid*](https://example.com)]]", "[[Dawn|![a](b.png) raid]]",
     // Emphasis that starts inside and ends outside belongs to neither.
-    "[[Dawn|the *raid]] ends*",
+    "[[Dawn|the *raid]] ends*", "[[Dawn|the *[[raid* x]]",
   ])("finds none in %s", (markdown) => {
     expect(extractRawLinks(markdown)).toEqual([]);
   });
@@ -257,6 +259,7 @@ describe("extractDescription", () => {
     { name: "skips headings, code and embeds", markdown: "# Title\n\n```js\ncode\n```\n\n![[diagram.png]]\n\nSee [[guides/setup|the setup]] and [[faq]].", description: "See the setup and faq." },
     { name: "keeps inline code and hyphenated words", markdown: "Run `pnpm dev` for a well-known server.", description: "Run pnpm dev for a well-known server." },
     { name: "keeps a space at a hard break", markdown: "First line.  \nSecond line.\\\nThird line.", description: "First line. Second line. Third line." },
+    { name: "shows a wikilink's label without its formatting", markdown: "See [[raids|the `raids[0]` *entry*]] and `[[raids]]`.", description: "See the raids[0] entry and [[raids]]." },
     { name: "gives a note that is only an embed none", markdown: "![[diagram.png]]", description: "" },
     { name: "leaves out footnote marks", markdown: "It opened[^1] in May.[^note]\n\n[^1]: A leaflet.\n[^note]: Another.", description: "It opened in May." },
     { name: "leaves out footnote marks without a footnote, but not in code", markdown: "It opened[^1] in May. Write `[^1]` for a note.", description: "It opened in May. Write [^1] for a note." },
