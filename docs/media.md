@@ -50,6 +50,7 @@ The plugin writes one small object of its own to each bucket, `svartz-bucket-id`
 | `![The making of](media:<hash>.mp4)` | A video that plays in the page. |
 | `![The report](media:<hash>.pdf)` | A link that downloads the file. |
 | `[Full size](media:<hash>.png)` | A link to the file. |
+| `[![The report](media:<hash>.pdf)](https://example.com)` | The words, as the link around them. |
 
 `<hash>` is the file's SHA-256 in lowercase hex. `#1200x800` is an image's size in pixels, which the page reserves so nothing moves when the image loads. An upload's answer includes the size in its `reference`, so whatever inserts that reference gets it. A reference without the size works too, but reserves no space: pages are built ahead of time, with no database to ask.
 
@@ -70,7 +71,7 @@ A file's type is read from its bytes. Its name and the `Content-Type` it was sen
 | PDF | `file` | As a download |
 | SVG, HTML, everything else | | Refused |
 
-SVG and HTML can run scripts, and uploads are served from the site's own origin, where a script could act as whoever opens it. QuickTime (`.mov`) and HEIC are refused because not every browser shows them. An image over 16,384 pixels on a side is refused too.
+SVG and HTML can run scripts, and uploads are served from the site's own origin, where a script could act as whoever opens it. QuickTime (`.mov`) and HEIC are refused because not every browser shows them. An image over 16,384 pixels on a side is refused too, and so is one whose size isn't in its first 16 MB.
 
 Every file is served with `X-Content-Type-Options: nosniff` and a `Content-Security-Policy` that allows no scripts, so a file with HTML hidden inside stays an image.
 

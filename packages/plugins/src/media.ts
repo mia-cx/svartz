@@ -5,6 +5,7 @@
  */
 import type { Element, Root } from "hast";
 import { visit } from "unist-util-visit";
+import { mapSrcset } from "./internal/srcset";
 
 /** How a page shows a file: as an image, in a player, or as a link that downloads it. */
 export type MediaKind = "image" | "video" | "file";
@@ -65,7 +66,7 @@ export const mediaReference = ({ name, size }: Pick<MediaReference, "name" | "si
 export const mediaUrl = (root: string, name: string): string => `${root}/_svartz/media/${name}/`;
 
 /** What an image that names `media` becomes: an image that reserves its space, an inline player, or a download link. */
-function mediaElement(image: Element, media: MediaReference, src: string): void {
+function mediaElement(image: Element, media: MediaReference, src: string, inLink: boolean): void {
   const { alt, title } = image.properties;
   const label = typeof alt === "string" && alt ? alt : undefined;
   if (media.kind === "image") {
@@ -75,6 +76,11 @@ function mediaElement(image: Element, media: MediaReference, src: string): void 
   } else if (media.kind === "video") {
     image.tagName = "video";
     image.properties = { src, controls: true, playsInline: true, preload: "metadata", ...label && { ariaLabel: label }, ...title && { title } };
+  } else if (inLink) {
+    // A link can't hold another, so inside one a file is its name, and the link goes where its author sent it.
+    image.tagName = "span";
+    image.properties = { ...title && { title } };
+    image.children = [{ type: "text", value: label ?? media.name }];
   } else {
     image.tagName = "a";
     image.properties = { href: src, download: "", ...title && { title } };
@@ -85,14 +91,23 @@ function mediaElement(image: Element, media: MediaReference, src: string): void 
 /** Rehype step: every element that names a stored file shows it, from the vault at `root` (its deployment base and mount path). */
 export function rehypeMedia({ root }: { readonly root: string }) {
   return (tree: Root) => {
+    const linked = new Set<Element>();
     visit(tree, "element", (element: Element) => {
+      if (element.tagName === "a") visit(element, "element", (inside: Element) => void (inside.tagName === "img" && linked.add(inside)));
+      const { srcSet } = element.properties;
+      if (typeof srcSet === "string" && srcSet.includes("media:")) {
+        element.properties.srcSet = mapSrcset(srcSet, (url) => {
+          const media = parseMediaReference(url);
+          return media ? mediaUrl(root, media.name) : url;
+        });
+      }
       for (const name of ["src", "href", "poster"] as const) {
         const value = element.properties[name];
         const media = typeof value === "string" ? parseMediaReference(value) : undefined;
         if (!media) continue;
         const url = mediaUrl(root, media.name);
         if (element.tagName === "img") {
-          mediaElement(element, media, url);
+          mediaElement(element, media, url, linked.has(element));
           return;
         }
         element.properties[name] = url;

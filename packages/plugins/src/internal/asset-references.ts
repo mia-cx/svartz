@@ -83,7 +83,8 @@ export function referenceDefinitionSpans(source: string): { start: number; end: 
     const end = node.position?.end.offset;
     if (offset === undefined || end === undefined) return;
     const raw = source.slice(offset, end);
-    const match = /^ {0,3}\[[^\]]+\]:[ \t]*(?:\r?\n[ \t]*)?(?:<([^>]+)>|(\S+))/.exec(raw);
+    // A destination may start on the next line, after that line's blockquote markers.
+    const match = /^ {0,3}\[[^\]]+\]:[ \t]*(?:\r?\n(?:[ \t]*>)*[ \t]*)?(?:<([^>]+)>|(\S+))/.exec(raw);
     if (!match) return;
     const target = match[1] ?? match[2];
     if (!target) return;

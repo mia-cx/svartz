@@ -88,6 +88,48 @@ describe("a note that names uploads", () => {
     expect(contents("assets/page.md")).toContain(`[m]: ${at(`${IMAGE}.png`)}`);
   });
 
+  it("keeps one working link in its Markdown copy when a video or PDF labels another link", async () => {
+    const { contents } = await build({
+      "page.md": `[![The trailer](media:${VIDEO}.mp4)](https://film.test/credits) [![](media:${PDF}.pdf)][site] [![Trailer][v] here][site]\n\n[site]: https://film.test/\n[v]: media:${VIDEO}.mp4\n`,
+    });
+
+    expect(contents("assets/page.md")).toContain(`[The trailer](https://film.test/credits) [${PDF}.pdf][site] [Trailer here][site]`);
+  });
+
+  it("gives every way to write an upload's address one that works in its Markdown copy", async () => {
+    const { contents } = await build({
+      "page.md": [
+        `See <media:${PDF}.pdf>.`,
+        `<img src=media:${IMAGE}.png alt=Mural> <a href='media:${PDF}.pdf'>Report</a>`,
+        `> The [report][r] is out.\n>\n> [r]:\n> media:${PDF}.pdf`,
+      ].join("\n\n"),
+    });
+    const at = (name: string) => `https://wiki.test${url(name)}`;
+    // Below the frontmatter, whose description is the page's own words.
+    const copy = contents("assets/page.md").split("# page")[1]!;
+
+    expect(copy).toContain(`See [${PDF}.pdf](${at(`${PDF}.pdf`)}).`);
+    expect(copy).toContain(`<img src="${at(`${IMAGE}.png`)}" alt=Mural> <a href="${at(`${PDF}.pdf`)}">Report</a>`);
+    expect(copy).toContain(`> [r]:\n> ${at(`${PDF}.pdf`)}`);
+    expect(copy).not.toContain("media:");
+  });
+
+  it("rewrites each upload in a srcset in its Markdown copy, keeping descriptors and other images", async () => {
+    const { contents } = await build({
+      "page.md": `<img srcset="media:${IMAGE}.png 1x, media:${VIDEO}.webp#640x480 2x, https://cdn.test/a.png 800w" src="media:${IMAGE}.png">\n`,
+    });
+    const at = (name: string) => `https://wiki.test${url(name)}`;
+
+    expect(contents("assets/page.md")).toContain(`<img srcset="${at(`${IMAGE}.png`)} 1x, ${at(`${VIDEO}.webp`)} 2x, https://cdn.test/a.png 800w" src="${at(`${IMAGE}.png`)}">`);
+    expect(contents("pages/page.svelte")).toContain(`${url(`${IMAGE}.png`)} 1x, ${url(`${VIDEO}.webp`)} 2x, https://cdn.test/a.png 800w`);
+  });
+
+  it("rewrites an attribute on a quoted line of its own in its Markdown copy", async () => {
+    const { contents } = await build({ "page.md": `> <img alt=Mural\n>    src=media:${IMAGE}.png>\n` });
+
+    expect(contents("assets/page.md")).toContain(`> <img alt=Mural\n>    src="https://wiki.test${url(`${IMAGE}.png`)}">`);
+  });
+
   it("keeps references in code, prose and other URLs as written in its Markdown copy", async () => {
     const lines = [
       `Write \`![A mural](media:${IMAGE}.png)\`, naming it media:${IMAGE}.png.`,
