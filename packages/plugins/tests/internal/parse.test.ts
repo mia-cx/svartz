@@ -8,6 +8,7 @@ import {
   findHeading,
   noteHeadings,
   sectionMarkdown,
+  stripMarkdownToText,
 } from "../../src/internal/parse";
 
 describe("extractFrontmatter", () => {
@@ -279,6 +280,10 @@ describe("extractDescription", () => {
   ])("$name", ({ markdown, description }) => {
     expect(extractDescription(markdown)).toBe(description);
   });
+});
+
+it("leaves footnote marks out of the search text, and keeps the footnotes", () => {
+  expect(stripMarkdownToText("It opened[^1] in May.[^embed-1:a]\n\n[^1]: A leaflet.\n[^embed-1:a]: Another.")).toBe("It opened in May. A leaflet. Another.");
 });
 
 describe("countWords", () => {

@@ -6,6 +6,7 @@ import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import { unified, type PluggableList } from "unified";
 import { visit } from "unist-util-visit";
+import { rehypeFootnoteNumbers } from "./footnotes";
 import { rehypeHeadingIds } from "./heading-ids";
 
 /**
@@ -33,6 +34,7 @@ export function markdownProcessor(remarkPlugins: PluggableList, rehypePlugins: P
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(preserveCodeMeta)
     .use(rehypeRaw)
+    .use(rehypeFootnoteNumbers)
     .use(rehypeHeadingIds)
     .use(rehypeAutolinkHeadings, {
       behavior: "append",

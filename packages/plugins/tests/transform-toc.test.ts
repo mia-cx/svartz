@@ -1,35 +1,13 @@
-import { runStages, STAGE_NAMES, type PluginContext, type ProcessedFile, type ResolvedConfig } from "@svartz/core";
-import type { Element, ElementContent } from "hast";
+import type { ProcessedFile } from "@svartz/core";
+import type { Element } from "hast";
 import { visit } from "unist-util-visit";
 import { expect, it } from "vitest";
 import { createCorePlugins } from "../src/index";
 import { targetFinder } from "../src/internal/embeds";
 import { compileProtectedNoteSource } from "../src/emit-artifacts";
-import { renderMarkdown, renderMarkdownTree } from "../src/internal/render-markdown";
+import { renderMarkdown } from "../src/internal/render-markdown";
 import { compileNoteVersion } from "../src/note-version";
-
-const toText = (node: ElementContent): string => (node.type === "text" ? node.value : "children" in node ? node.children.map(toText).join("") : "");
-const note = (path: string, content: string): ProcessedFile => ({ path, slug: path.replace(/\.md$/, "").toLowerCase(), extension: ".md", content });
-
-async function build(files: ProcessedFile[]) {
-  const ctx = {
-    config: {
-      id: "notes", mountPath: "", include: [], exclude: [], publicationMode: "exclusion", linkResolution: "closest",
-      theme: { base: "minimal" }, frontmatter: { titleField: "title", aliasesField: "aliases", tagsField: "tags" },
-    } as unknown as ResolvedConfig,
-    files, artifacts: new Map(), meta: new Map(),
-  } as unknown as PluginContext;
-  await runStages(createCorePlugins(), ctx, STAGE_NAMES.slice(STAGE_NAMES.indexOf("parseFrontmatter"), STAGE_NAMES.indexOf("transformEmbeds") + 1));
-  /** The elements on the built page of `path`, in order. */
-  const elements = async (path: string) => {
-    const found: Element[] = [];
-    visit(await renderMarkdownTree(ctx, ctx.files.find((file) => file.path === path)!.content), "element", (element: Element) => void found.push(element));
-    return found;
-  };
-  return { ctx, elements };
-}
-
-const asset = (path: string): ProcessedFile => ({ path, slug: path, extension: `.${path.split(".").at(-1)}`, content: "", sourcePath: `/vault/${path}` });
+import { asset, build, note, toText } from "./built-page";
 
 // Proves the contents list names each heading as the page shows it, though links and highlights are already HTML when
 // the list is made, and that each entry leads to the heading's own id.

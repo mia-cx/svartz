@@ -29,4 +29,6 @@ The [[themes/wiki#Callouts|wiki theme]] adds callouts for main articles, timelin
 
 Code keeps its original text, even where it contains Markdown markers. Mermaid renders in the browser. Footnotes, task lists, tables, and strikethrough need no extra plugin. Inline tags join frontmatter tags in tag listings. Links in code do not enter the link graph.
 
+An embedded note brings its footnotes along. The page numbers its own first, and the embedded ones after them.
+
 Open the [minimal demo](https://minimal.demo.svartz.dev) for working examples, or see its [callouts note](https://minimal.demo.svartz.dev/reference/callouts/).

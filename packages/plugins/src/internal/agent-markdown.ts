@@ -369,6 +369,8 @@ export function rebaseLinks(markdown: string, from: URL, format: (url: URL) => s
 
 /** A reference or footnote label at the start of its definition: `[doc]:` or `[^1]:`. */
 const DEFINITION_LABEL = /^\[\^?(?:\\.|[^\\\]])+\]/;
+/** A footnote's mark that the parser left as text. */
+const LOOSE_MARK = /(?<!\\)\[\^[^\]\s]+\]/g;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
 /** Where the `[label]` ending at `end` opens: its last `[` that no backslash escapes, since a label holds no other. */
@@ -383,8 +385,8 @@ function labelStart(markdown: string, end: number): number {
 
 /**
  * A copy that still means the same once joined with others into one document, as in `llms-full.txt`. Each reference
- * and footnote label gets the `scope` prefix, so a definition binds only the page that wrote it, and a fence the page
- * leaves open closes at its end instead of swallowing the next page.
+ * and footnote label gets the `scope` prefix, so a definition binds only the page that wrote it, a footnote's mark
+ * without a footnote stays text, and a fence the page leaves open closes at its end instead of swallowing the next page.
  */
 export function selfContained(markdown: string, scope: string): string {
   const tree = gfmParser.parse(markdown);
@@ -403,6 +405,8 @@ export function selfContained(markdown: string, scope: string): string {
     } else if (node.type === "definition" || node.type === "footnoteDefinition") {
       const own = DEFINITION_LABEL.exec(markdown.slice(start))?.[0];
       if (own) replacements.push({ start, end: start + own.length, text: node.type === "definition" ? `[${label(node.identifier)}]` : `[^${label(node.identifier)}]` });
+    } else if (node.type === "text") {
+      for (const { index } of markdown.slice(start, end).matchAll(LOOSE_MARK)) replacements.push({ start: start + index, end: start + index, text: "\\" });
     }
   });
   let body = markdown;

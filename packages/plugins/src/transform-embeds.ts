@@ -1,7 +1,9 @@
 import { posix } from "node:path";
 import { definePlugin } from "@svartz/core";
+import { selfContained } from "./internal/agent-markdown";
 import { encodeAttachmentPath, renderAssetEmbed } from "./internal/attachments";
 import { isNote, missingEmbed, targetFinder } from "./internal/embeds";
+import { embedScope } from "./internal/footnotes";
 import { hiddenSlugs } from "./internal/routes";
 import { findLinkSpans, isOwnSection, replaceEmbeds, replaceHtmlNoteLinks, type PositionedLink } from "./internal/link-spans";
 import { sectionMarkdown } from "./internal/parse";
@@ -68,6 +70,7 @@ export const transformEmbeds = definePlugin(() => ({
         alias: string | undefined,
         seen: Set<string>,
         hostTags: Set<string>,
+        scoped: (markdown: string) => string,
       ): string => {
         const from = noteBySlug.get(targetSlug)!;
         const source = noteBySlug.get(sourceSlug)!;
@@ -112,6 +115,7 @@ export const transformEmbeds = definePlugin(() => ({
             embed.alias,
             new Set(seen),
             hostTags,
+            scoped,
           );
         });
 
@@ -142,7 +146,7 @@ export const transformEmbeds = definePlugin(() => ({
           `<div class="svartz-embed" data-embed="${targetSlug}">`,
           `<p class="svartz-embed-source"><a href="${address}">${alias ?? noteBySlug.get(targetSlug)?.frontmatter?.[ctx.config.frontmatter.titleField] ?? targetSlug}</a></p>`,
           "",
-          tagged.content,
+          scoped(tagged.content),
           "",
           "</div>",
         ].join("\n");
@@ -150,6 +154,15 @@ export const transformEmbeds = definePlugin(() => ({
 
       for (const file of noteFiles) {
         const hostTags = new Set(file.inlineTags ?? []);
+        const written = file.content.toLowerCase();
+        let embeds = 0;
+        /** An embedded note's Markdown with labels that no other note on the page has, the page's own included. */
+        const scoped = (markdown: string): string => {
+          // mdsvex has no footnotes: it reads one as a link, and would show the longer label.
+          if (file.extension === ".svx") return markdown;
+          do embeds++; while (written.includes(`${embedScope(embeds)}:`));
+          return selfContained(markdown, embedScope(embeds));
+        };
         file.content = replaceEmbeds(file.content, (_raw, inner) => {
           const embed = find.embed(inner, file);
           if (embed.asset) return embedAsset(file.slug, embed.asset, embed.alias);
@@ -163,6 +176,7 @@ export const transformEmbeds = definePlugin(() => ({
             embed.alias,
             new Set([file.slug]),
             hostTags,
+            scoped,
           );
         });
         file.inlineTags = [...hostTags];

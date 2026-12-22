@@ -105,6 +105,7 @@ export const stripMarkdownToText = (markdown: string): string =>
     .replace(/^#{1,6}\s+.*$/gm, "")
     .replace(/```[\s\S]*?```/g, "")
     .replace(/`[^`]+`/g, "")
+    .replace(/(?<!\\)\[\^[^\]\s]+\]:?/g, "")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(
@@ -250,8 +251,35 @@ export function noteHeadings(markdown: string, embed: (inner: string) => string,
 export const findHeading = (headings: readonly NoteHeading[], name: string): NoteHeading | undefined =>
   [0, 1, 2].map((rank) => headings.find(({ names }) => names[rank] === name)).find(Boolean);
 
-/** The section of a note's source under `heading`, one of its `headings`, up to the next heading as high or higher. */
+/**
+ * The section of a note's source under `heading`, one of its `headings`, up to the next heading as high or higher. The
+ * footnotes and link addresses it uses from elsewhere in the note follow it.
+ */
 export function sectionMarkdown(markdown: string, headings: readonly NoteHeading[], heading: NoteHeading): string {
   const end = headings.find(({ line, depth }) => line > heading.line && depth <= heading.depth)?.line;
-  return markdown.split("\n").slice(heading.line, end).join("\n").trim();
+  const section = markdown.split("\n").slice(heading.line, end).join("\n").trim();
+
+  const definitions = new Map<string, string>();
+  visit(gfmParser.parse(markdown), (node) => {
+    if (node.type !== "definition" && node.type !== "footnoteDefinition") return;
+    const { start, end: until } = node.position!;
+    const inside = start.line > heading.line && (end === undefined || start.line <= end);
+    const key = `${node.type}:${node.identifier}`;
+    if (!inside && !definitions.has(key)) definitions.set(key, markdown.slice(start.offset, until.offset));
+  });
+
+  // Each round adds what the text so far refers to, since a footnote can cite another.
+  let used = section;
+  for (let before = ""; definitions.size && before !== used;) {
+    before = used;
+    visit(gfmParser.parse([before, ...definitions.values()].join("\n\n")), (node) => {
+      if (node.type !== "footnoteReference" && node.type !== "linkReference" && node.type !== "imageReference") return;
+      const key = `${node.type === "footnoteReference" ? "footnoteDefinition" : "definition"}:${node.identifier}`;
+      const definition = definitions.get(key);
+      if (definition === undefined || node.position!.start.offset! >= before.length) return;
+      definitions.delete(key);
+      used += `\n\n${definition}`;
+    });
+  }
+  return used;
 }
