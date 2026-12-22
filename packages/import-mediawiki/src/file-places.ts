@@ -12,7 +12,7 @@ export interface FileUse {
   readonly address: string;
   /** Whether only the address says it's this file, which another wiki's file of the same name does too. */
   readonly byAddress?: boolean;
-  /** How wide the article shows it in pixels, when that's less than its own size. */
+  /** How wide the article shows it in pixels, at most. It never grows past its own size. */
   readonly width?: number;
 }
 

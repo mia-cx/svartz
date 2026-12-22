@@ -13,6 +13,7 @@ import {
 } from "./html";
 import { originalFile, uploadedFile, type FilePlaces } from "./file-places";
 import type { Refusal } from "./held";
+import { IMAGE_WIDTH } from "./infobox";
 import { LEFT_OUT, replaceLinks } from "./links";
 import { BLOCK_SOURCE, FOOTNOTE, INLINE_SOURCE, writeMarkdown, type FootnoteText } from "./markdown";
 import type { Note, Plan } from "./plan";
@@ -466,8 +467,11 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     return src && !isRefused(src) ? src : undefined;
   }
 
-  /** An image, sound or video, from the source wiki. `standsAlone` says it isn't part of a line of text. */
-  function media(node: Element, standsAlone: boolean, caption = ""): ElementContent[] {
+  /**
+   * An image, sound or video, from the source wiki. `standsAlone` says it isn't part of a line of text, and `widest` how
+   * wide the wiki shows any image in its place: another version of this one may be larger.
+   */
+  function media(node: Element, standsAlone: boolean, caption = "", widest?: number): ElementContent[] {
     const src = attribute(node, "src") || findElement(node, (child) => child.tagName === "source") ? mediaSource(node) : undefined;
     if (!src) return [];
     // The HTML writer looks up the file again, so it has to say which it is.
@@ -482,7 +486,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     // A document shows as a link here, which has to say something.
     const document = files && file !== undefined && /\.pdf$/i.test(file) ? file : "";
     return [element("img", {
-      src: fileAddress(shown, file, isSmaller ? width : undefined),
+      src: fileAddress(shown, file, isSmaller ? width : widest),
       alt: (alt.replaceAll("_", " ") === fileName ? "" : alt.replace(/\s+/g, " ").trim()) || caption || document,
     }, [])];
   }
@@ -637,7 +641,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
       else if (hasClass(child, "pi-header")) heading = inlineContent(child);
       else if (hasClass(child, "pi-image") || hasClass(child, "pi-image-collection")) {
         images.push(...findElements(child, isMedia).flatMap((file) => {
-          const shown = media(file, false);
+          const shown = media(file, false, "", IMAGE_WIDTH);
           return shown.length > 0 ? [element("p", {}, shown)] : [];
         }));
       } else if (hasClass(child, "pi-data")) {

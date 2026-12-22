@@ -126,7 +126,7 @@ export const readHeldContent = (wiki: Wiki, heldFiles: readonly string[]) =>
 /** A wiki names the address of each file, and may not send the importer to a machine on this network. */
 const isPublic = (address: URL, wiki: Wiki): boolean =>
   address.host === new URL(wiki.api).host ||
-  (address.protocol === "https:" && address.hostname.includes(".") && isIP(address.hostname.replace(/^\[|\]$/g, "")) === 0 && !/\.(?:local|internal|localhost)$/i.test(address.hostname));
+  (/^https?:$/.test(address.protocol) && address.hostname.includes(".") && isIP(address.hostname.replace(/^\[|\]$/g, "")) === 0 && !/\.(?:local|internal|localhost)$/i.test(address.hostname));
 
 /** Downloads a version, and makes sure it's the one the wiki listed. */
 export const downloadVersion = (wiki: Wiki, { url, sha1 }: FileVersion): Effect.Effect<Uint8Array, WikiRequestFailed> =>

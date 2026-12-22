@@ -299,7 +299,7 @@ export const importHistory = (job: HistoryJob) =>
         const file = vault.imported.own.get(FILE_NOTE)?.[0] ?? now.plan.freeFile(FILE_NOTE, isTaken);
         const last = vault.texts.get(file);
         const shownIn = (reference: string) => [...book.notes.values()].filter(({ content }) => content.body.includes(reference.replace(/#.*$/, "")))
-          .map(({ file: note }) => note.replace(/\.[^./]+$/, ""));
+          .map(({ file: note, content }) => ({ path: note.replace(/\.[^./]+$/, ""), title: content.title }));
         const content = writeFileCredits(wiki, uncredited, shownIn, last);
         if (content !== last) yield* commit("Credit the files' uploaders", undefined, [], [{ file, content }]);
       }

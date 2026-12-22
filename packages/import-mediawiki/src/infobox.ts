@@ -11,7 +11,7 @@ import {
 } from "./html";
 
 /** The width MediaWiki gives an infobox's images. */
-const IMAGE_WIDTH = 270;
+export const IMAGE_WIDTH = 270;
 
 interface FilledInfoboxes {
   /** One infobox for each blank one the article has, in order. */

@@ -89,7 +89,7 @@ it("brings every file an article ever showed or linked to, once and in full, and
         `<table><tbody><tr><td colspan="2">${shown("Table.png", 60)} <a href="./File:Figure.png">again</a></td></tr></tbody></table>`,
         `<p>${shown("Report.pdf", 120)}</p>`,
       ].join("")),
-      last,
+      last, edit(3, "Home", 5, figure("Figure.png")),
     ],
   });
   last.html += `<p><a rel="mw:ExtLink" href="${address}/images/${uploadPath("Plain.png")}">by address</a>, <a rel="mw:ExtLink" href="https://other.example/images/${uploadPath("Plain.png")}">another wiki's</a></p>`;
@@ -105,6 +105,7 @@ it("brings every file an article ever showed or linked to, once and in full, and
   expect(paris).toContain(`![Report.pdf](${media("%PDFReport.pdf", "pdf")})`);
   expect(await note("Lyon")).toContain(media("Figure.png"));
   expect(await note("Lyon")).toContain(`[by address](${media("Plain.png")}), [another wiki's](https://other.example/images/${uploadPath("Plain.png")})`);
+  expect(await note("File credits")).toMatch(/\[Figure\.png\].* Shown in \[\[Lyon\]\], \[\[Paris\]\], \[\[index\|Home\]\]\.\n/);
   expect(await everything()).not.toMatch(/(?:small\.example|127\.0\.0\.1:\d+)\/images/);
   expect([downloads().sort(), result!.files]).toEqual([[...names].sort(), { brought: names.length, bytes: expect.any(Number), staying: 0 }]);
 });
@@ -160,6 +161,15 @@ describe("a file with several versions", () => {
     expect(shows).toEqual(["first", "first", "second", "second"]);
     expect(await git("log", "--reverse", "--format=%an %ad %s", "--date=short", "--", "vault/Paris.md")).toBe(
       ["Ada 2026-03-02 Create Paris", "Ada 2026-03-04 Edit Paris", "Linus 2026-03-06 Sharper", "Ada 2026-03-08 Edit Paris"].join("\n"));
+  });
+
+  it("shows no version wider in an infobox than the wiki does, though the one there now is small", async () => {
+    const icon = shown("Map.png", 64).replace("800", "64");
+    const { run, versions: noteVersions } = await setUp({
+      uploads: { "Map.png": versions }, edits: [edit(1, "Paris", 4, `<aside class="portable-infobox"><figure class="pi-image">${icon}</figure></aside><p>${icon}</p>`)],
+    });
+    await run({ files: storage().site });
+    expect((await noteVersions("Paris"))[0]).toContain(`![](${media("first").replace("800x600", "270x203")})\n\n![](${media("first")})`);
   });
 
   it("changes in a later import when only the file did, and in no note that changed here", async () => {
@@ -284,6 +294,7 @@ it("brings files with the current text alone too, each in its newest version", a
   const { run, note } = await setUp({ uploads: { "Map.png": [upload(1, "first"), upload(9, "second")] }, edits: [edit(1, "Paris", 2, figure("Map.png"))] });
   expect(await run({ files: site.site, history: false })).toMatchObject({ files: { brought: 1, staying: 0 } });
   expect(site.sent).toEqual(["second"]);
+  expect(await note("File credits")).not.toContain("|");
   expect(await note("Paris")).toContain(media("second"));
   expect(await note("File credits")).toContain("Shown in [[Paris]]");
 });
