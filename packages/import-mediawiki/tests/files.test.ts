@@ -423,9 +423,9 @@ it("credits each file's uploader with its page and licence, and nobody without a
   const result = await run({ files: storage().site });
 
   const credits = await note("File credits");
-  expect(credits).toContain("\n- [Map.png](https://small.example/wiki/File:Map.png) by Grace, 2026-03-01, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0).\n");
-  expect(credits).toContain("\n- [Map.png](https://small.example/wiki/File:Map.png) by Linus, 2026-03-05. Shown in [[Paris]].\n");
-  expect(credits).toMatch(/\n- \[Photo\.png\]\(\S+\) by Anonymous, 2026-03-02\. Shown in \[\[Paris\]\]\.\n/);
+  expect(credits).toContain("\n- [Map.png](https://small.example/wiki/File:Map.png) by Grace, 1 March 2026, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0).\n");
+  expect(credits).toContain("\n- [Map.png](https://small.example/wiki/File:Map.png) by Linus, 5 March 2026. Shown in [[Paris]].\n");
+  expect(credits).toMatch(/\n- \[Photo\.png\]\(\S+\) by Anonymous, 2 March 2026\. Shown in \[\[Paris\]\]\.\n/);
   expect(`${await everything()}${await readFile(result!.report, "utf8")}`).not.toContain("203.0.113.7");
   expect(await note("Paris")).toContain(media("c"));
 });
@@ -439,7 +439,7 @@ it("keeps credits as people corrected them, and adds only new ones", async () =>
   await git("commit", "-qam", "Correct a credit");
   edits.push(edit(1, "Paris", 3, `${figure("A.png")}${figure("B.png")}`));
   await run({ files: site });
-  expect(await note("File credits")).toMatch(/\n- \[A\.png\]\(\S+\) by Ada, who drew it, .*\n- \[B\.png\]\(\S+\) by Grace, .*\n$/);
+  expect(await note("File credits")).toMatch(/\n- \[A\.png\]\(\S+\) by Ada, who drew it, .*\n\n## B\n\n- \[B\.png\]\(\S+\) by Grace, .*\n$/);
 });
 
 it("adds an article that shows a credited file later to its credit, as somebody left it", async () => {
@@ -452,8 +452,8 @@ it("adds an article that shows a credited file later to its credit, as somebody 
   edits.push(edit(2, "Lyon", 3, `${figure("A.png")}${figure("B.png")}`));
   await run({ files: site });
   const credits = await note("File credits");
-  expect(credits).toMatch(/\n- \[A\.png\]\S+ by Ada, 2026-03-01\. Hers\. Shown in \[\[Lyon\]\]\.\n/);
-  expect(credits).toMatch(/\n- \[B\.png\]\S+ by Grace, 2026-03-01\. Shown in \[\[Paris\]\], \[\[Lyon\]\]\.\n$/);
+  expect(credits).toMatch(/\n- \[A\.png\]\S+ by Ada, 1 March 2026\. Hers\. Shown in \[\[Lyon\]\]\.\n/);
+  expect(credits).toMatch(/\n- \[B\.png\]\S+ by Grace, 1 March 2026\. Shown in \[\[Paris\]\], \[\[Lyon\]\]\.\n$/);
 });
 
 describe("a picture in an infobox field", () => {
@@ -490,10 +490,23 @@ it("credits somebody who uploaded the same picture again", async () => {
   await run({ files: site });
   uploads["Map.png"].push(upload(5, "same", { user: "Linus" }));
   await run({ files: site });
-  expect(await note("File credits")).toMatch(/\n- \[Map\.png\]\S+ by Grace, 2026-03-01\. Shown in \[\[Paris\]\]\.\n- \[Map\.png\]\S+ by Linus, 2026-03-05\. Shown in \[\[Paris\]\]\.\n$/);
+  expect(await note("File credits")).toMatch(/\n- \[Map\.png\]\S+ by Grace, 1 March 2026\. Shown in \[\[Paris\]\]\.\n- \[Map\.png\]\S+ by Linus, 5 March 2026\. Shown in \[\[Paris\]\]\.\n$/);
   const head = await git("rev-parse", "HEAD");
   await run({ files: site });
   expect(await git("rev-parse", "HEAD")).toBe(head);
+});
+
+it("lists credits by letter, and puts later ones where they belong", async () => {
+  const names = ["Bread.png", "Éclair.png", "Apple.png"], edits = [edit(1, "Paris", 2, names.map(figure).join(""))];
+  const { run, note } = await setUp({ uploads: Object.fromEntries([...names, "2026 map.png", "Butter.png", "Cake.png"].map((name) => [name, [upload(1, name)]])), edits });
+  const { site } = storage();
+  const outline = async () => (await note("File credits")).split("\n").flatMap((line) => /^## (.+)$|^- \[(.+?)\]/.exec(line)?.slice(1).filter(Boolean) ?? []);
+  await run({ files: site });
+  expect(await outline()).toEqual(["A", "Apple.png", "B", "Bread.png", "E", "Éclair.png"]);
+  edits.push(edit(1, "Paris", 3, ["2026 map.png", "Butter.png", "Cake.png"].map(figure).join("")));
+  await run({ files: site });
+  expect(await outline()).toEqual(["0–9", "2026 map.png", "A", "Apple.png", "B", "Bread.png", "Butter.png", "C", "Cake.png", "E", "Éclair.png"]);
+  expect(await note("File credits")).not.toMatch(/\n\n\n/);
 });
 
 it("brings files with the current text alone too, each in its newest version", async () => {
@@ -546,6 +559,6 @@ it("leaves a file out of the note that becomes a redirect, and credits it still"
     edits: [edit(1, "Paris", 2, figure("Map.png")), edit(1, "Paris", 3, redirectTo("Lyon")), edit(2, "Lyon", 2, "<p>Hi</p>")],
   });
   await run({ files: storage().site });
-  expect(await note("File credits")).toMatch(/\[Map\.png\]\(\S+\) by Grace, 2026-03-01\.\n$/);
+  expect(await note("File credits")).toMatch(/\[Map\.png\]\(\S+\) by Grace, 1 March 2026\.\n$/);
   expect(await git("log", "--format=%s")).not.toContain("Upload a new version");
 });

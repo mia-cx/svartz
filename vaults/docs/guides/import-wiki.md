@@ -71,19 +71,36 @@ Without `--files`, articles show their pictures from the old wiki, and lose them
 
 Files go to the storage of [`@svartz/plugin-media`](https://github.com/mia-cx/svartz/blob/main/docs/media.md), which a site on Cloudflare has once you set it up. The import finds the bucket and the database in your `svartz.config`, so there is nothing to name a second time.
 
-1. Set up the media plugin on the vault you import into, with a real `bucket_name` and `database_id` in its target, and commit that. Deploy the site once, so you know they work.
-2. Install Wrangler 4.164 or newer in the project, and run `npx wrangler login` with the account that owns the bucket.
-3. Try it on this computer, in a copy of the project: `npx svartz import wikiplace.live --files local`, then `npx svartz dev`.
-4. Run the real one in the project itself: `npx svartz import wikiplace.live --files site`.
-5. Push the commits.
+1. **Set up the storage.** Add the media plugin to the vault you import into, with the real `bucket_name` and `database_id` in its target. If a [mapping file](#leave-articles-out) makes page types of infoboxes, put those types in the vault's `types/` folder. Commit it all.
+2. **Deploy the site once**, so you know the storage works.
+3. **Sign in.** Install Wrangler 4.164 or newer in the project, and run `npx wrangler login` with the account that owns the bucket.
+4. **Try it on this computer**, in a copy of the project. Then look at a few pages and their pictures:
 
-The import reads every edit first. Then it says how many files there are, how large they are together, which ones can't come over and why, and asks. It uploads nothing before you answer. While it runs, Wrangler has a temporary Worker of its own in your account that can reach that bucket and database, and nothing else of the site.
+   ```sh
+   npx svartz import wikiplace.live --mapping ../mapping.yaml --files local
+   npx svartz dev
+   ```
+5. **Try one article for real**, in another copy of the project. This shows that your login and the storage work:
+
+   ```sh
+   npx svartz import wikiplace.live --mapping ../mapping.yaml --files site --page "EUSR"
+   ```
+6. **Run the whole import** in the project itself. Leave out `--yes`, read what it says it will do, and then answer:
+
+   ```sh
+   npx svartz import wikiplace.live --mapping ../mapping.yaml --files site
+   ```
+7. **Read the report**, and the history of each article it says linked to something held. Then push the commits.
+
+Without a mapping file, leave `--mapping` out. Throw the copies away afterwards. The storage keeps one copy of each file, so what they uploaded doesn't take up room twice.
+
+The import reads every edit first. Then it says how many files there are, how large they are together, which bucket and database they go to, which ones can't come over and why, and asks. It uploads nothing before you answer. While it runs, Wrangler has a temporary Worker of its own in your account that can reach that bucket and database, and nothing else of the site.
 
 - **What comes over.** Every file that an article shows or links to, in any edit: in the text, galleries, infoboxes, tables and links to a file's page. It's always the original, never a thumbnail. Each is uploaded once, however often it's used.
 - **What can't.** The storage takes PNG, JPEG, GIF, WebP and AVIF images, MP4 and WebM video, and PDFs, up to the largest size any role of your site may upload. Any other file keeps its address on the wiki, and the report lists it with the articles that show it. To take larger ones, raise the plugin's `limits` before the import.
 - **Several versions of a file.** An edit shows each file as it was on the day of the edit, or its first version when it was uploaded later. Someone who replaced a file on the wiki has a commit for it, on that day, in the articles that showed it.
 - **Held files** stay on the wiki under every name, and so does any other file with the same content. A file whose name has the name of something held in it isn't uploaded either. The report lists it.
-- **Credit.** A published note, `File credits`, names who uploaded each file, when, its page on the wiki, its licence if that page states one, and the articles that show it. Readers find it under **What links here** on those articles. Someone who uploaded without an account becomes `Anonymous`. Later imports only add new files and articles to it, so your corrections stay. When a file has the IP address of someone without an account in its name, the import stops before it writes or uploads anything: rename the file on the wiki, or hold it.
+- **Credit.** A published note, `File credits`, names who uploaded each file, when, its page on the wiki, its licence if that page states one, and the articles that show it, by letter. Readers find it under **What links here** on those articles. Someone who uploaded without an account becomes `Anonymous`. Later imports only add new files and articles to it, so your corrections stay. When a file has the IP address of someone without an account in its name, the import stops before it writes or uploads anything: rename the file on the wiki, or hold it.
 - **Taken down here.** A file with the same content as one that a moderator of your site took down isn't uploaded or shown from the wiki. Articles show **Image removed** in its place.
 - **Importing again** uploads only what's new, and goes on where an interrupted import stopped. Files that the storage lacks are uploaded again, so after trying it with `local`, or with a new bucket, `--files site` brings everything. A file replaced on the wiki in the meantime becomes a commit in the notes you haven't changed. With `--page`, only those articles and their files change. The report lists files that are gone from both the wiki and the storage. An import with `--no-history` keeps no record of which file is which, so after a change of storage it needs a new vault.
 
@@ -107,8 +124,10 @@ hold:
 ```
 
 ```sh
-npx svartz import wikiplace.live --mapping mapping.yaml
+npx svartz import wikiplace.live --mapping ../mapping.yaml
 ```
+
+Keep the file outside the repository when it holds something: it names what's held, and git keeps every name for good. A new file in the repository also stops the import, which needs everything committed.
 
 Write a title in any way the wiki itself accepts. If the wiki has since renamed the article, the old title still counts. The import stops before it writes anything when the file names an article the wiki doesn't have, so a typo can't let a held article through.
 

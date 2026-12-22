@@ -7,7 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { expect, it, onTestFinished } from "vitest";
-import { openFileStorage, storageConfig } from "../src/import-files";
+import { describeOffer } from "../src/import";
+import { describePlace, openFileStorage, storageConfig } from "../src/import-files";
 
 const run = promisify(execFile);
 const CLI_ROOT = path.resolve(import.meta.dirname, "..");
@@ -121,4 +122,13 @@ it("opens nothing on Cloudflare but the bucket and database the site deploys wit
   });
   expect(() => storageConfig({ ...settings, r2_buckets: [{ binding: "UPLOADS" }] }, "UPLOADS", "site")).toThrow("bucket_name");
   expect(() => storageConfig(settings, "MEDIA", "site")).toThrow("no R2 bucket as MEDIA");
+});
+
+it("names the bucket and the database before it asks, whether there's anything to upload or not", () => {
+  const bindings = storageConfig({ d1_databases: [{ binding: "SVARTZ_DB", database_name: "wiki", database_id: "wiki-id" }], r2_buckets: [{ binding: "UPLOADS", bucket_name: "wiki-files" }] }, "UPLOADS", "site");
+  const offer = { wiki: "Tiny Wiki", licence: { name: "CC BY-SA 4.0", url: "" }, articles: 1, held: 0, skipped: 0 };
+  for (const count of [2, 0]) {
+    expect(describeOffer({ ...offer, files: { count, bytes: 2_000_000, staying: [], missing: [] } }, "vault", describePlace(bindings, "site")))
+      .toMatch(/to upload to the R2 bucket "wiki-files" on Cloudflare, listed in the D1 database "wiki" \(wiki-id\)\./);
+  }
 });

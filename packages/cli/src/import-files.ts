@@ -117,6 +117,13 @@ export function storageConfig(settings: BindingSettings, bucketBinding: string, 
   };
 }
 
+/** Where files go, in words, for the person who's about to agree to it. */
+export function describePlace({ r2_buckets: [bucket], d1_databases: [database] }: ReturnType<typeof storageConfig>, target: FileTarget): string {
+  if (target === "local") return "the storage svartz dev uses on this computer, not to the site";
+  const { database_name: name, database_id: id } = database!;
+  return `the R2 bucket "${bucket!.bucket_name}" on Cloudflare, listed in the D1 database ${name === undefined ? id : `"${name}" (${id})`}`;
+}
+
 /** Opens the storage of the vault at `folder`, and makes sure it answers. */
 export async function openFileStorage(target: FileTarget, folder: string, config?: string): Promise<OpenStorage> {
   // A config only loads once its vaults' folders are there.
@@ -151,7 +158,7 @@ export async function openFileStorage(target: FileTarget, folder: string, config
     const { importStorage } = await import(pathToFileURL(media.module).href) as MediaServer;
     return {
       storage: importStorage({ database, bucket }, media.options.limits),
-      place: target === "site" ? `the site's bucket ${bindings.r2_buckets[0]!.bucket_name} and database ${bindings.d1_databases[0]!.database_name ?? DATABASE} on Cloudflare` : "the storage svartz dev uses on this computer, not to the site",
+      place: describePlace(bindings, target),
       close: async () => {
         await proxy.dispose();
         await removeTemporary();

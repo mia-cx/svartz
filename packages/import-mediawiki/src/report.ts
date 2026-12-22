@@ -165,6 +165,10 @@ export function writeReport({ wiki, plan, date, written, existing, nameTaken, ch
  */
 export const wikiOrigin = (wiki: Wiki) => wiki.indexUrl;
 
+const DATE = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+/** `1 March 2026`, for readers. One with dashes breaks in the middle at the end of a line. */
+export const readableDate = (date: Date): string => DATE.format(date);
+
 /** The note that credits the source wiki, published with the articles because their licence asks for it. */
 export function writeLicence(wiki: Wiki, date: string, withHistory: boolean): string {
   const { name, url } = wiki.licence;
@@ -174,5 +178,5 @@ export function writeLicence(wiki: Wiki, date: string, withHistory: boolean): st
     : `The articles in this vault come from ${source}, which states no licence for them.`;
   return `${frontmatter({ title: LICENCE_NOTE, [ORIGIN_FIELD]: wikiOrigin(wiki) })}\n${terms} Each article's history on that wiki names the people who wrote it` +
     `${withHistory ? ", and so does its history here" : ""}.\n\n` +
-    `They were converted to Markdown on ${date} and may have changed since.\n`;
+    `They were converted to Markdown on ${readableDate(new Date(date))} and may have changed since.\n`;
 }

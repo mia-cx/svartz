@@ -46,8 +46,11 @@ function describeFiles({ count: amount, bytes, staying, missing }: Importer.File
   ].join("\n");
 }
 
-/** What the importer is about to do and the licence it does it under, as shown before anything is written. */
-export function describeOffer(offer: Importer.ImportOffer, vault: string, files = ""): string {
+/**
+ * What the importer is about to do and the licence it does it under, as shown before anything is written. `place` is
+ * where files go, for an import that brings them. `leavesFiles` says the site could keep them and this import doesn't.
+ */
+export function describeOffer(offer: Importer.ImportOffer, vault: string, place?: string, leavesFiles = false): string {
   const { name, url } = offer.licence;
   const left = [offer.held && `holds ${offer.held}`, offer.skipped && `skips ${offer.skipped}`].filter(Boolean);
   return [
@@ -55,7 +58,8 @@ export function describeOffer(offer: Importer.ImportOffer, vault: string, files 
       ? `${offer.wiki} publishes its articles under this licence:\n\n  ${[name, url].filter(Boolean).join("\n  ")}\n`
       : `${offer.wiki} states no licence for its articles. Ask its admins before you publish them.\n`,
     `${count(offer.articles, "article")}${offer.edits === undefined ? "" : `, with ${count(offer.edits, "new edit")} as commits,`} to import into ${vault}.${left.length > 0 ? ` The mapping file ${left.join(" and ")}.` : ""}`,
-    ...(files ? [files] : []),
+    ...(offer.files && place !== undefined ? [describeFiles(offer.files, place)] : []),
+    ...(leavesFiles ? ["Articles will show their files from the wiki, and lose them when it closes. To bring the files too, answer no and add --files site."] : []),
   ].join("\n");
 }
 
@@ -86,8 +90,7 @@ async function importInto(importWiki: typeof Importer.importWiki, address: strin
     history: flags.history,
     accept: async (offer) => {
       if (terminal) process.stdout.write("\r\x1b[K");
-      console.log(describeOffer(offer, flags.vault, offer.files && open ? describeFiles(offer.files, open.place)
-        : leavesFiles ? "Articles will show their files from the wiki, and lose them when it closes. To bring the files too, answer no and add --files site." : undefined));
+      console.log(describeOffer(offer, flags.vault, open?.place, leavesFiles));
       if (flags.yes) return true;
       if (!terminal) throw new Error("Nothing imported. Add --yes to accept the licence without being asked.");
       const answer = await confirm({ message: "Import under this licence?" });
