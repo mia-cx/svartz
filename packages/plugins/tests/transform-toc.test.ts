@@ -4,7 +4,9 @@ import { visit } from "unist-util-visit";
 import { expect, it } from "vitest";
 import { createCorePlugins } from "../src/index";
 import { targetFinder } from "../src/internal/embeds";
-import { renderMarkdownTree } from "../src/internal/render-markdown";
+import { compileProtectedNoteSource } from "../src/emit-artifacts";
+import { renderMarkdown, renderMarkdownTree } from "../src/internal/render-markdown";
+import { compileNoteVersion } from "../src/note-version";
 
 const toText = (node: ElementContent): string => (node.type === "text" ? node.value : "children" in node ? node.children.map(toText).join("") : "");
 const note = (path: string, content: string): ProcessedFile => ({ path, slug: path.replace(/\.md$/, "").toLowerCase(), extension: ".md", content });
@@ -194,4 +196,49 @@ it.each([1, 2, 3])("reads the ids and words the page gives its headings from the
     expect(find.headings(file.slug).map(({ id, text }) => ({ id, text: words(text) })), context).toEqual(page.map(({ id, text }) => ({ id: text ? id : undefined, text: words(text) })));
     expect(file.toc!.map(({ slug }) => slug || undefined), context).toEqual(page.filter(({ text }) => text).map(({ id }) => id));
   }
+});
+
+/** The ids of the headings on the built page of `path`, its own and those of notes it embeds. */
+async function headingIds(files: ProcessedFile[], path = "Report.md") {
+  const { ctx, elements } = await build(files);
+  const page = await elements(path);
+  const embedded = new Set(page.filter(({ properties }) => String(properties.className).includes("svartz-embed") && !String(properties.className).includes("source"))
+    .flatMap((embed) => { const inside: Element[] = []; visit(embed, "element", (element: Element) => void inside.push(element)); return inside; }));
+  const headings = page.filter(({ tagName, properties }) => /^h\d$/.test(tagName) && properties.id !== "footnote-label");
+  const ids = (own: boolean) => headings.filter((heading) => embedded.has(heading) !== own).map(({ properties }) => properties.id);
+  return { own: ids(true), embedded: ids(false), all: page.flatMap(({ properties }) => (properties.id ? [properties.id] : [])), toc: ctx.files.find((file) => file.path === path)!.toc!.map(({ slug }) => slug) };
+}
+
+const OTHER = note("Other.md", "## Costs\n\nTheirs.\n\n## Crew");
+// Proves nobody who writes in an embedded note can change where a link to the page's own heading leads.
+it.each([
+  ["above it", "![[Other]]\n\n## Costs\n\nOurs.", ["costs"], ["costs-1", "crew"]],
+  ["below it", "## Costs\n\nOurs.\n\n![[Other]]", ["costs"], ["costs-1", "crew"]],
+  ["twice", "![[Other]]\n\n## Costs\n\n![[Other]]\n\n## Costs", ["costs", "costs-1"], ["costs-2", "crew", "costs-3", "crew-1"]],
+  ["inside another", "![[Middle]]\n\n## Costs", ["costs"], ["costs-1", "costs-2", "crew"]],
+  ["by a section", "![[Other#Costs]]\n\n## Costs", ["costs"], ["costs-1"]],
+  ["beside a heading that ends in a number", "![[Other]]\n\n## Costs 1\n\n## Costs", ["costs-1", "costs"], ["costs-2", "crew"]],
+  ["beside ids written by hand", '![[Other]]\n\n<h2 id="costs">Costs</h2>\n\n<p id="crew">Us</p>', ["costs"], ["costs-1", "crew-1"]],
+  ["that writes ids by hand", "![[Raw]]\n\n## Costs", ["costs"], ["costs-1", "own-id"]],
+])("keeps the page's own heading ids whatever it embeds %s", async (_where, report, own, embedded) => {
+  const files = [note("Report.md", report), OTHER, note("Middle.md", "## Costs\n\n![[Other]]"), note("Raw.md", '<h2 id="costs">Costs</h2>\n\n<h2 id="own-id">Crew</h2>')];
+  const ids = await headingIds(files.map((file) => ({ ...file })));
+  expect([ids.own, ids.embedded]).toEqual([own, embedded]);
+  expect(ids.toc).toEqual(own.filter(() => !report.includes("<h2")));
+  expect(new Set(ids.all).size).toBe(ids.all.length);
+  // What it embeds could as well not be there.
+  expect((await headingIds([note("Report.md", report.replace(/!\[\[.*?\]\]/g, "Text."))])).own).toEqual(own);
+});
+
+it("gives the same ids in an .svx page, a feed and an older version", async () => {
+  const report = "![[Other]]\n\n## Costs\n\n![[Other]]";
+  const { ctx } = await build([note("Report.md", report), { ...note("Live.svx", report), slug: "live", extension: ".svx" }, { ...OTHER }]);
+  const ids = (html: string) => [...html.matchAll(/<h2[^>]*?\sid="([^"]*)"|"tag":"h2","attributes":\{"id":"([^"]*)"/g)].map(([, plain, slot]) => plain ?? slot);
+  const expected = ["costs-1", "crew", "costs", "costs-2", "crew-1"];
+  const [file, live] = ["Report.md", "Live.svx"].map((path) => ctx.files.find((each) => each.path === path)!);
+  expect(ids(await renderMarkdown(ctx, file!.content, "https://e.com/report/"))).toEqual(expected);
+  expect(ids(await compileProtectedNoteSource(ctx, { ...live!, protection: { group: "g", hidden: false } }))).toEqual(expected);
+  ctx.plugins = createCorePlugins();
+  const version = await compileNoteVersion(ctx, { slug: "report", path: "Report.md", href: "/report/" }, { path: "Report.md", markdown: report }, { attachments: [], prefix: "../../", published: () => true });
+  expect(ids(version.markup)).toEqual(expected);
 });

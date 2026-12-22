@@ -185,7 +185,7 @@ const lineCount = (text: string): number => text.split("\n").length;
 /** `words` as people read them, whatever stood between two. */
 const oneSpaced = (words: string): string => words.replace(/\s+/g, " ").trim();
 
-/** The words of a parsed heading as the page shows them, and the id `rehype-slug` gives it from those words. */
+/** The words of a parsed heading as the page shows them, and the id `rehypeHeadingIds` gives it from those words. */
 function headingWords(node: Heading, slugger: GithubSlugger): { text: string; id: string } {
   const text = toString(node, { includeHtml: false, includeImageAlt: false });
   // This parser leaves the marks of struck and highlighted text, which the page doesn't show. An id never has any.

@@ -2,11 +2,11 @@
 import type { Element, Root } from "hast";
 import rehypeAutolinkHeadings from "rehype-autolink-headings";
 import rehypeRaw from "rehype-raw";
-import rehypeSlug from "rehype-slug";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import { unified, type PluggableList } from "unified";
 import { visit } from "unist-util-visit";
+import { rehypeHeadingIds } from "./heading-ids";
 
 /**
  * rehype-raw rebuilds the tree and drops `data`, including a code fence's meta
@@ -33,7 +33,7 @@ export function markdownProcessor(remarkPlugins: PluggableList, rehypePlugins: P
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(preserveCodeMeta)
     .use(rehypeRaw)
-    .use(rehypeSlug)
+    .use(rehypeHeadingIds)
     .use(rehypeAutolinkHeadings, {
       behavior: "append",
       properties: { ariaHidden: true, tabIndex: -1, className: ["heading-anchor"] },

@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { renderPreview } from "@svartz/plugins/preview";
 import { beforeAll, expect, it } from "vitest";
 import { importWiki } from "../src/index";
 import { smallWiki } from "./wiki";
@@ -122,10 +123,14 @@ const CASES: Record<string, { html: string; markdown: string }> = {
   },
 };
 
+/** An article's headings, some of which read alike once they're ids. */
+const HEADINGS = ["Costs", "Costs", "Costs 1", "The <i>big</i> plan &amp; more", "C++ <code>a_b</code>", "Où ça ?", "松江 #8", `Seen ${link("./Target", "from here")}`, "Costs"];
+
 let vault: string;
 beforeAll(async () => {
   const wiki = await smallWiki({
-    articles: { Target: "<p>T</p>", "100% map": "<p>M</p>", ...Object.fromEntries(Object.values(CASES).map(({ html }, index) => [`Case ${index}`, html])) },
+    articles: { Target: "<p>T</p>", "100% map": "<p>M</p>", ...Object.fromEntries(Object.values(CASES).map(({ html }, index) => [`Case ${index}`, html])),
+      Headings: HEADINGS.map((words, index) => `<p><a href="#h${index}">to ${index}</a></p><h2 id="h${index}">${words}</h2>`).join("") },
     redirects: { "Old name": "Older name", "Older name": "Target" },
     pages: {
       "Template:Box": `<p typeof="mw:Extension/infobox" data-mw='${JSON.stringify({ name: "infobox", body: { extsrc:
@@ -140,4 +145,15 @@ beforeAll(async () => {
 it.each(Object.entries(CASES).map(([name, { markdown }], index) => ({ name, markdown, index })))("$name", async ({ markdown, index }) => {
   const note = await readFile(path.join(vault, `Case ${index}.md`), "utf8");
   expect(note.replace(/^---\n.*?\n---\n\n/s, "")).toBe(markdown);
+});
+
+// The importer works out a heading's id before there is a page to read it from.
+it("links to the ids that the page's headings get", async () => {
+  const html = await renderPreview(await readFile(path.join(vault, "Headings.md"), "utf8"), {
+    notes: [], linkResolution: "shallowest", path: "Headings.md", base: "", mountPath: "", attachments: [],
+  });
+  const links = [...html.matchAll(/<a href="#([^"]*)">to \d+<\/a>/g)].map(([, id]) => decodeURIComponent(id!));
+  const ids = [...html.matchAll(/<h2 id="([^"]*)"/g)].map(([, id]) => id);
+  expect(ids).toHaveLength(HEADINGS.length);
+  expect(links).toEqual(ids);
 });
