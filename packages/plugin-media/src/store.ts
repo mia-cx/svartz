@@ -168,13 +168,16 @@ export interface FileDetails extends Omit<StoredFile, "copies" | "size"> {
   readonly uploadedAt: string;
   /** Whether it was taken down but some bucket still holds its bytes. */
   readonly pending: boolean;
+  /** The ids of the buckets that serve it. */
+  readonly buckets: readonly string[];
 }
 
 /** SQL true when a copy of the file with hash `f.hash` is due to be deleted, given the time as parameter 1. */
 const DUE = "EXISTS (SELECT 1 FROM media_deletions d WHERE d.hash = f.hash AND d.due_at <= ?1)";
 
 /** SQL for the {@link FileDetails} of the files `f`, given the time as parameter 1. */
-const DETAILS = `SELECT hash, extension, bytes, uploader_id, created_at, removed_at, removed_at IS NOT NULL AND ${DUE} AS pending FROM media_files f`;
+const DETAILS = `SELECT hash, extension, bytes, uploader_id, created_at, removed_at, removed_at IS NOT NULL AND ${DUE} AS pending,
+  (SELECT json_group_array(bucket) FROM media_copies c WHERE c.hash = f.hash) AS buckets FROM media_files f`;
 
 interface DetailsRow {
   readonly hash: string;
@@ -184,10 +187,11 @@ interface DetailsRow {
   readonly created_at: string;
   readonly removed_at: string | null;
   readonly pending: number;
+  readonly buckets: string;
 }
 
-const detailsOf = ({ hash, extension, bytes, uploader_id, created_at, removed_at, pending }: DetailsRow): FileDetails =>
-  ({ hash, extension, bytes, uploader: uploader_id, uploadedAt: created_at, removed: removed_at !== null, pending: pending === 1 });
+const detailsOf = ({ hash, extension, bytes, uploader_id, created_at, removed_at, pending, buckets }: DetailsRow): FileDetails =>
+  ({ hash, extension, bytes, uploader: uploader_id, uploadedAt: created_at, removed: removed_at !== null, pending: pending === 1, buckets: JSON.parse(buckets) as string[] });
 
 /** The files with these SHA-256s that the site knows, by hash, in one query. */
 export async function findFiles(db: Database, hashes: readonly string[]): Promise<Map<string, FileDetails>> {

@@ -21,7 +21,7 @@ afterEach(async () => {
 });
 
 /** A site with media where Alan may suspend, and unless `removes` is false, remove files. `upload` stores one of Grace's, a minute after the last. */
-async function moderated({ removes = true, wrap = (db: Database) => db } = {}) {
+async function moderated({ removes = true, shared = false, wrap = (db: Database) => db } = {}) {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-01T12:00:00.000Z") });
   const { db, bucket: getBucket, dispose } = await createDatabase();
   disposers.push(dispose);
@@ -29,20 +29,20 @@ async function moderated({ removes = true, wrap = (db: Database) => db } = {}) {
   // Miniflare's bucket is a proxy, which nothing can spy on.
   const bucket: Bucket = { head: (key) => real.head(key), get: (key, options) => real.get(key, options), put: (...put) => real.put(...put), delete: (keys) => real.delete(keys) };
   const uses: Record<string, string[]> = {};
-  const site = createSite(wrap(db), { pages: PAGES, userPages: true, media: { bucket, uses } });
+  const site = createSite(wrap(db), { pages: PAGES, userPages: true, media: { bucket, uses, shared } });
   const [ada, alan] = [await signIn(site, ADA), await signIn(site, ALAN)];
   await signIn(site, GRACE);
   await grant(db, "alan", "moderation:accounts:write");
   if (removes) await grant(db, "alan", "media:uploads:delete");
   const ids = { ada: await accountId(db, "ada"), grace: await accountId(db, "grace") };
   let seed = 0;
-  async function upload(pages: string[] = [], { by = "grace" as keyof typeof ids, extension = "png" as "png" | "pdf" } = {}) {
+  async function upload(pages: string[] = [], { by = "grace" as keyof typeof ids, extension = "png" as "png" | "pdf", to = bucket } = {}) {
     vi.setSystemTime(Date.now() + 60_000);
-    const name = await seedUpload(db, bucket, ids[by], ++seed, extension);
+    const name = await seedUpload(db, to, ids[by], ++seed, extension);
     uses[name] = pages;
     return name;
   }
-  return { db, site, ada, alan, bucket, upload };
+  return { db, site, ada, alan, bucket, otherBucket: () => getBucket("OTHER_MEDIA"), upload };
 }
 
 /** The page at `path` as `cookie`'s holder sees it; `undefined` for the 404. */
@@ -139,6 +139,37 @@ describe("an account's uploads", () => {
 
     expect(page).toContain("Couldn't show this account's uploads.");
     expect(page).toContain("Suspend @grace</button>");
+  });
+});
+
+describe("on a site with several vaults", () => {
+  it("a file only another vault stores says so in place of a preview that couldn't load, and can still be removed", async () => {
+    const { site, alan, otherBucket, upload } = await moderated({ shared: true });
+    const to = await otherBucket();
+    const names = [await upload([], { to }), await upload([], { to, extension: "pdf" }), await upload()];
+
+    for (const name of names.slice(0, 2)) {
+      const row = (await html(site, `${GRACE_PAGE}&look=${name}`, alan))!.split(`<li class="sv-moderation-report" id="upload-${name}"`)[1]!.split("</li>")[0]!;
+      expect(text(row)).toContain("Stored on another vault.");
+      expect(row).toContain('type="checkbox"');
+      expect(row).not.toMatch(/Show|Hide|Download|<img/);
+    }
+    const page = (await html(site, GRACE_PAGE, alan))!;
+    expect(page.match(/Stored on another vault/g)).toHaveLength(2);
+    expect(page.match(/>Show image</g)).toHaveLength(1);
+  });
+
+  it("the question before removing says other vaults may show the files, and on a single vault it doesn't", async () => {
+    const ask = async (shared: boolean, count: number) => {
+      const { site, alan, upload } = await moderated({ shared });
+      const names = [];
+      while (names.length < count) names.push(await upload());
+      return text((await html(site, picking(names), alan))!);
+    };
+
+    expect(await ask(true, 1)).toContain("Other vaults of this site may show it too.");
+    expect(await ask(true, 2)).toContain("Other vaults of this site may show them too.");
+    expect(await ask(false, 2)).not.toMatch(/vault/i);
   });
 });
 

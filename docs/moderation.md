@@ -89,9 +89,9 @@ Each suspension and lift commits with its audit entry, `auth:account:suspend` (w
 
 On a vault with [media](media.md), the account's page ends with its **Uploads**, for a moderator who holds `media:uploads:delete`. Nobody else is told the list exists. It's there for any account, suspended or not: suspending removes nothing by itself, since other people's pages may rely on a harmless picture.
 
-The list is newest first, 20 at a time, each file with the published pages that show it. As in the Reports panel, **Show image** or **Show video** shows one only when asked, and a PDF is a download. A file belongs to the first account that uploaded it, so the same picture sent by someone else later isn't in their list.
+The list is newest first, 20 at a time, each file with the published pages that show it. As in the Reports panel, **Show image** or **Show video** shows one only when asked, and a PDF is a download. A file belongs to the first account that uploaded it, so the same picture sent by someone else later isn't in their list. On a site with several vaults, the list holds the uploads of all of them; one that only another vault stores can't be shown here and says so.
 
-Select files and press **Remove selected files** to take them down together, as [a takedown](media.md#taking-a-file-down) does. It asks first, and names the pages showing each file that aren't the account's own [user page](auth.md#user-pages). They go in one transaction, all or none, with an audit entry for each file. A removed file stays in the list, marked removed, where **Allow image again** lets it be uploaded again.
+Select files and press **Remove selected files** to take them down together, as [a takedown](media.md#taking-a-file-down) does. It asks first, and names the pages showing each file that aren't the account's own [user page](auth.md#user-pages). It names this vault's pages only, and says when other vaults of the site may show the files too. They go in one transaction, all or none, with an audit entry for each file. A removed file stays in the list, marked removed, where **Allow image again** lets it be uploaded again.
 
 ## The Audit log panel
 

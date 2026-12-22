@@ -23,7 +23,7 @@ import { DELETE_UPLOADS, WRITE_UPLOADS } from "./permissions";
 import { serveFile } from "./serve";
 import { filesBy, findFiles, migrate, spendUpload, type Database, type FileDetails } from "./store";
 import { allow, MOST_AT_ONCE, sweep, takeDown } from "./takedown";
-import { fileName, storeUpload, type Bucket, type MediaStorage, type UploadRefusal } from "./upload";
+import { bucketId, fileName, storeUpload, type Bucket, type MediaStorage, type UploadRefusal } from "./upload";
 
 export { importStorage, type ImportStorage } from "./importing";
 export type { KindLimits, RoleLimits } from "./limits";
@@ -69,6 +69,12 @@ export interface UploadedFile {
   readonly pages: readonly string[];
 }
 
+/** One of an account's uploads. */
+export interface AccountUpload extends UploadedFile {
+  /** Whether only other vaults' buckets hold it, so its address here answers 404. */
+  readonly elsewhere: boolean;
+}
+
 /** What `context.provided("media")` answers the vault's other plugins. */
 export interface MediaProvides {
   /** The files with these names (`<sha-256>.<extension>`) that the site knows, by name, in one database call. */
@@ -78,7 +84,7 @@ export interface MediaProvides {
    * newest first, in one database call. `next` is there when older ones follow: pass it as `after` for those. Answers
    * `undefined` for an `after` it never gave.
    */
-  uploadsOf(context: ServerContext, uploader: string, limit: number, after?: string): Promise<{ readonly files: ReadonlyMap<string, UploadedFile>; readonly next?: string } | undefined>;
+  uploadsOf(context: ServerContext, uploader: string, limit: number, after?: string): Promise<{ readonly files: ReadonlyMap<string, AccountUpload>; readonly next?: string } | undefined>;
 }
 
 const MINUTE_SECONDS = 60;
@@ -181,11 +187,11 @@ const mediaServer: ServerModuleFactory<MediaServerOptions, MediaData | undefined
     context.waitUntil(sweep(storage.database, bucketsOf(context, options)));
   };
 
-  /** The database, for the vault's other plugins. */
-  const databaseFor = async (context: ServerContext) => {
+  /** The bindings, for the vault's other plugins. */
+  const storageOf = async (context: ServerContext): Promise<MediaStorage> => {
     const storage = await storageFor(context, options);
     if (storage instanceof Response) throw new Error("[svartz:media] a binding is missing");
-    return storage.database;
+    return storage;
   };
   /** `file`, called `name`, as the vault's other plugins are told of it. */
   const told = (name: string, kind: MediaKind, { uploader, uploadedAt, removed, pending }: FileDetails): UploadedFile =>
@@ -194,7 +200,7 @@ const mediaServer: ServerModuleFactory<MediaServerOptions, MediaData | undefined
   const provides: MediaProvides = {
     async files(context, names) {
       const asked = names.flatMap((name) => parseMediaName(name) ?? []);
-      const known = await findFiles(await databaseFor(context), asked.map(({ hash }) => hash));
+      const known = await findFiles((await storageOf(context)).database, asked.map(({ hash }) => hash));
       return new Map(asked.flatMap(({ name, hash, extension, kind }) => {
         const file = known.get(hash);
         return file?.extension === extension ? [[name, told(name, kind, file)] as const] : [];
@@ -203,14 +209,16 @@ const mediaServer: ServerModuleFactory<MediaServerOptions, MediaData | undefined
     async uploadsOf(context, uploader, limit, after) {
       const [, uploadedAt, hash] = CURSOR.exec(after ?? "") ?? [];
       if (after !== undefined && hash === undefined) return undefined;
+      const { database, bucket } = await storageOf(context);
+      const here = await bucketId(bucket);
       // One more than asked for says whether older ones follow.
-      const found = await filesBy(await databaseFor(context), uploader, limit + 1, hash === undefined ? undefined : { uploadedAt: uploadedAt!, hash });
+      const found = await filesBy(database, uploader, limit + 1, hash === undefined ? undefined : { uploadedAt: uploadedAt!, hash });
       const files = found.slice(0, limit);
       const last = files.at(-1);
       return {
         files: new Map(files.map((file) => {
           const name = fileName(file);
-          return [name, told(name, MEDIA_TYPES[file.extension].kind, file)];
+          return [name, { ...told(name, MEDIA_TYPES[file.extension].kind, file), elsewhere: file.buckets.length > 0 && !file.buckets.includes(here) }];
         })),
         ...last && found.length > limit && { next: `${last.uploadedAt}_${last.hash}` },
       };

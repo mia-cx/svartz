@@ -33,6 +33,8 @@ export interface BuildData {
   readonly notices?: readonly NoticeList[];
   /** Set when the vault has the media plugin, which tells the server about its files as {@link Uploads}. */
   readonly media?: true;
+  /** Set when another vault of the site has it too: they share their files' records, so removing a file reaches both. */
+  readonly sharesMedia?: true;
 }
 
 /** An uploaded file, as the media plugin tells it. */
@@ -50,6 +52,12 @@ export interface UploadedFile {
   readonly pages: readonly string[];
 }
 
+/** One of an account's uploads. */
+export interface AccountUpload extends UploadedFile {
+  /** Whether only other vaults store it, so it can't be shown here. */
+  readonly elsewhere: boolean;
+}
+
 /**
  * What the media plugin provides, stated here rather than imported: moderation works on vaults without that plugin, so
  * it doesn't depend on its package.
@@ -62,7 +70,7 @@ export interface Uploads {
    * newest first, in one database call. `next`, when older ones follow, is the `after` that asks for them. Answers
    * `undefined` for an `after` it never gave.
    */
-  uploadsOf(context: ServerContext, uploader: string, limit: number, after?: string): Promise<{ readonly files: ReadonlyMap<string, UploadedFile>; readonly next?: string } | undefined>;
+  uploadsOf(context: ServerContext, uploader: string, limit: number, after?: string): Promise<{ readonly files: ReadonlyMap<string, AccountUpload>; readonly next?: string } | undefined>;
 }
 
 /** What the vault's media plugin provides. Throws when it provides nothing. */

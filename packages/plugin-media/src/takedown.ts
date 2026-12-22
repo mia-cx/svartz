@@ -41,16 +41,18 @@ const entry = (actor: AuditEntry["actor"], verb: "remove" | "allow", file: FileD
 export async function takeDown(database: Database, buckets: readonly Bucket[], vault: string, hashes: readonly string[], actor: AuditEntry["actor"]): Promise<"removed" | "pending" | "missing"> {
   const files = [...(await findFiles(database, hashes)).values()];
   if (files.length === 0) return "missing";
+  // Only these: one that finishes uploading from here on isn't marked removed, so it keeps its bytes.
+  const found = files.map(({ hash }) => hash);
   const at = new Date().toISOString();
   await database.batch([
     ...files.flatMap((file) => [
       database.prepare("UPDATE media_files SET removed_at = ? WHERE hash = ? AND removed_at IS NULL").bind(at, file.hash),
       auditIfChanged(database, entry(actor, "remove", file, vault)),
     ]),
-    ...releaseCopies(database, hashes),
+    ...releaseCopies(database, found),
   ]);
   await sweep(database, buckets).catch((error: unknown) => console.error(`[media] took ${files.map(fileName).join(", ")} down, but couldn't delete every copy yet`, error));
-  return await isDeletionDue(database, hashes) ? "pending" : "removed";
+  return await isDeletionDue(database, found) ? "pending" : "removed";
 }
 
 /**

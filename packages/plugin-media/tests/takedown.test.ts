@@ -120,6 +120,25 @@ describe("taking several files down at once", () => {
     expect(entries).toEqual(expect.arrayContaining([first, second].map(({ name }) => ({ by: "alan", action: "media:file:remove", target: `media:${name}` }))));
   });
 
+  it("leaves alone a file it was asked for that finishes uploading only after it looked", async () => {
+    const { name, url } = await stored();
+    const late = await png();
+    const db: Database = {
+      prepare: (query) => site.db.prepare(query),
+      // Between looking the files up and taking them down.
+      batch: async (statements) => {
+        expect((await site.upload(late, moderator)).status).toBe(201);
+        return site.db.batch(statements);
+      },
+    };
+
+    const result = await takeDown(db, [site.bucket], "wiki", [name.split(".")[0]!, sha256(late)], { id: "alan", handle: "alan" });
+
+    expect(result).toBe("removed");
+    expect((await site.fetch(url)).status).toBe(410);
+    expect((await site.fetch(`${MEDIA}/${sha256(late)}.png/`)).status).toBe(200);
+  });
+
   it("takes the permission, a session, this site, and files the site has, up to a hundred", async () => {
     const { name, url } = await stored();
 
@@ -343,7 +362,7 @@ describe("uploads, takedowns and deletions in any order", () => {
     const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
     const broken: Bucket = { ...real(), delete: () => Promise.reject(new Error("R2 is down")) };
 
-    expect(await takeDown(site.db, [broken], "wiki", sha256(bytes), { id: "alan-id", handle: "alan" })).toBe("pending");
+    expect(await takeDown(site.db, [broken], "wiki", [sha256(bytes)], { id: "alan-id", handle: "alan" })).toBe("pending");
     expect(await status(name, MEDIA, { headers: { accept: "application/json" } })).toBe(410);
     await vi.waitFor(async () => expect(await copies(name)).toBe(0));
     quiet.mockRestore();

@@ -9,7 +9,7 @@ import { can, findProfilesByHandle, userPageLocation, type Account } from "@svar
 import type { PageContext, PluginPage } from "@svartz/core";
 import { escape } from "./html";
 import { vaultPath } from "./paths";
-import { accountUploads, publishedPage, uploadedFiles, type BuildData, type UploadedFile } from "./targets";
+import { accountUploads, publishedPage, uploadedFiles, type AccountUpload, type BuildData, type UploadedFile } from "./targets";
 
 /** The media plugin's permission to remove files, and to allow removed ones again. */
 export const REMOVE_FILES = "media:uploads:delete";
@@ -95,7 +95,7 @@ const uploaded = ({ kind, uploadedAt }: UploadedFile) =>
   `${FILE_LABELS[kind][0]} <span class="sv-account-muted sv-moderation-when">uploaded <time datetime="${escape(uploadedAt)}">${escape(MOMENT.format(new Date(uploadedAt)))} UTC</time></span>`;
 
 /** One upload: a box to tick it, the pages that show it, and a way to look at it, or for a removed one to allow it again. */
-function uploadItem(place: Place, name: string, file: UploadedFile, picked: boolean, after: string | undefined): string {
+function uploadItem(place: Place, name: string, file: AccountUpload, picked: boolean, after: string | undefined): string {
   const { context, data, path, query } = place;
   const [, noun] = FILE_LABELS[file.kind];
   const id = `upload-${name}`;
@@ -109,9 +109,9 @@ ${uses}
 <form method="post" action="${escape(`${url}allow/`)}"><input type="hidden" name="returnTo" value="${escape(at(path, { after, status: "file-allowed" }))}"><button class="sv-account-button" type="submit" aria-describedby="${id}-what">Allow ${noun} again</button></form>
 </li>`;
   }
-  const looking = file.kind !== "file" && query.get("look") === name;
+  const looking = file.kind !== "file" && !file.elsewhere && query.get("look") === name;
   // A button of the list's form, so what is ticked stays ticked.
-  const look = file.kind === "file"
+  const look = file.elsewhere ? `<p class="sv-account-muted">Stored on another vault.</p>` : file.kind === "file"
     ? `<a class="sv-account-button" href="${escape(url)}" download aria-describedby="${id}-what">Download file</a>`
     : `<button class="sv-account-button" type="submit" form="${FORM}" formaction="${escape(`${path.split("?")[0]}#${id}`)}" name="look" value="${looking ? "" : name}" aria-describedby="${id}-what">${looking ? "Hide" : "Show"} ${noun}</button>`;
   return `<li class="sv-moderation-report" id="${id}">
@@ -198,7 +198,7 @@ ${others ? `<p class="sv-moderation-uses">Used on pages that aren't @${escape(su
     title,
     html: `<div class="sv-account sv-dashboard sv-moderation">
 <h1>${title}</h1>
-<p>${one ? "It's" : "They're"} deleted from the whole site for good, and can't be uploaded again unless a moderator allows it.</p>
+<p>${one ? "It's" : "They're"} deleted from the whole site for good, and can't be uploaded again unless a moderator allows it.${data.sharesMedia ? ` Other vaults of this site may show ${one ? "it" : "them"} too.` : ""}</p>
 <ol class="sv-moderation-reports">${items.join("\n")}</ol>
 <div class="sv-moderation-actions">
 <form method="post" action="${escape(`${vaultPath(context)}/_svartz/media/remove/`)}">${fields}<input type="hidden" name="returnTo" value="${escape(back("removed"))}"><input type="hidden" name="pendingTo" value="${escape(back("pending"))}"><button class="sv-account-button" type="submit" data-primary>Remove ${noun}</button></form>
