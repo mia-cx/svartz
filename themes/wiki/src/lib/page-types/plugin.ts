@@ -9,6 +9,7 @@ import {
 	readPageTypes,
 	typesFolder,
 	withRecords,
+	type FieldDefinition,
 	type PageSource,
 	type PageType,
 	type Problem
@@ -39,6 +40,9 @@ function readNotes(ctx: PluginContext) {
 	const checkedImages = new Map<string, ReadonlySet<string>>();
 	// Set even without page types: a dev server keeps `ctx.meta` from build to build.
 	ctx.meta.set('svartz:checkedImages', checkedImages);
+	// Asked of the types, not the pages: see `core:index`.
+	const givesCategories = (field: FieldDefinition): boolean => field.category !== undefined || (field.kind.fields?.(field.settings) ?? []).some(givesCategories);
+	ctx.meta.set('svartz:categoryTitles', [...types.values()].some(({ fields }) => fields.some(givesCategories)));
 	const typedNotes = new Map<string, PageType>();
 	ctx.meta.set(TYPED_NOTES, typedNotes);
 	// `type:` may mean anything to a vault that defines no page types.
@@ -88,12 +92,13 @@ function fileIntoCategories(ctx: PluginContext) {
 	for (const file of ctx.files) {
 		const type = typedNotes.get(file.path);
 		if (!type) continue;
-		file.categories = pageCategories(type, file.frontmatter ?? {}, ({ raw }) => {
+		const categories = pageCategories(type, file.frontmatter ?? {}, ({ raw }) => {
 			const href = file.linkTargets?.[raw];
 			const slug = href?.slice((mountPath ?? '').length).replace(/^\/|\/$/g, '');
 			const title = slug === undefined ? undefined : publicNotes.get(slug || 'index')?.frontmatter?.[keys.titleField];
 			return typeof title === 'string' && title ? title : undefined;
 		});
+		file.categories = [...(file.categories ?? []), ...categories];
 	}
 }
 

@@ -244,3 +244,22 @@ it("reads a category's title typed as a tag as that category, punctuation and al
 	const { index } = await build([type, note('A.md', 'type: guide\nlevel: Beginner’s'), note('B.md', 'tags: ["#Beginner’s guides", c++]'), note('C.md', 'type: guide\nlevel: C')]);
 	expect(index.tags.map(({ slug, noteCount }) => [slug, noteCount])).toEqual([['beginner-s-guides', 2], ['c-guides', 1], ['c++', 1]]);
 });
+
+it("keeps a hand-written category at one address when another page's field changes", async () => {
+	const pages = (status: string) => [artworkType(), note('Tide.md', `type: artwork\nstatus: ${status}`), note('Essay.md', 'tags: [Griefed artworks, c++]')];
+	const essay = async (status: string) => (await build(pages(status))).index.entries.find(({ slug }) => slug === 'essay')!.tags;
+	expect(await essay('griefed')).toEqual(['griefed-artworks', 'c++']);
+	vi.restoreAllMocks();
+	expect(await essay('in progress')).toEqual(['griefed-artworks', 'c++']);
+	vi.restoreAllMocks();
+	const { index } = await build(pages('in progress'));
+	expect(index.tags.find(({ slug }) => slug === 'griefed-artworks')).toMatchObject({ title: 'Griefed artworks', noteCount: 1 });
+	vi.restoreAllMocks();
+	// A vault whose types give no categories keeps the tag pages it has.
+	expect((await build([placeType(), note('Essay.md', 'tags: [Old maps]')])).index.tags.map(({ slug }) => slug)).toEqual(['old maps']);
+});
+
+it('adds to the categories another plugin gave a page', async () => {
+	const { index } = await build([artworkType(), { ...note('Tide.md', 'type: artwork\nstatus: griefed'), categories: ['Featured'] }]);
+	expect(index.tags.map(({ slug }) => slug)).toEqual(['featured', 'griefed-artworks']);
+});

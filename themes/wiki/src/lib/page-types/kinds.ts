@@ -47,8 +47,8 @@ export interface FieldKind<Value = unknown, Settings = unknown> {
 	attachment?(value: Value): string | undefined;
 	/** For a kind that holds records: the fields each record has. */
 	fields?(settings: Settings): readonly FieldDefinition[];
-	/** For a kind that holds records: the fields each one sets. Their links, files and mistakes count as the page's. */
-	records?(value: Value): readonly (readonly FieldValue[])[];
+	/** For a kind that holds records: each one. Their links, files and mistakes count as the page's. */
+	records?(value: Value): readonly FieldRecord[];
 }
 
 const ok = <Value>(value: Value): Parsed<Value> => ({ ok: true, value });
@@ -264,8 +264,16 @@ export interface RecordSettings {
 	read(record: Properties): readonly FieldValue[];
 }
 
+/** One entry of a `records` field. */
+export interface FieldRecord {
+	/** Its place in the list as written, from 1. */
+	readonly position: number;
+	/** The fields it sets, or a single value without a label for an entry that is no record. */
+	readonly values: readonly FieldValue[];
+}
+
 /** A repeated group: a list of small records, each with typed fields of its own. */
-const records: FieldKind<readonly (readonly FieldValue[])[], RecordSettings> = {
+const records: FieldKind<readonly FieldRecord[], RecordSettings> = {
 	name: 'records',
 	settings: ({ fields }, { inherited, readFields }) =>
 		isRecord(fields) && !isEmpty(fields)
@@ -273,9 +281,10 @@ const records: FieldKind<readonly (readonly FieldValue[])[], RecordSettings> = {
 			: { ok: false, problem: 'records need `fields`, such as { date: { kind: date } }' },
 	describe: () => 'A list of records, each with:',
 	parse(raw, { read }) {
-		const items = [raw].flat().filter((item) => !isEmpty(item));
-		const wrong = items.find((item) => !isRecord(item));
-		return wrong === undefined ? ok(items.filter(isRecord).map(read)) : expected('a list of records, each with its own fields', wrong);
+		if (!Array.isArray(raw) && !isRecord(raw)) return expected('a list of records, each with its own fields', raw);
+		const notRecord = (item: unknown): FieldValue => ({ name: '', label: '', result: expected('a record with its own fields', item), text: plainText(item) });
+		const entries = [raw].flat().map((item: unknown, index) => ({ position: index + 1, item }));
+		return ok(entries.filter(({ item }) => !isEmpty(item)).map(({ position, item }) => ({ position, values: isRecord(item) ? read(item) : [notRecord(item)] })));
 	},
 	fields: ({ fields }) => fields,
 	records: (value) => value

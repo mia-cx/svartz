@@ -147,16 +147,23 @@ export const indexContent = definePlugin(() => ({
       const tagCounts = new Map<string, number>();
       // How public notes' categories read, by tag. One only protected notes have stays out of the public index.
       const categoryTitles = new Map<string, string>();
-      // The same titles as an author may type them among a note's tags.
-      const typedCategories = new Map<string, string>();
-      const readTag = (tag: string) => tag.trim().replace(/^#/, "").toLowerCase();
       for (const file of ctx.files) {
         for (const title of file.protection ? [] : file.categories ?? []) {
           const tag = tagFromTitle(title);
           if (tag && !categoryTitles.has(tag)) categoryTitles.set(tag, title);
-          if (tag) typedCategories.set(readTag(title), tag);
         }
       }
+      // Whether authors write categories by their titles too, as a plugin decides from the vault's configuration. It
+      // can't depend on which categories notes are in now, or editing one note would move another's tag page.
+      const readsTitles = ctx.meta.get("svartz:categoryTitles") === true;
+      const readTag = (authored: string, isPublic: boolean): string => {
+        const tag = authored.trim().replace(/^#/, "");
+        // A tag has no spaces, so this is a title. Others keep their spelling: `c++` and `c#` are two tags.
+        if (!readsTitles || !/\s/.test(tag)) return tag.toLowerCase();
+        const slug = tagFromTitle(tag);
+        if (isPublic && !categoryTitles.has(slug)) categoryTitles.set(slug, tag);
+        return slug;
+      };
       const folderMembers = new Map<string, string[]>();
       const folderNotes = new Map<string, { slug: string; rank: number; title?: string }>();
       const noteRouteSet = new Set<string>();
@@ -192,9 +199,8 @@ export const indexContent = definePlugin(() => ({
         const tags = [...new Set([
           ...(Array.isArray(frontmatter[fm.tagsField]) ? frontmatter[fm.tagsField] as unknown[] : [])
             .filter((tag): tag is string => typeof tag === "string")
-            .map(readTag)
-            .filter(Boolean)
-            .map((tag) => typedCategories.get(tag) ?? tag),
+            .map((tag) => readTag(tag, !file.protection))
+            .filter(Boolean),
           ...(file.inlineTags ?? []),
           ...(file.categories ?? []).map(tagFromTitle).filter(Boolean),
         ])];

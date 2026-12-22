@@ -173,7 +173,8 @@ const RECORDS = entry('types/Artwork.md', 'Artwork', {
 it('groups records, each field shown by its own kind', async () => {
 	const restorations = [
 		{ date: new Date('2026-08-01'), by: '[[Osu]]', state: 'whole' },
-		{ by: 'Osu', date: '2026-09-02' }
+		{ by: 'Osu', date: '2026-09-02' },
+		'twice in 2027'
 	];
 	show(entry('art/Tide.md', 'Tide', { type: 'artwork', restorations }, [{ raw: '[[Osu]]', href: '/alliances/osu/' }]), { type: RECORDS });
 	const infobox = page.getByRole('complementary', { name: 'Summary of Tide' });
@@ -181,8 +182,10 @@ it('groups records, each field shown by its own kind', async () => {
 	const groups = [...document.querySelectorAll('.infobox li')].map((item) => [...item.querySelectorAll('dt, dd')].map((element) => element.textContent!.trim()));
 	expect(groups).toEqual([
 		['Date', 'Aug 1, 2026', 'By', 'Osu', 'State', 'whole'],
-		['Date', 'Sep 2, 2026', 'By', 'Osu']
+		['Date', 'Sep 2, 2026', 'By', 'Osu'],
+		[]
 	]);
+	expect(document.querySelector('.infobox li:last-child')?.textContent?.trim()).toBe('twice in 2027');
 	expect(document.querySelector('.infobox li .sv-badge')?.textContent).toBe('whole');
 	expect(document.querySelectorAll('.infobox a')).toHaveLength(1);
 });

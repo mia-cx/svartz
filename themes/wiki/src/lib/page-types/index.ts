@@ -4,6 +4,7 @@ export {
 	type ChoiceSettings,
 	type FieldKind,
 	type FieldKinds,
+	type FieldRecord,
 	type LinkSettings,
 	type PageLink,
 	type Parsed,

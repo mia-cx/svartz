@@ -116,7 +116,7 @@ upgrades:
     cost: 9
 ```
 
-Links in a record count as links from the page. A warning names the entry and the field, such as `entry 2: "cost"`.
+Links in a record count as links from the page. A warning names the entry and the field, such as `entry 2: "cost"`, and the other entries still show.
 
 ### Categories from fields
 
@@ -128,7 +128,7 @@ fields:
   rarity: { kind: choice, options: [common, rare], category: "{value} items" }
 ```
 
-A page with `rarity: rare` joins "Rare items". The category is the tag `rare-items`, so a page with `tags: [rare-items]` or `tags: [Rare items]` is on the same category page. In a `link` or `links` field, `{value}` is the title of each page it links to. A `records` field takes a `category` without `{value}`; the fields in it can use either.
+A page with `rarity: rare` joins "Rare items". The category is the tag `rare-items`, so a page with `tags: [rare-items]` or `tags: [Rare items]` is on the same category page. In a wiki whose page types give categories, every tag with a space in it is read as a title like this. A tag without spaces keeps its spelling, so `c++` and `c#` stay apart. In a `link` or `links` field, `{value}` is the title of each page it links to. A `records` field takes a `category` without `{value}`; the fields in it can use either.
 
 ### Extending a page type
 

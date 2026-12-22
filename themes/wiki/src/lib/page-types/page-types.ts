@@ -296,12 +296,12 @@ export const readFields = (type: PageType, properties: Properties): FieldValue[]
 	)
 ];
 
-/** The records a field holds, each as the fields it sets. */
+/** The records a field holds. */
 const recordsOf = ({ definition, result }: FieldValue) => (definition && result.ok ? (definition.kind.records?.(result.value) ?? []) : []);
 
 /** `values`, each followed by the values in its records: everything a page links to, names or is filed by. */
 export const withRecords = (values: readonly FieldValue[]): FieldValue[] =>
-	values.flatMap((value) => [value, ...withRecords(recordsOf(value).flat())]);
+	values.flatMap((value) => [value, ...recordsOf(value).flatMap(({ values }) => withRecords(values))]);
 
 /**
  * The categories a page's fields file it under, by title: `status: griefed` with `{value} artworks` gives "Griefed
@@ -341,10 +341,15 @@ function mistakes(fields: readonly FieldDefinition[], values: readonly FieldValu
 		const { name: field, definition, result } = value;
 		if (!result.ok) return [{ field, message: result.problem }];
 		const inRecords = definition?.kind.fields?.(definition.settings) ?? [];
-		return recordsOf(value).flatMap((record, index) =>
-			mistakes(inRecords, record).map((mistake) => ({ field, message: `has a mistake in entry ${index + 1}: "${mistake.field}" ${mistake.message}` }))
+		return recordsOf(value).flatMap(({ position, values }) =>
+			mistakes(inRecords, values).map((mistake) => ({
+				field,
+				message: `has a mistake in entry ${position}: ${mistake.field && `"${mistake.field}" `}${mistake.message}`
+			}))
 		);
 	});
+	// An entry that is no record is wrong as a whole.
+	if (values.some(({ name }) => name === '')) return unreadable;
 	const blank = fields.filter(({ name, required }) => required && !values.some((value) => value.name === name));
 	return [...unreadable, ...blank.map(({ name }) => ({ field: name, message: 'is required, but left blank' }))];
 }

@@ -270,7 +270,7 @@ describe('records', () => {
 	it('reads each field with its own kind, and skips entries left blank', () => {
 		const [value] = readFields(conflict, { belligerents: [{ alliances: ['[[Osu]]'], side: 'North', joined: new Date('2026-08-01') }, { side: '', alliances: null }] });
 		const records = value!.definition!.kind.records!((value!.result as { value: unknown }).value);
-		expect(records.map((record) => record.map(({ label, result }) => [label, result]))).toEqual([
+		expect(records.map(({ values }) => values.map(({ label, result }) => [label, result]))).toEqual([
 			[
 				['Side', { ok: true, value: 'North' }],
 				['Alliances', { ok: true, value: [{ raw: '[[Osu]]', target: 'Osu', label: undefined }] }],
@@ -286,7 +286,17 @@ describe('records', () => {
 			'belligerents has a mistake in entry 2: "constructor" isn\'t a field of these records',
 			'belligerents has a mistake in entry 3: "side" is required, but left blank'
 		]);
-		expect(problems(['North'])).toEqual(['belligerents expected a list of records, each with its own fields, got "North"']);
+		expect(problems('North')).toEqual(['belligerents expected a list of records, each with its own fields, got "North"']);
+	});
+
+	it('loses only the entry that is no record, and counts blank ones in its position', () => {
+		const belligerents = [null, { side: 'North', alliances: '[[Osu]]' }, 'South'];
+		expect(problems(belligerents)).toEqual(['belligerents has a mistake in entry 3: expected a record with its own fields, got "South"']);
+		expect(withRecords(readFields(conflict, { belligerents })).map(({ name, result, text }) => [name, result.ok, text]).slice(1)).toEqual([
+			['side', true, 'North'],
+			['alliances', true, '[[Osu]]'],
+			['', false, 'South']
+		]);
 	});
 
 	it('names the field of a mistake in their definition, and holds no records of their own', () => {
