@@ -24,13 +24,14 @@ const DIST_NOT_FOUND_PATH = resolve(DIST_ROOT, "404.html");
 const DIST_SITEMAP_PATH = resolve(DIST_ROOT, "sitemap.xml");
 
 /** Runs `command` in the repository root, answering what it printed. */
+/** Runs a command at the repository's root and gives all it printed. */
 async function run(command: string, args: string[]) {
-  const { stdout } = await execFileAsync(command, args, {
+  const { stdout, stderr } = await execFileAsync(command, args, {
     cwd: ROOT,
     env: process.env,
     maxBuffer: 20 * 1024 * 1024,
   });
-  return stdout;
+  return stdout + stderr;
 }
 
 /** The `@graph` of a built page's one JSON-LD script. */
@@ -411,11 +412,10 @@ describe("svartz CLI", () => {
       await writeFile(resolve(vault, "index.md"), "# Home\n");
       await writeFile(resolve(vault, "Taken.md"), "---\nslug: setup\n---\nFirst.\n");
       await writeFile(resolve(vault, "Wrong.md"), "---\nslug: setup\nimage: missing.png\n---\n[Gone](/gone/page/) [Broken](http://localhost:port/) ![](/none.png)\n\nStill here.\n");
-      const { stdout, stderr } = await buildFixture({ path: vault, site: { title: "Wiki", url: "https://example.test" } });
+      const log = await buildFixture({ path: vault, site: { title: "Wiki", url: "https://example.test" } });
 
       expect(await readFile(resolve(DIST_ROOT, "wrong/index.html"), "utf8")).toContain("Still here.");
       expect(await readFile(resolve(DIST_ROOT, "setup/index.html"), "utf8")).toContain("First.");
-      const log = stdout + stderr;
       expect(log).toContain("[svartz] /wrong/ links to /gone/page/, which this site doesn't have");
       expect(log).toContain("http://localhost:port/");
       expect(log).toContain('[svartz:images] Wrong.md: `image` names "missing.png"');
