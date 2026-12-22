@@ -7,7 +7,7 @@
 import type { BrowserScriptContext } from "@svartz/core";
 import type { BrowserOptions } from "./api";
 import { readDraft } from "./draft";
-import type { EditorTarget } from "./editor";
+import type { EditorForms, EditorTarget } from "./editor";
 
 // Lucide "pencil" and "file-plus", as the theme's other actions draw their icons.
 const PENCIL_ICON =
@@ -23,6 +23,21 @@ function editablePage(path: string, pages: readonly string[]): string | undefine
     return pages.includes(decoded) ? decoded : undefined;
   } catch {
     // A malformed escape names no note.
+    return undefined;
+  }
+}
+
+/**
+ * The forms the site's theme has for its page types, with what the editor does with them outside the form. Without
+ * types, or when they can't load, the editor works on frontmatter as properties.
+ */
+async function loadForms(pageForms: BrowserScriptContext["pageForms"]): Promise<EditorForms | undefined> {
+  if (!pageForms) return undefined;
+  try {
+    const [forms, tools] = await Promise.all([pageForms(), import("./page-form")]);
+    return forms.types.length ? { forms, ...tools } : undefined;
+  } catch (cause) {
+    console.error("[submissions] couldn't load the site's page types", cause);
     return undefined;
   }
 }
@@ -48,7 +63,7 @@ export function mount(pathname: string, options: BrowserOptions, context: Browse
       // The open panel covers its button, so only the wait for the editor can take a second press.
       if (loading) return;
       loading = true;
-      const { openEditor } = await import("./editor").finally(() => (loading = false));
+      const [{ openEditor }, forms] = await Promise.all([import("./editor"), loadForms(context.pageForms)]).finally(() => (loading = false));
       // The page may have gone while the editor loaded; its panel would outlive the cleanup below.
       if (unmounted) return;
       close = openEditor({
@@ -56,6 +71,7 @@ export function mount(pathname: string, options: BrowserOptions, context: Browse
         endpoint,
         base: context.base,
         mountContent: context.mountContent,
+        forms,
         pathname,
         opener: button,
         turnstileSiteKey: followUp ? undefined : options.turnstileSiteKey,

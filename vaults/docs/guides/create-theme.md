@@ -30,6 +30,8 @@ A renderer reads frontmatter in `detect`. Return `undefined` for a note it does 
 
 Give the extension a `structuredData` function to describe its notes to search engines, such as a recipe page as a `Recipe`. See [[writing/structured-data#In your own theme|Structured data]].
 
+If your pages have typed frontmatter, give the extension `pageForms`. It answers with each type's fields as [[reference/api/core/PageForms|PageForms]], and the [[plugins/submissions#Page types|on-site editor]] shows them as a form. Import what it needs inside the function, so only the editor loads it.
+
 For broader changes, replace a region or the frame. Use the shell's explorer, drawer, contents, and page navigation instead of recalculating them. Keep `PageActions` in a replaced page head and `SiteActions` in the navigation so plugin actions still appear. See the [[reference/theme-contract|theme contract]] for slots and the [[themes/choosing-and-composing|composition rules]].
 
 ## Manifest

@@ -15,7 +15,7 @@ Set `contractVersion` to the plugin contract your release was written for, as a 
 | `reads` | Build input paths, relative to the vault or absolute, included in Git version cache checks. |
 | `server` | `{ module, options?, eager?, pages? }` for [[plugins/server-plugins\|server plugins]]. |
 | `permissions` | Declarations collected by [[plugins/auth\|auth]]: `slug`, `name`, `description`, optional `defaults` and `administrative`. |
-| `fieldKinds` | `{ kind, component }` file paths, each [[guides/add-field-kind\|a kind of field]] for the wiki theme's page types. |
+| `fieldKinds` | `{ kind, component, input? }` file paths, each [[guides/add-field-kind\|a kind of field]] for the wiki theme's page types. |
 
 Permission slugs are `<plugin>:<feature>:<action>`, with `read`, `write`, or `delete` as the action. Defaults map `guest` and `signed-in` to `allow` or `deny`. Administrative permissions cannot come from ownership. A declaration does not enforce access; the handler checks it via `can()`.
 

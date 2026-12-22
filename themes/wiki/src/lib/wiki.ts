@@ -142,6 +142,9 @@ function siteIndex({ entries, themeConfig, metadataFields, fieldKinds }: Rendere
 	return index;
 }
 
+/** The page types a site defines, for {@link RendererSite}'s readers and an editor's forms. */
+export const siteTypes = (site: RendererSite): PageTypes => siteIndex(site).types;
+
 /** The note's part in the page types and notices its site defines. */
 export function pageRole(page: PageSource, site: RendererSite | undefined): PageRole {
 	if (!site) return {};

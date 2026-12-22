@@ -11,12 +11,17 @@ export interface FieldKindSource extends FieldKindFiles {
 /** The field kinds the vault's plugins register, in plugin order. */
 export function fieldKindSources(plugins: readonly NormalizedSvartzPlugin[]): FieldKindSource[] {
   return plugins.flatMap(({ id: plugin, fieldKinds = [] }) => fieldKinds.map((files) => {
-    const absolute = (part: keyof FieldKindFiles) => {
-      const file = files[part].startsWith("file:") ? fileURLToPath(files[part]) : files[part];
+    const absolute = (part: keyof FieldKindFiles, given: string) => {
+      const file = given.startsWith("file:") ? fileURLToPath(given) : given;
       if (isAbsolute(file)) return file;
       throw new Error(`Plugin "${plugin}" has a field kind whose ${part} is "${file}"; use an absolute path or a file: URL, such as new URL("${file}", import.meta.url).href.`);
     };
-    return { plugin, kind: absolute("kind"), component: absolute("component") };
+    return {
+      plugin,
+      kind: absolute("kind", files.kind),
+      component: absolute("component", files.component),
+      ...(files.input === undefined ? {} : { input: absolute("input", files.input) }),
+    };
   }));
 }
 
@@ -46,13 +51,14 @@ export async function loadFieldKinds(sources: readonly FieldKindSource[], root: 
   return { kinds: loaded.map(({ plugin, kind }) => ({ plugin, kind })), files: [...new Set(loaded.flatMap(({ files }) => files))] };
 }
 
-/** Source lines that import each kind with its component, as `fieldKinds`. */
+/** Source lines that import each kind with its component, as `fieldKinds`. Its input waits for an editor to ask. */
 export function fieldKindsSource(sources: readonly FieldKindSource[]): string {
   return [
     ...sources.flatMap(({ kind, component }, index) => [
       `import fieldKind${index} from ${JSON.stringify(kind)};`,
       `import FieldComponent${index} from ${JSON.stringify(component)};`,
     ]),
-    `const fieldKinds = [${sources.map(({ plugin }, index) => `{ plugin: ${JSON.stringify(plugin)}, kind: fieldKind${index}, component: FieldComponent${index} }`).join(", ")}];`,
+    `const fieldKinds = [${sources.map(({ plugin, input }, index) =>
+      `{ plugin: ${JSON.stringify(plugin)}, kind: fieldKind${index}, component: FieldComponent${index}${input === undefined ? "" : `, input: () => import(${JSON.stringify(input)})`} }`).join(", ")}];`,
   ].join("\n");
 }

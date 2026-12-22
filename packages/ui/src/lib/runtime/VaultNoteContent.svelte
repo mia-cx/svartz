@@ -42,7 +42,8 @@
 					artifacts,
 					pathname: `${artifacts.deploymentBasePath}${appPathname}`,
 					note: body,
-					contentComponents: vaultPage.contentComponents
+					contentComponents: vaultPage.contentComponents,
+					pageForms: vaultPage.pageForms
 				}
 			: undefined
 	);

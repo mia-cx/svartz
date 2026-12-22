@@ -1,3 +1,4 @@
+import type { PageForms, PageFormsSite } from "../page-forms";
 import type { SvartzPlugin } from "../plugin/types";
 import type { IndexEntry } from "../types";
 import type { VaultView } from "../vault-view";
@@ -173,6 +174,8 @@ interface SvartzTheme {
     nodes: PageStructuredData,
     page: { readonly entry?: IndexEntry; readonly vault: VaultView },
   ) => PageStructuredData;
+  /** What the theme knows about its pages' frontmatter, for an editor to show as a form. Asked only when one opens. */
+  readonly pageForms?: (site: PageFormsSite) => Promise<PageForms>;
   /** Default scalable favicon when no vault source is configured. */
   readonly faviconSvg?: string;
   readonly defaults?: Record<string, unknown>;
