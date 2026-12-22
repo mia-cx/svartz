@@ -32,18 +32,20 @@ export const fileToSlug = (filePath: string): string => {
   return slug;
 };
 
+/** A tag ending in `index` would get the address of the list above it, so it has another. */
+const notAnIndex = (tag: string): string => tag.replace(/(^|\/)index$/, "$1index-category");
+
 /**
  * A category's title as Obsidian spells a tag: `Griefed artworks` → `griefed-artworks`. A slash nests one tag in
- * another. A tag ending in `index` would get the address of the list above it, so a category called that has another.
+ * another.
  */
 export const tagFromTitle = (title: string): string =>
-  title
+  notAnIndex(title
     .toLowerCase()
     .split("/")
     .map((part) => part.replace(/[^-_\p{L}\p{M}\p{N}\p{Extended_Pictographic}]+/gu, "-").replace(/^-+|-+$/g, ""))
     .filter(Boolean)
-    .join("/")
-    .replace(/(^|\/)index$/, "$1index-category");
+    .join("/"));
 
 /**
  * A tag as its address has it: itself in lower case, unless an address can't hold it. Then it follows the rule for file
@@ -52,11 +54,11 @@ export const tagFromTitle = (title: string): string =>
  */
 export const tagAddress = (tag: string): string => {
   const parts = tag.toLowerCase().split("/");
-  if (!/[%?#\\]/.test(tag) && !parts.some((part) => /^\.*$/.test(part.trim()))) return tag.toLowerCase();
-  return parts
+  const fits = !/[%?#\\]/.test(tag) && !parts.some((part) => /^\.*$/.test(part.trim()));
+  const address = fits ? parts : parts
     .map((part) => normalizeSlugSegment(part.trim().replace(/(?<=\p{L})#$/u, "-sharp").replace(/[\\#?]/g, " ").trim()).replace(/^-+|-+$/g, ""))
-    .filter((part) => !/^\.*$/.test(part))
-    .join("/");
+    .filter((part) => !/^\.*$/.test(part));
+  return notAnIndex(address.join("/"));
 };
 
 /** {@link folderNoteRank} of a file that isn't a folder note. */

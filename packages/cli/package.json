@@ -60,6 +60,7 @@
     "commander": "^13.0.0",
     "effect": "^3.22.6",
     "mdsvex": "^0.12.6",
+    "parse5": "^7.3.0",
     "svelte": "^5.58.0"
   },
   "devDependencies": {
