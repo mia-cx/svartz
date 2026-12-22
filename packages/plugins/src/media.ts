@@ -40,7 +40,6 @@ export interface MediaReference {
 const NAME = `([0-9a-f]{64})\\.(${Object.keys(MEDIA_TYPES).join("|")})`;
 const FILE_NAME = new RegExp(`^${NAME}$`);
 const REFERENCE = new RegExp(`^media:(${NAME})(?:#([1-9]\\d{0,4})x([1-9]\\d{0,4}))?$`);
-const REFERENCES = new RegExp(`\\bmedia:(${NAME})(?:#\\d+x\\d+)?(?![\\w.])`, "g");
 
 /** `<sha-256>.<extension>` as a stored file's name, or `undefined` for any other text. */
 export function parseMediaName(name: string): Pick<MediaReference, "name" | "hash" | "extension" | "kind"> | undefined {
@@ -64,10 +63,6 @@ export const mediaReference = ({ name, size }: Pick<MediaReference, "name" | "si
 
 /** Where a vault at `root`, its deployment base and mount path, serves the file `name`. */
 export const mediaUrl = (root: string, name: string): string => `${root}/_svartz/media/${name}/`;
-
-/** `text` with every media reference in it replaced by the URL `url` gives for its file. */
-export const replaceMediaReferences = (text: string, url: (name: string) => string): string =>
-  text.replace(REFERENCES, (_reference, name: string) => url(name));
 
 /** What an image that names `media` becomes: an image that reserves its space, an inline player, or a download link. */
 function mediaElement(image: Element, media: MediaReference, src: string): void {

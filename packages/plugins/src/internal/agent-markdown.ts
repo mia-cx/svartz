@@ -12,8 +12,9 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { visit } from "unist-util-visit";
 import { hiddenCommentSpans, htmlAssetSpans, maskHiddenComments, referenceDefinitionSpans } from "./asset-references";
-import { replaceMediaReferences } from "../media";
+import { parseMediaReference, type MediaReference } from "../media";
 import remarkGfm from "./gfm";
+import { linkDestination } from "./link-spans";
 import { findLinkSpans } from "./parse";
 import { IMAGE_EXTENSIONS, splitEmbedInner } from "./attachments";
 
@@ -50,8 +51,14 @@ const assetUrl = (links: AgentMarkdownLinks, target: string): string | undefined
   return url && `${url}${/[?#].*$/.exec(target)?.[0] ?? ""}`;
 };
 
+/** An image that names an upload: readers of the copy have no player or download link, so only an image stays one. */
+const mediaMarkdown = (media: MediaReference, alt: string | null | undefined, links: AgentMarkdownLinks): string =>
+  media.kind === "image" ? `![${escapeLabel(alt ?? "")}](${links.media(media.name)})` : `[${escapeLabel(alt || media.name)}](${links.media(media.name)})`;
+
 /** A reference definition's destination, rewritten like an inline link's. Undefined keeps it as authored. */
 function definitionUrl(target: string, links: AgentMarkdownLinks): string | undefined {
+  const media = parseMediaReference(target);
+  if (media) return links.media(media.name);
   // External URLs stay as authored, like inline ones; the note resolver's basename fallback would claim them.
   if (/^[a-z][\w+.-]*:/i.test(target) || target.startsWith("//")) return undefined;
   const asset = assetUrl(links, target);
@@ -63,17 +70,39 @@ function definitionUrl(target: string, links: AgentMarkdownLinks): string | unde
 
 function embedReplacements(source: string, links: AgentMarkdownLinks): Replacement[] {
   const replacements: Replacement[] = [];
-  visit(markdownParser.parse(source), (node) => {
+  const tree = markdownParser.parse(source);
+  const definitions = new Map<string, string>();
+  // The first definition of a name counts.
+  visit(tree, "definition", ({ identifier, url }) => void (definitions.has(identifier) || definitions.set(identifier, url)));
+  visit(tree, (node) => {
     const start = node.position?.start.offset;
     if (start === undefined) return;
+    if (node.type === "link") {
+      const media = parseMediaReference(node.url);
+      const destination = media && linkDestination(source, node);
+      if (destination) replacements.push({ ...destination, text: links.media(media.name) });
+      return;
+    }
+    if (node.type === "imageReference") {
+      // An image's definition is rewritten where it stands; anything else becomes a link here.
+      const media = parseMediaReference(definitions.get(node.identifier) ?? "");
+      if (media && media.kind !== "image") replacements.push({ start, end: node.position!.end.offset!, text: mediaMarkdown(media, node.alt, links) });
+      return;
+    }
     if (node.type === "image") {
+      const media = parseMediaReference(node.url);
+      if (media) {
+        replacements.push({ start, end: node.position!.end.offset!, text: mediaMarkdown(media, node.alt, links) });
+        return;
+      }
       const url = assetUrl(links, node.url);
       if (url) replacements.push({ start, end: node.position!.end.offset!, text: `![${escapeLabel(node.alt ?? "")}](${url})` });
       return;
     }
     if (node.type === "html") {
       for (const span of htmlAssetSpans(node.value)) {
-        const url = assetUrl(links, span.target);
+        const media = parseMediaReference(span.target);
+        const url = media ? links.media(media.name) : assetUrl(links, span.target);
         // A tag inside a blockquote or list loses its markers in `value`, so its offsets may not match the source.
         if (!url || source.slice(start + span.start, start + span.end) !== span.target) continue;
         replacements.push({ start: start + span.start, end: start + span.end, text: url });
@@ -154,7 +183,7 @@ export function portableMarkdown(file: ProcessedFile, source: string, links: Age
     body = body.slice(0, start) + text + body.slice(end);
     limit = start;
   }
-  return replaceMediaReferences(tidyOutsideCode(body), links.media);
+  return tidyOutsideCode(body);
 }
 
 /**

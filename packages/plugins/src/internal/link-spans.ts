@@ -4,6 +4,7 @@
  */
 
 import type { RawLink } from "@svartz/core";
+import type { Link } from "mdast";
 import { toString } from "mdast-util-to-string";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -15,27 +16,46 @@ import remarkGfm from "./gfm";
 // The renderer's grammar, GFM tables included, so a backtick in one table cell never pairs with one in the next.
 const markdownParser = unified().use(remarkParse).use(remarkGfm);
 
-/** Replace embeds in prose while preserving parsed inline, fenced, and indented code in build and preview. */
-export function replaceEmbeds(markdown: string, render: (raw: string, inner: string) => string): string {
-  const code: { start: number; end: number }[] = [];
+const CODE: ReadonlySet<string> = new Set(["code", "inlineCode"]);
+const CODE_AND_HTML: ReadonlySet<string> = new Set([...CODE, "html"]);
+
+/** Replace each `![[…]]` that no parsed node of a `kept` type holds. */
+function replaceEmbedsOutside(markdown: string, kept: ReadonlySet<string>, render: (raw: string, inner: string, offset: number) => string): string {
+  const spans: { start: number; end: number }[] = [];
   visit(markdownParser.parse(markdown), (node) => {
-    if (node.type !== "code" && node.type !== "inlineCode") return;
+    if (!kept.has(node.type)) return;
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
-    if (start !== undefined && end !== undefined) code.push({ start, end });
+    if (start !== undefined && end !== undefined) spans.push({ start, end });
   });
   return markdown.replace(/!\[\[([^\]]+)\]\]/g, (raw, inner: string, offset: number) =>
-    code.some(({ start, end }) => offset < end && offset + raw.length > start) ? raw : render(raw, inner),
+    spans.some(({ start, end }) => offset < end && offset + raw.length > start) ? raw : render(raw, inner, offset),
   );
 }
 
-/** Each `![[media:…|label]]` outside code as the Markdown image `![label](media:…)`, which the media step then renders. */
+/** The upload `![[inner]]` embeds and its label, or `undefined` when it embeds a note or an attachment. */
+function mediaEmbed(inner: string) {
+  const [target, label = ""] = splitAlias(inner);
+  const media = parseMediaReference(target.trim());
+  return media && { media, label: label.trim() };
+}
+
+/**
+ * Replace embeds in prose while preserving parsed inline, fenced, and indented code in build and preview. An upload's
+ * embed is {@link mediaEmbeds}' to replace, so one it left is meant as text.
+ */
+export const replaceEmbeds = (markdown: string, render: (raw: string, inner: string) => string): string =>
+  replaceEmbedsOutside(markdown, CODE, (raw, inner) => (mediaEmbed(inner) ? raw : render(raw, inner)));
+
+/**
+ * Each `![[media:…|label]]` in prose as the Markdown image `![label](media:…)`, which the media step then renders.
+ * Code, raw HTML, an executable note's script included, and an embed behind a backslash stay as written.
+ */
 export function mediaEmbeds(markdown: string): string {
   if (!markdown.includes("![[media:")) return markdown;
-  return replaceEmbeds(markdown, (raw, inner) => {
-    const [target, label = ""] = splitAlias(inner);
-    const media = parseMediaReference(target.trim());
-    return media ? `![${label.trim().replace(/[[\\]/g, "\\$&")}](${mediaReference(media)})` : raw;
+  return replaceEmbedsOutside(markdown, CODE_AND_HTML, (raw, inner, offset) => {
+    const embed = isEscaped(markdown, offset) ? undefined : mediaEmbed(inner);
+    return embed ? `![${embed.label.replace(/[[\\]/g, "\\$&")}](${mediaReference(embed.media)})` : raw;
   });
 }
 
@@ -78,6 +98,14 @@ function destinationSpan(markdown: string, from: number): { start: number; end: 
   return { start, end };
 }
 
+/** The span of a parsed inline link's destination in `markdown`; `undefined` for an autolink, which has none of its own. */
+export function linkDestination(markdown: string, link: Link): { start: number; end: number } | undefined {
+  const start = link.position!.start.offset!;
+  if (markdown[start] !== "[") return undefined;
+  // The label's last child ends at its `]`, so `](` follows it.
+  return destinationSpan(markdown, (link.children.at(-1)?.position?.end.offset ?? start + 1) + 2);
+}
+
 function isRoamMarker(markdown: string, start: number, end: number, target: string): boolean {
   if (target === ">" && /^(?:\s|$)/.test(markdown.slice(end))) return true;
   if (markdown.slice(start - 2, start) !== "{{") return false;
@@ -116,12 +144,10 @@ function collectLinkSpans(markdown: string, roamReserved = false): PositionedLin
     if (node.type !== "link") return;
     if (/^[a-z][\w+.-]*:/i.test(node.url) || node.url.startsWith("//")) return SKIP;
     const [target, section] = node.url.split("#");
-    // The label's last child ends at its `]`, so `](` follows it.
-    const labelEnd = node.children.at(-1)?.position?.end.offset ?? start + 1;
     links.push({
       raw: markdown.slice(start, end), target: target ?? "", section: section || undefined,
       label: toString(node), type: "markdown", start, end,
-      destination: destinationSpan(markdown, labelEnd + 2),
+      destination: linkDestination(markdown, node),
     });
     return SKIP;
   });

@@ -3,8 +3,8 @@ import { mediaUrl, parseMediaReference } from '@svartz/plugins/media';
 
 /**
  * The published URL of an attachment named in a note's frontmatter (`cover: hero.jpg`,
- * `image: portrait.svg`), or of an upload (`image: media:<hash>.png`); external URLs pass through. Undefined when the vault didn't
- * publish it. Resolves like the pipeline, which publishes attachments named by
+ * `image: portrait.svg`), or of an upload (`image: media:<hash>.png`); external URLs
+ * pass through. Undefined when the vault didn't publish it. Resolves like the pipeline, which publishes attachments named by
  * top-level `image`, `cover`, and `socialImage`: relative to the note's file, then
  * from the vault root, then by a basename only one attachment has.
  */

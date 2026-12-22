@@ -153,11 +153,13 @@ function mediaWidget(state: EditorState, node: SyntaxNode): MediaWidget | undefi
   let target: string;
   let label = "";
   if (node.name === "Embed") {
-    [target = "", label = ""] = state.sliceDoc(node.from + 3, node.to - 2).split("|", 2);
+    // Inside a table the separator is written `\|`.
+    [target = "", label = ""] = state.sliceDoc(node.from + 3, node.to - 2).split(/\\?\|/, 2);
   } else {
     const url = node.getChild("URL");
     if (!url) return undefined;
-    target = state.sliceDoc(url.from, url.to);
+    // Markdown may write a destination in angle brackets.
+    target = state.sliceDoc(url.from, url.to).replace(/^<(.*)>$/, "$1");
     label = state.sliceDoc(node.from + 2, node.getChildren("LinkMark")[1]?.from);
   }
   const media = parseMediaReference(target.trim());
