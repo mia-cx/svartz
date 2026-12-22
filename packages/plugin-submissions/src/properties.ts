@@ -4,10 +4,18 @@
  *
  * A value shows as text when it is a single scalar, as comma-separated text when it is a list of scalars (written back
  * as the flow or block list it was), and as its YAML otherwise.
+ *
+ * On a site whose theme has page types, the fields of the note's type come first, as a form ({@link FieldForm}), and the
+ * list holds the rest.
  */
 import { Annotation, StateField, type ChangeSpec, type Text } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import { FieldForm } from "./field-form";
+import { encode } from "./frontmatter";
+import { REMOVE_ICON } from "./icons";
 import { frontmatterEnd } from "./live-preview";
+import { showType, writeType } from "./page-form";
+import { siteForms } from "./site-forms";
 
 /** A top-level frontmatter key: plain, or quoted. */
 const KEY = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s#:'"-][^:]*?|-[^\s:][^:]*?)[ \t]*:(?=[ \t]|$)/;
@@ -53,21 +61,8 @@ function decode(raw: string): string | undefined {
   return /^[[{|>&*!]/.test(raw) ? undefined : raw.trimEnd();
 }
 
-/** Text YAML would read as something else when written plain. */
-const UNSAFE_PLAIN = /^$|^[\s\-?:,[\]{}#&*!|>'"%@`]|\s$|: | #|[\n\r]/;
-
 /** Plain scalars YAML reads as a boolean, null, number or date rather than as text. */
 const TYPED_PLAIN = /^(?:true|false|null|~|[-+]?(?:\d[\d_]*(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?|0x[\da-f]+|0o[0-7]+|[-+]?\.inf|\.nan|\d{4}-\d\d?-\d\d?(?:[t\s].*)?)$/i;
-
-/**
- * `text` as a YAML scalar, in the quotes the value had, or plain where that reads back the same. `typed` keeps a value
- * that was a boolean, number or date plain, so `featured: true` stays a boolean; text that would read as one is quoted.
- */
-function encode(text: string, quote: string, flow = false, typed = false): string {
-  if (quote === "'") return `'${text.replaceAll("'", "''")}'`;
-  const quoted = quote === '"' || UNSAFE_PLAIN.test(text) || (flow && /[,[\]{}]/.test(text)) || (!typed && TYPED_PLAIN.test(text));
-  return quoted ? JSON.stringify(text) : text;
-}
 
 /**
  * How the panel edits a value: a scalar as text, a list of scalars as comma-separated text (written back flow or
@@ -111,7 +106,7 @@ function fieldOf(doc: Text, property: Property): Field {
 
 /** What follows `key:` for `value` typed into `field`'s input, with `lineBreak` between lines. */
 function valueSource(field: Field, value: string, lineBreak: string): string {
-  if (field.kind === "text") return value ? ` ${encode(value, field.quote, false, field.typed)}` : "";
+  if (field.kind === "text") return value ? ` ${encode(value, field.quote, { typed: field.typed })}` : "";
   if (field.kind === "yaml") {
     if (!value) return "";
     const lines = value.split(/\r?\n/);
@@ -123,7 +118,7 @@ function valueSource(field: Field, value: string, lineBreak: string): string {
   // An item the list had keeps its source, quotes and type included; items that read the same take theirs in turn.
   const kept = new Map<string, string[]>();
   field.items.forEach((item, index) => kept.set(item, [...(kept.get(item) ?? []), field.raws[index]!]));
-  const source = (item: string, flow: boolean) => kept.get(item)?.shift() ?? encode(item, "", flow, field.typed);
+  const source = (item: string, flow: boolean) => kept.get(item)?.shift() ?? encode(item, "", { flow, typed: field.typed });
   if (field.indent === undefined) return ` [${items.map((item) => source(item, true)).join(", ")}]`;
   return items.map((item) => `${lineBreak}${field.indent}- ${source(item, false)}`).join("");
 }
@@ -133,19 +128,19 @@ const encodeKey = (key: string) => (/^[^\s#:'"\-?,[\]{}&*!|>%@`][^:#]*$/.test(ke
 /** Marks the panel's own edits, which mustn't redraw the panel under the reader's typing. */
 export const fromPanel = Annotation.define<true>();
 
-// Lucide "x".
-const REMOVE_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
-
 let hints = 0;
 
-/** The panel: a disclosure listing the properties, with Add property under them. */
+/** The panel: a disclosure with the page type's form, the other properties, and Add property under them. */
 class Properties {
   readonly element = document.createElement("details");
   readonly #list = document.createElement("div");
   readonly #add = Object.assign(document.createElement("button"), { type: "button", className: "sv-action", textContent: "Add property" });
   readonly #hint = Object.assign(document.createElement("p"), { id: `svartz-submissions-list-hint-${++hints}`, className: "sv-visually-hidden", textContent: "Separate items with commas." });
   #editable: boolean;
+  readonly #form: FieldForm | undefined;
+  /** The note's page type, when the panel offers it. A new page's is picked beside its title. */
+  readonly #type: HTMLSelectElement | undefined;
+  readonly #others = Object.assign(document.createElement("p"), { className: "sv-label", textContent: "Other properties" });
   /** The field last focused, which gets focus back when the editor redraws the panel's place. */
   #focused: HTMLElement | undefined;
 
@@ -154,10 +149,31 @@ class Properties {
     this.element.className = "svartz-submissions-properties";
     this.element.open = true;
     this.#list.className = "svartz-submissions-property-list";
-    this.element.append(Object.assign(document.createElement("summary"), { textContent: "Properties" }), this.#hint, this.#list, this.#add);
+    this.element.append(Object.assign(document.createElement("summary"), { textContent: "Properties" }), this.#hint);
+    const site = view.state.facet(siteForms);
+    if (site) {
+      if (site.picksType) {
+        this.#type = Object.assign(document.createElement("select"), { id: "svartz-submissions-type" });
+        const label = Object.assign(document.createElement("label"), { htmlFor: this.#type.id, textContent: "Page type" });
+        const row = Object.assign(document.createElement("div"), { className: "svartz-submissions-form-field" });
+        row.append(label, this.#type);
+        this.element.append(row);
+        this.#type.addEventListener("change", () => {
+          if (!writeType(view, this.#type!.value)) this.#render();
+          this.#type!.focus();
+        });
+      }
+      this.#form = new FieldForm(view, site, (changes) => this.#write(changes));
+      this.element.append(this.#form.element, this.#others);
+    }
+    this.element.append(this.#list, this.#add);
     this.#add.addEventListener("click", () => this.#addRow());
     this.element.addEventListener("focusin", (event) => (this.#focused = event.target as HTMLElement));
     this.#render();
+  }
+
+  destroy() {
+    this.#form?.destroy();
   }
 
   /** Focus what had it before the editor moved the panel, as it does once a note's first property starts its frontmatter. */
@@ -179,17 +195,46 @@ class Properties {
   #lock(editable: boolean) {
     this.#editable = editable;
     for (const field of this.element.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")) field.readOnly = !editable;
+    for (const picker of this.element.querySelectorAll<HTMLSelectElement | HTMLInputElement>('select, input[type="color"]')) picker.disabled = !editable;
+    this.#form?.lock(!editable);
     for (const button of this.element.querySelectorAll("button")) button.disabled = !editable;
   }
 
-  /** Write `changes` to the frontmatter, as the panel's own edit. */
+  /**
+   * Write `changes` to the frontmatter, as the panel's own edit. The rows count properties from the top, so one the
+   * form added or took out moves them; and a row can give the page another type.
+   */
   #write(changes: ChangeSpec) {
+    const owned = () => this.#properties().filter(({ key }) => this.#form?.names.has(key)).length;
+    const [count, type, fields] = [this.#properties().length, this.#typeSource(), owned()];
     this.view.dispatch({ changes, annotations: fromPanel.of(true), userEvent: "input" });
+    if (!this.#form) return;
+    const inForm = this.#form.element.contains(document.activeElement);
+    if (this.#typeSource() !== type || (!inForm && owned() !== fields)) this.#render();
+    else if (inForm && this.#properties().length !== count) this.#listOthers();
+  }
+
+  #properties = () => readProperties(this.view.state.doc)?.properties ?? [];
+
+  /** The line that gives the page's type. */
+  #typeSource() {
+    const type = this.#properties().find(({ key }) => key === "type");
+    return type && this.view.state.sliceDoc(type.from, type.to);
   }
 
   #render() {
+    const site = this.view.state.facet(siteForms);
+    if (this.#type && site) showType(this.#type, this.view.state.sliceDoc(), site.forms);
+    this.#form?.render();
+    this.#listOthers();
+  }
+
+  /** The properties the form doesn't show, each a row. */
+  #listOthers() {
     const { doc } = this.view.state;
-    this.#list.replaceChildren(...(readProperties(doc)?.properties ?? []).map((property, index) => this.#row(index, property.key, fieldOf(doc, property))));
+    const shown = (key: string) => this.#form !== undefined && (key === "type" || this.#form.names.has(key));
+    this.#list.replaceChildren(...this.#properties().flatMap((property, index) => (shown(property.key) ? [] : [this.#row(index, property.key, fieldOf(doc, property))])));
+    this.#others.hidden = !this.#form || this.#form.element.hidden || !this.#list.hasChildNodes();
     this.#lock(this.#editable);
   }
 
@@ -320,5 +365,6 @@ export function updateProperties(update: ViewUpdate, editable: boolean) {
 
 /** Forget `view`'s panel, as Rich text closes. */
 export function closeProperties(view: EditorView) {
+  panels.get(view)?.destroy();
   panels.delete(view);
 }

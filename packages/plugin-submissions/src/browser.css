@@ -275,7 +275,7 @@
 
 /* The text fields; the mode switch's radios and Live Preview's checkboxes keep their own look. */
 .svartz-submissions textarea,
-.svartz-submissions input[type="text"],
+.svartz-submissions :is(input[type="text"], input[type="number"], input[type="date"]),
 .svartz-submissions select {
 	box-sizing: border-box;
 	inline-size: 100%;
@@ -290,7 +290,7 @@
 }
 
 .svartz-submissions textarea,
-.svartz-submissions input[type="text"],
+.svartz-submissions :is(input[type="text"], input[type="number"], input[type="date"]),
 .svartz-submissions select {
 	/* Host form resets (Tailwind forms) draw their own ring. */
 	appearance: none;
@@ -353,6 +353,11 @@
 	display: grid;
 	grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
 	gap: var(--sv-space-3);
+}
+
+/* With the page's type, on a site that has types. */
+.svartz-submissions-fields:has(> :nth-child(3)) {
+	grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr));
 }
 
 .svartz-submissions-field {
@@ -605,7 +610,7 @@
 		padding-inline: var(--sv-space-4);
 	}
 
-	.svartz-submissions-fields {
+	.svartz-submissions-fields:nth-child(n) {
 		grid-template-columns: minmax(0, 1fr);
 	}
 }
@@ -701,6 +706,199 @@
 	padding-block: var(--sv-space-1);
 }
 
+/* A page type's fields: each label beside its input, in the columns the other properties use. */
+.svartz-submissions-page-form,
+.svartz-submissions-form-section,
+.svartz-submissions-entries,
+.svartz-submissions-entry {
+	display: grid;
+	gap: var(--sv-space-3);
+	min-inline-size: 0;
+}
+
+.svartz-submissions-page-form {
+	--sv-hue: var(--sv-hue-red);
+}
+
+.svartz-submissions-page-form[hidden] {
+	display: none;
+}
+
+.svartz-submissions-properties > .svartz-submissions-form-field,
+.svartz-submissions-page-form {
+	margin-block-end: var(--sv-space-3);
+}
+
+.svartz-submissions-form-section,
+.svartz-submissions-entry {
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+.svartz-submissions-form-section > legend {
+	padding: var(--sv-space-2) 0 var(--sv-space-1);
+}
+
+.svartz-submissions-form-field {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+	align-items: start;
+	column-gap: var(--sv-space-3);
+	color: var(--sv-text);
+}
+
+/* In line with the text of the input beside it. */
+.svartz-submissions-form-field > :is(label, span:first-child) {
+	padding-block: calc(var(--sv-space-1) + var(--sv-rule-width));
+	color: var(--sv-ink);
+	font-weight: 600;
+	line-height: var(--sv-leading);
+	overflow-wrap: anywhere;
+}
+
+.svartz-submissions-form-field > :is(label, span:first-child) span {
+	color: var(--sv-muted);
+	font-weight: 400;
+}
+
+.svartz-submissions-form-field :is(input:not([type="color"]), select) {
+	padding-block: var(--sv-space-1);
+}
+
+.svartz-submissions .svartz-submissions-form-field :is(input, select)[aria-invalid="true"] {
+	border-color: var(--sv-signal);
+}
+
+.svartz-submissions-help {
+	grid-column: 2;
+	color: var(--sv-muted);
+}
+
+.svartz-submissions-help p,
+.svartz-submissions-mistake {
+	margin: var(--sv-space-1) 0 0;
+}
+
+.svartz-submissions-mistake {
+	color: var(--sv-signal);
+}
+
+.svartz-submissions-mistake:empty {
+	display: none;
+}
+
+.svartz-submissions-colour {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: var(--sv-space-2);
+}
+
+.svartz-submissions-colour input[type="color"] {
+	inline-size: 2.75rem;
+	block-size: 100%;
+	padding: 2px;
+	border: var(--sv-rule-width) solid var(--sv-rule);
+	border-radius: var(--sv-radius-m);
+	background: var(--sv-paper);
+	cursor: pointer;
+}
+
+.svartz-submissions-colour [data-empty]::-webkit-color-swatch {
+	visibility: hidden;
+}
+
+.svartz-submissions-colour [data-empty]::-moz-color-swatch {
+	visibility: hidden;
+}
+
+.svartz-submissions-page-form :is(input[type="color"], button):focus-visible,
+.svartz-submissions-properties > button:focus-visible {
+	outline: var(--sv-focus-width) solid var(--sv-accent);
+	outline-offset: var(--sv-focus-offset);
+}
+
+/* The pages a field links to, each with its remove button, over the input that adds one. */
+.svartz-submissions-linked ul[role="list"] {
+	display: grid;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.svartz-submissions-linked li:not([role="option"]) {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	gap: var(--sv-space-2);
+	color: var(--sv-ink);
+	overflow-wrap: anywhere;
+}
+
+.svartz-submissions-linked ul[role="list"]:not(:empty) {
+	margin-block-end: var(--sv-space-1);
+}
+
+/* An entry is a group of its own under the field that holds it. */
+.svartz-submissions-entry {
+	padding: var(--sv-space-3);
+	border: var(--sv-rule-width) solid var(--sv-rule);
+	border-radius: var(--sv-radius-m);
+}
+
+.svartz-submissions-entry > legend {
+	padding-inline: var(--sv-space-1);
+	color: var(--sv-muted);
+}
+
+.svartz-submissions-entry > button {
+	justify-self: start;
+}
+
+.svartz-submissions-entries:not(:empty) {
+	margin-block-end: var(--sv-space-2);
+}
+
+/* The site's pages under the input that names one, drawn as wikilink suggestions are. */
+.svartz-submissions-picker {
+	position: relative;
+}
+
+.svartz-submissions-picker [role="listbox"] {
+	position: absolute;
+	inset-inline: 0;
+	z-index: 2;
+	max-block-size: 16rem;
+	margin: 2px 0 0;
+	padding: 0;
+	border: var(--sv-rule-width) solid var(--sv-rule);
+	border-radius: var(--sv-radius-m);
+	background: var(--sv-paper);
+	box-shadow: var(--sv-shadow);
+	list-style: none;
+	overflow: auto;
+}
+
+.svartz-submissions-picker [role="listbox"][hidden] {
+	display: none;
+}
+
+.svartz-submissions-picker [role="option"] {
+	padding: var(--sv-space-1) var(--sv-space-3);
+	color: var(--sv-text);
+	cursor: pointer;
+}
+
+.svartz-submissions-picker [role="option"]:is([aria-selected="true"], :hover) {
+	background: var(--sv-accent-soft);
+	color: var(--sv-ink);
+}
+
+.svartz-submissions-picker [role="option"] span {
+	margin-inline-start: var(--sv-space-2);
+	color: var(--sv-muted);
+}
+
 /* YAML keeps its indentation readable: long lines scroll rather than wrap. */
 .svartz-submissions-property textarea {
 	overflow-x: auto;
@@ -752,6 +950,20 @@
 	.svartz-submissions-toolbar button {
 		flex: 1 1 1.75rem;
 		inline-size: auto;
+	}
+
+	/* Labels above their inputs, which need the width. */
+	.svartz-submissions-form-field {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.svartz-submissions-help {
+		grid-column: 1;
+	}
+
+	/* A phone zooms into an input whose text is smaller than this. */
+	.svartz-submissions-page-form :is(input, select) {
+		font-size: 1rem;
 	}
 
 	.svartz-submissions-property {
