@@ -1,0 +1,16 @@
+---
+description: Why the root package.json overrides some dependencies, and when each override can go
+globs: package.json,pnpm-lock.yaml
+alwaysApply: false
+---
+
+# Dependency overrides
+
+An override only moves the versions this repository installs. Somebody who installs a published package never gets it, so raise that package's own range instead wherever it has one. Override only a package whose parent pins it and has no release with a fixed version.
+
+| Override | Why | Drop it when |
+| --- | --- | --- |
+| `@tailwindcss/typography>postcss-selector-parser` | Typography pins 6.0.10 in every release, up to 0.5.20 | Typography asks for 6.1.5 or newer |
+| `miniflare@4>undici`, `miniflare@4>ws` | miniflare 4 pins both, and its last release still pins vulnerable ones. Only tests use miniflare 4, with the patch in `patches/` | The tests move to miniflare 5 |
+
+`packages/cli/tests/fixtures/sveltekit-2-host` stays on SvelteKit 2 on purpose: it tests that Svartz works there. `packages/reference` is Quartz's own code, kept to read, and nothing builds or publishes it.
