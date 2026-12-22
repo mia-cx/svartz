@@ -444,6 +444,9 @@ describe('kinds from plugins', () => {
 			// A number that has words is ordered by them, as it's grouped and found.
 			const latitude = { name: 'place', describe: () => 'A latitude', parse: (raw: unknown) => ({ ok: true, value: Number.parseFloat(String(raw)) }), text: (value: number) => (value > 50 ? 'North' : 'South') };
 			expect((await shownBy(latitude, 'sortBy: where')).groups).toEqual([[undefined, ['dam', 'eye', 'fort']]]);
+			// With blank words it stays a number: 1.12 comes before 1.2, which text puts the other way round.
+			const unnamed = { ...latitude, parse: (raw: unknown) => ({ ok: true, value: Number.parseFloat(String(raw)) > 50 ? 1.12 : 1.2 }), text: () => ' ' };
+			expect((await shownBy(unnamed, 'sortBy: where')).groups).toEqual([[undefined, ['dam', 'eye', 'fort']]]);
 			expect((await shownBy(inWords, 'where: { where: "60, 1" }')).groups).toEqual([[undefined, ['dam', 'eye']]]);
 		});
 

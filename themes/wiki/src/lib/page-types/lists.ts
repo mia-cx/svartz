@@ -240,7 +240,8 @@ export function fillList<Page extends ListedPage>(list: PageList, candidates: re
 			if (!definition || !result?.ok) return undefined;
 			const [name] = valueNames(definition.kind, result.value, text, titleOf(page));
 			const [link] = definition.kind.links?.(result.value) ?? [];
-			return { value: link || definition.kind.text || typeof result.value !== 'number' ? name : result.value, name: name!, key: (link && hrefOf(page, link.raw)) ?? name! };
+			const inWords = link || definition.kind.text?.(result.value).trim();
+			return { value: inWords || typeof result.value !== 'number' ? name : result.value, name: name!, key: (link && hrefOf(page, link.raw)) ?? name! };
 		};
 		return [{ page, group: valueOf(groupBy), order: valueOf(sortBy) }];
 	});
