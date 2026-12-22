@@ -124,6 +124,13 @@ export interface InfoboxRow {
 	readonly kind?: { readonly name: string; readonly value: unknown; readonly settings: unknown };
 }
 
+/** A typed page's field as a line of its infobox. */
+export const infoboxRow = ({ label, text, definition, result }: FieldValue): InfoboxRow => ({
+	label,
+	text,
+	kind: definition && result.ok ? { name: definition.kind.name, value: result.value, settings: definition.settings } : undefined
+});
+
 /** An infobox ready to render, whichever frontmatter it came from. */
 export interface InfoboxContent {
 	readonly figure?: { readonly src: string; readonly alt: string; readonly caption?: string };
@@ -164,11 +171,7 @@ export function infoboxContent(
 		figure: leadSrc ? { src: leadSrc, alt: page.title } : undefined,
 		sections: bySection(rows, sectionOf).map(({ heading, items }) => ({
 			heading,
-			rows: items.map(({ label, text, definition, result }) => ({
-				label,
-				text,
-				kind: definition && result.ok ? { name: definition.kind.name, value: result.value, settings: definition.settings } : undefined
-			}))
+			rows: items.map(infoboxRow)
 		}))
 	};
 }
@@ -179,6 +182,10 @@ export function wikiRoutes(themeConfig?: Properties) {
 	const prefix = (key: string) => (typeof routes[key] === 'string' ? routes[key] : key);
 	return { tags: prefix('tags'), folders: prefix('folders'), feed: prefix('feed') };
 }
+
+/** How a tag reads as a category: by its title when a page type's field made it, such as "Griefed artworks". */
+export const categoryTitle = (vault: { readonly tags: readonly { readonly slug: string; readonly title: string }[] }, tag: string) =>
+	vault.tags.find(({ slug }) => slug === tag)?.title ?? tag;
 
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 

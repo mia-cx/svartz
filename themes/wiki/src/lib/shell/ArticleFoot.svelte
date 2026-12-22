@@ -2,7 +2,7 @@
 <script lang="ts">
 	import type { RegionProps } from '@svartz/theme-minimal/runtime';
 	import { formatDate, isoDate, noteDate, tagHrefFor } from '@svartz/ui';
-	import { wikiRoutes } from '../wiki.js';
+	import { categoryTitle, wikiRoutes } from '../wiki.js';
 
 	let { shell }: RegionProps = $props();
 
@@ -19,7 +19,7 @@
 			<div class="categories">
 				<span><a class="categories-label" href={categoriesHref}>Categories</a>:</span>
 				<ul>
-					{#each entry.tags as tag (tag)}<li><a href={tagHref(tag)}>{tag}</a></li>{/each}
+					{#each entry.tags as tag (tag)}<li><a href={tagHref(tag)}>{categoryTitle(shell.vault, tag)}</a></li>{/each}
 				</ul>
 			</div>
 		{/if}

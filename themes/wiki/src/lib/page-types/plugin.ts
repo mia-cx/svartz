@@ -1,6 +1,17 @@
-/** The build's side of page types: warnings for what is wrong, and backlinks from link fields. */
+/** The build's side of page types: warnings for what is wrong, backlinks from link fields, and categories. */
 import { attachmentPath, type PluginContext, type ProcessedFile, type RawLink, type SvartzPlugin } from '@svartz/core';
-import { definedBy, pageProblems, pageTypeOf, readFields, readPageTypes, typesFolder, type PageSource, type Problem } from './page-types.js';
+import {
+	definedBy,
+	pageCategories,
+	pageProblems,
+	pageTypeOf,
+	readFields,
+	readPageTypes,
+	typesFolder,
+	withRecords,
+	type PageSource,
+	type Problem
+} from './page-types.js';
 
 const NOTE = /\.(?:md|mdx|svx)$/i;
 
@@ -16,7 +27,9 @@ function run(ctx: PluginContext) {
 		folder: typesFolder(ctx.config.theme),
 		metadataFields: Object.values(metadataKeys)
 	});
-	problems.forEach(warn);
+	problems.filter(({ fatal }) => !fatal).forEach(warn);
+	const fatal = problems.filter((problem) => problem.fatal);
+	if (fatal.length > 0) throw new Error(fatal.map(({ path, message }) => `${path} ${message}`).join('\n'));
 	// A page type decides what its fields hold, so one the preview can't use doesn't fail the build: its kind has
 	// refused it with a warning, or it was never meant as a file, such as a book's `cover: soft`.
 	const checkedImages = new Map<string, ReadonlySet<string>>();
@@ -42,7 +55,7 @@ function run(ctx: PluginContext) {
 		checkedImages.set(file.path, new Set(type.fields.map(({ name }) => name)));
 
 		const links = new Map<string, RawLink>((file.rawLinks ?? []).map((link) => [link.raw, link]));
-		for (const { name, definition, result } of readFields(type, page.properties)) {
+		for (const { name, definition, result } of withRecords(readFields(type, page.properties))) {
 			if (!definition || !result.ok) continue;
 			for (const link of definition.kind.links?.(result.value) ?? []) {
 				if (!links.has(link.raw)) links.set(link.raw, { ...link, type: 'wikilink' });
@@ -53,6 +66,7 @@ function run(ctx: PluginContext) {
 			}
 		}
 		file.rawLinks = [...links.values()];
+		file.categories = pageCategories(type, page.properties);
 	}
 }
 

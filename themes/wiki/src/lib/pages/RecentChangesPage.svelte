@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { formatDate, tagHrefFor, type ThemePageProps } from '@svartz/ui';
 	import PageTitle from '../components/PageTitle.svelte';
-	import { byDay } from '../wiki.js';
+	import { byDay, categoryTitle } from '../wiki.js';
 
 	let { vault }: ThemePageProps = $props();
 
@@ -18,7 +18,7 @@
 				<li>
 					<a href={note.href} data-sv-internal>{note.title}</a>
 					{#if note.description}<span class="description">{note.description}</span>{/if}
-					{#each note.tags as tag (tag)}<a class="sv-tag" href={tagHref(tag)}>{tag}</a>{/each}
+					{#each note.tags as tag (tag)}<a class="sv-tag" href={tagHref(tag)}>{categoryTitle(vault, tag)}</a>{/each}
 				</li>
 			{/each}
 		</ul>

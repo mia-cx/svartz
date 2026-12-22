@@ -52,7 +52,7 @@ async function build(files: ProcessedFile[], { theme = {}, frontmatter = {}, pas
 	await runStages(plugins, ctx, ['parseFrontmatter', 'filterUnpublished', 'allocateRoutes', 'resolveLinks', 'indexContent']);
 	// Of the emitters, only this one reads a page's image; the others write to disk.
 	await runStages(plugins.filter((plugin) => 'id' in plugin && plugin.id === 'core:emit-images'), ctx, ['emitArtifacts']);
-	return { index: ctx.index!, warnings: warn.mock.calls.map(([message]) => String(message)) };
+	return { ctx, index: ctx.index!, warnings: warn.mock.calls.map(([message]) => String(message)) };
 }
 
 afterEach(() => {
@@ -153,4 +153,65 @@ it('reads types from the folder `theme.typesFolder` names, and leaves `type` alo
 	vi.restoreAllMocks();
 	const { index, warnings } = await build(pages());
 	expect([index.backlinks.quill, warnings]).toEqual([[], []]);
+});
+
+const artworkType = () =>
+	note(
+		'types/Artwork.md',
+		[
+			'defines: artwork',
+			'fields:',
+			'  image: { kind: media, required: true }',
+			'  status: { kind: choice, options: [griefed, in progress], category: "{value} artworks" }',
+			'  restorations: { kind: records, fields: { by: { kind: link }, proof: { kind: media } } }'
+		].join('\n')
+	);
+
+it('files a page under the category its field gives, on the page a hand-written tag leads to', async () => {
+	vi.stubEnv('WIKI_STAFF', 'secret');
+	const { index } = await build(
+		[
+			artworkType(),
+			note('Tide.md', 'type: artwork\nstatus: griefed\ntags: [ocean, griefed-artworks]\nimage: https://i.example/t.png'),
+			note('Mural.md', 'type: artwork\nstatus: in progress'),
+			note('Essay.md', 'tags: [Griefed artworks]'),
+			note('Vault.md', 'type: artwork\nstatus: griefed\npassword_group: staff')
+		],
+		{ passwordGroups: { staff: { env: 'WIKI_STAFF' } }, meta: { 'svartz:protectionReady': true } }
+	);
+	expect(index.entries.filter(({ tags }) => tags.length > 0).map(({ slug, tags }) => [slug, tags])).toEqual([
+		['essay', ['griefed-artworks']],
+		['mural', ['in-progress-artworks']],
+		['tide', ['ocean', 'griefed-artworks']]
+	]);
+	expect(index.tags).toEqual([
+		{ slug: 'griefed-artworks', title: 'Griefed artworks', noteCount: 2, href: '/tags/griefed-artworks/' },
+		{ slug: 'in-progress-artworks', title: 'In progress artworks', noteCount: 1, href: '/tags/in-progress-artworks/' },
+		{ slug: 'ocean', title: 'ocean', noteCount: 1, href: '/tags/ocean/' }
+	]);
+	// Authored frontmatter is published as written.
+	expect(index.entries.find(({ slug }) => slug === 'mural')!.properties.tags).toBeUndefined();
+});
+
+it("keeps a protected page's category out of the public index, and with the page", async () => {
+	vi.stubEnv('WIKI_STAFF', 'secret');
+	const meta = { 'svartz:protectionReady': true };
+	const { index, ctx } = await build([artworkType(), note('Vault.md', 'type: artwork\nstatus: griefed\npassword_group: staff')], { passwordGroups: { staff: { env: 'WIKI_STAFF' } }, meta });
+	expect(index.tags).toEqual([]);
+	const sealed = ctx.meta.get('svartz:protectedEntries') as Map<string, { tags: string[] }[]>;
+	expect(sealed.get('staff')!.map(({ tags }) => tags)).toEqual([['griefed-artworks']]);
+});
+
+it("counts a record's links as backlinks and checks its files, and builds when a required field is blank", async () => {
+	const { index, warnings } = await build([artworkType(), note('Tide.md', 'type: artwork\nrestorations:\n  - { by: "[[Osu]]", proof: gone.png }'), note('Osu.md', '')]);
+	expect(index.backlinks.osu).toEqual(['tide']);
+	expect(warnings).toEqual([
+		'[svartz:theme-wiki] Tide.md: field "image" is required, but left blank',
+		expect.stringMatching(/Tide\.md: field "proof" names the file "gone\.png"/)
+	]);
+});
+
+it('fails on page types that extend each other in a circle, and names them', async () => {
+	const files = [note('types/Raid.md', 'defines: raid\nextends: conflict'), note('types/Conflict.md', 'defines: conflict\nextends: raid')];
+	await expect(build(files)).rejects.toMatchObject({ errors: [{ message: expect.stringContaining('conflict → raid → conflict') }] });
 });

@@ -2,7 +2,7 @@
 <script lang="ts">
 	import type { IndexEntry, VaultView } from '@svartz/core';
 	import type { InfoboxContent } from '../wiki.js';
-	import { fieldRenderers } from './fields/index.js';
+	import InfoboxRows from './InfoboxRows.svelte';
 
 	let { infobox, entry, vault }: { infobox: InfoboxContent; entry: IndexEntry; vault: VaultView } = $props();
 </script>
@@ -17,15 +17,7 @@
 	{/if}
 	{#each infobox.sections as section, index (index)}
 		{#if section.heading}<p class="infobox-section sv-label">{section.heading}</p>{/if}
-		<dl>
-			{#each section.rows as { label, text, kind }, index (index)}
-				{@const Value = kind && fieldRenderers[kind.name]}
-				<dt>{label}</dt>
-				<dd>
-					{#if kind && Value}<Value value={kind.value} settings={kind.settings} {label} {entry} {vault} />{:else}{text}{/if}
-				</dd>
-			{/each}
-		</dl>
+		<InfoboxRows rows={section.rows} {entry} {vault} />
 	{/each}
 </aside>
 
@@ -74,33 +66,6 @@
 		border-radius: var(--sv-radius-s);
 		background: var(--sv-sunken);
 		text-align: center;
-	}
-
-	dl {
-		display: grid;
-		grid-template-columns: minmax(5rem, auto) 1fr;
-		gap: var(--sv-space-1) var(--sv-space-3);
-		margin: 0;
-	}
-
-	dt {
-		color: var(--sv-ink);
-		font-weight: 600;
-	}
-
-	dd {
-		min-inline-size: 0;
-		margin: 0;
-		overflow-wrap: anywhere;
-	}
-
-	/* Prose links, since the infobox sits outside the prose. */
-	dd :global(a) {
-		color: var(--sv-ink);
-		text-decoration-line: underline;
-		text-decoration-color: var(--sv-accent);
-		text-decoration-thickness: 1.5px;
-		text-underline-offset: 0.2em;
 	}
 
 	/* Narrow columns: the infobox leads the article instead of floating beside it. */

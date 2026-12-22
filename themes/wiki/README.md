@@ -88,7 +88,21 @@ sold by: ["[[Harbourmaster Quill]]"]
 added: 2026-08-10
 ```
 
-The kinds are `text`, `number`, `date`, `link`, `links`, `choice`, `colour`, `url` and `media`. A mistake shows as plain text and prints a build warning; it never fails the build. The type's own page lists its fields below its body. The [wiki theme docs](https://svartz.dev/themes/wiki/) cover each kind and rule.
+The kinds are `text`, `number`, `date`, `link`, `links`, `choice`, `colour`, `url`, `media` and `records`, a list of small records with typed fields of their own. A field can be `required: true`, and `category: "{value} items"` files its pages into a category.
+
+`extends: item` starts a type from another one's fields. It can add fields and narrow choices, and its pages count as items too:
+
+```yaml
+# types/Lantern.md
+title: Lantern
+defines: lantern
+extends: item
+fields:
+  rarity: { options: [rare] }
+  upgrades: { kind: records, fields: { name: { kind: text, required: true }, cost: { kind: number } } }
+```
+
+A mistake shows as plain text and prints a build warning. Only types that extend each other in a circle fail the build. The type's own page lists its fields below its body. The [wiki theme docs](https://svartz.dev/themes/wiki/) cover each kind and rule.
 
 `@svartz/theme-wiki/page-types` exports the reader and the kinds. It imports nothing from Svelte or Node, so an editor in the browser can use it.
 
