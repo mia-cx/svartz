@@ -301,14 +301,14 @@ function continueBlock(view: EditorView): boolean {
 
 // --- Toolbar commands ---------------------------------------------------------------------------------------------
 
-/** The lines the main selection touches. */
+/** The lines the main selection covers: not one it only reaches the start of, as Shift+Down from a line's start does. */
 function selectedLines(state: EditorState): Line[] {
   const { from, to } = state.selection.main;
   const lines: Line[] = [];
   for (let at = from; ;) {
     const line = state.doc.lineAt(at);
     lines.push(line);
-    if (line.to >= to) return lines;
+    if (line.to >= to || line.to + 1 === to) return lines;
     at = line.to + 1;
   }
 }
@@ -372,15 +372,30 @@ function calloutAt(state: EditorState): SyntaxNode | undefined {
   return undefined;
 }
 
-/** Put the selected lines in a callout of `type`. */
+const quoteDepth = (state: EditorState, line: Line) => prefixOf(state, line).quotes.replace(/[^>]/g, "").length;
+
+/** Put the selected lines in a callout of `type`, nested in any quote or callout that they carry on from. */
 function wrapInCallout(view: EditorView, type: string) {
   const { state } = view;
+  const { doc } = state;
   const lines = selectedLines(state);
-  const changes: ChangeSpec[] = [{ from: lines[0]!.from, insert: `> [!${type}]${state.lineBreak}` }];
-  for (const line of lines) changes.push({ from: line.from, insert: "> " });
-  // Without a blank line, Markdown reads the paragraph's next line as more of the callout.
+  const first = lines[0]!;
   const last = lines.at(-1)!;
-  if (last.number < state.doc.lines && state.doc.line(last.number + 1).text.trim()) changes.push({ from: last.to, insert: state.lineBreak });
+  const above = first.number > 1 ? quoteDepth(state, doc.line(first.number - 1)) : 0;
+  const depth = Math.min(above, ...lines.map((line) => quoteDepth(state, line)));
+  const quotes = "> ".repeat(depth);
+  /** A blank line in the quotes around the callout, which keeps the lines beside it out of it. */
+  const blank = quotes.trimEnd();
+  const changes: ChangeSpec[] = [
+    { from: first.from, insert: `${above > depth ? blank + state.lineBreak : ""}${quotes}> [!${type}]${state.lineBreak}` },
+  ];
+  for (const line of lines) {
+    const outer = new RegExp(`^(?:[ \\t]*>[ \\t]?){${depth}}`).exec(line.text)![0];
+    changes.push({ from: line.from + outer.length, insert: "> " });
+  }
+  // Markdown reads a paragraph's next line as more of the callout, whatever its own quote marks.
+  const below = last.number < doc.lines ? doc.line(last.number + 1) : undefined;
+  if (below?.text.replace(/^(?:[ \t]*>)+/, "").trim()) changes.push({ from: last.to, insert: state.lineBreak + blank });
   view.dispatch({ changes, userEvent: "input.format" });
 }
 

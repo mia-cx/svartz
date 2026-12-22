@@ -1564,6 +1564,36 @@ describe("Rich text", () => {
     expect(await sendFromSource()).toBe("> [!spoiler]\n> It was the harbourmaster.\n\nNobody knew.\n\nShots\n\n> [!gallery]\n> Before\n");
   });
 
+  it.each([
+    ["in the middle of a callout", "> [!note] Book\n> Intro\n> The ending\n> Outro\n", "> [!note] Book\n> Intro\n> > [!spoiler]\n> > The ending\n>\n> Outro\n"],
+    ["below a nested quote", "> > Intro\n> The ending\n", "> > Intro\n>\n> > [!spoiler]\n> > The ending\n"],
+    ["at the start of a quote", "Intro\n\n> The ending\n", "Intro\n\n> [!spoiler]\n> > The ending\n"],
+  ])("nests a spoiler around a line %s, hiding that line only", async (_, markdown, expected) => {
+    await openRich(markdown, 1);
+    await userEvent.click(lineWith("The ending")!);
+    await userEvent.keyboard("{Home}{Shift>}{End}{/Shift}");
+    await insertCallout("Spoiler");
+    // The nested callout's type shows as a label, not as its syntax.
+    await expect.poll(() => lineWith("Spoiler")).toBeDefined();
+
+    expect(await sendFromSource()).toBe(expected);
+    const body = await rendered(expected);
+    const spoiler = body.querySelector('[data-callout="spoiler"]')!.closest("blockquote")!;
+    expect(spoiler.textContent).toContain("The ending");
+    expect(spoiler.textContent).not.toMatch(/Intro|Outro/);
+  });
+
+  it("leaves out the line a selection only reaches the start of", async () => {
+    await openRich("One\nTwo\nThree\n", 1);
+    await userEvent.keyboard("{Home}{Shift>}{ArrowDown}{/Shift}");
+    await toolbar().getByRole("button", { name: "Bulleted list" }).click();
+    await userEvent.click(lineWith("Two")!);
+    await userEvent.keyboard("{Home}{Shift>}{ArrowDown}{/Shift}");
+    await insertCallout("Spoiler");
+
+    expect(await sendFromSource()).toBe("- One\n> [!spoiler]\n> Two\n\nThree\n");
+  });
+
   it("starts the body of a note that is only frontmatter with a callout", async () => {
     await openRich("---\ntitle: Guide\n---", 1);
     await insertCallout("Spoiler");
