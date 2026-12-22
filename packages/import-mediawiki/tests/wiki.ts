@@ -1,4 +1,5 @@
 /** Stand-in wikis on localhost: one that replays wikiplace.live's responses, and small ones a test writes itself. */
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -7,7 +8,7 @@ import path from "node:path";
 export interface Answer {
   status?: number;
   headers?: Record<string, string>;
-  body: string;
+  body: string | Uint8Array;
 }
 
 export interface Request {
@@ -92,6 +93,29 @@ export interface Edit {
   hides?: ("user" | "comment" | "text")[];
 }
 
+/** One version of a file on a small wiki, oldest first. */
+export interface Upload {
+  at: string;
+  bytes: Uint8Array;
+  /** `image/png` by default. */
+  type?: string;
+  /** What the wiki says it is, when that isn't how long `bytes` is. */
+  size?: number;
+  user?: string;
+  anon?: boolean;
+  summary?: string;
+  licence?: { name: string; url: string };
+  /** Where the wiki says it is, its own server by default. */
+  url?: string;
+}
+
+const underscored = (name: string) => name.replaceAll(" ", "_");
+/** Where MediaWiki keeps a file: in folders named after the MD5 of its name. */
+export const uploadPath = (name: string): string => {
+  const md5 = createHash("md5").update(underscored(name)).digest("hex");
+  return `${md5[0]}/${md5.slice(0, 2)}/${encodeURIComponent(underscored(name))}`;
+};
+
 export const redirectTo = (title: string) => `<link rel="mw:PageProp/redirect" href="./${title.replaceAll(" ", "_")}">`;
 const redirectTarget = (html: string) => /^<link rel="mw:PageProp\/redirect" href="\.\/([^"]+)">/.exec(html)?.[1]?.replaceAll("_", " ");
 
@@ -103,6 +127,8 @@ export interface SmallWiki {
   edits?: Edit[];
   /** File pages the wiki has, without `File:`. */
   files?: string[];
+  /** Files with their versions, by name. A test may add more while the wiki runs. */
+  uploads?: Record<string, Upload[]>;
   rights?: { text: string; url: string };
   /** The host its pages name, `small.example` by default. */
   host?: string;
@@ -128,7 +154,7 @@ const normalise = (title: string) => {
 };
 
 /** A wiki laid out as wiki.gg's are, with its API at the root. It lists two pages at a time, so listings continue. */
-export const smallWiki = ({ articles = {}, redirects: fixedRedirects = {}, edits, files = [], rights, hiddenCategories = [], articlePath = "/wiki/$1", namesApi, host = "small.example", pages = {}, elsewhere = [], intercept }: SmallWiki): Promise<TestWiki> => {
+export const smallWiki = ({ articles = {}, redirects: fixedRedirects = {}, edits, files = [], uploads = {}, rights, hiddenCategories = [], articlePath = "/wiki/$1", namesApi, host = "small.example", pages = {}, elsewhere = [], intercept }: SmallWiki): Promise<TestWiki> => {
   const document = (body: string): Answer => ({ body: `<!DOCTYPE html><html><head></head><body>${body}</body></html>` });
   const namespaceOf = (title: string) => (title.startsWith("Guide:") ? 110 : title.startsWith("File:") ? 6 : title.startsWith("User:") ? 2 : title.startsWith("Template:") ? 10 : 0);
   /** The wiki as it is now. A revision's id is its place in the list of edits. */
@@ -160,14 +186,24 @@ export const smallWiki = ({ articles = {}, redirects: fixedRedirects = {}, edits
     if (pathname.startsWith("/rest.php/v1/transform/")) {
       return document((JSON.parse(request.body) as { wikitext: string }).wikitext.replaceAll("{{PAGENAME}}", pathname.split("/").at(-1)!.replaceAll("_", " ")));
     }
+    const upload = /^\/images\/(?:archive\/(\d+)\/)?(.+)$/.exec(pathname);
+    if (upload) {
+      const versions = Object.entries(uploads).find(([name]) => decodeURIComponent(uploadPath(name)) === upload[2])?.[1];
+      const version = upload[1] === undefined ? versions?.at(-1) : versions?.[Number(upload[1])];
+      return version && { body: version.bytes };
+    }
     if (pathname !== "/api.php") return undefined;
 
+    if (query.get("list") === "allimages") {
+      return json({ query: { allimages: Object.entries(uploads)
+        .filter(([, versions]) => createHash("sha1").update(versions.at(-1)!.bytes).digest("hex") === query.get("aisha1")).map(([name]) => ({ name, title: `File:${name}` })) } });
+    }
     if (query.get("meta")?.startsWith("siteinfo")) {
       return json({ query: {
         general: {
           sitename: "Small Wiki", server: `https://${host}`, script: "/index.php", articlepath: articlePath, mainpage: "Home", case: "first-letter",
         },
-        repos: [{ url: `//${host}/images`, thumbUrl: `//${host}/images/thumb` }],
+        repos: [{ url: `//${host}/images`, thumbUrl: `//${host}/images/thumb` }, { url: `${origin}/images` }],
         rightsinfo: rights ?? { text: "", url: "" },
         namespaces: Object.fromEntries([
           { id: -1, name: "Special", content: false }, { id: 0, name: "", content: true }, { id: 1, name: "Talk", content: false }, { id: 2, name: "User", content: false }, { id: 6, name: "File", content: false },
@@ -220,12 +256,36 @@ export const smallWiki = ({ articles = {}, redirects: fixedRedirects = {}, edits
       for (; query.has("redirects") && redirects[end] !== undefined; end = redirects[end]!) followed.set(end, redirects[end]!);
       return end;
     });
+    if (query.get("prop") === "imageinfo") {
+      // Like MediaWiki, it lists the newest 500 versions of a file, and goes on past them only for a file by itself.
+      const all = ends.flatMap((title) => (uploads[title.slice(5)] ?? []).map((version, index, own) => ({ title, version, index, isLast: index === own.length - 1 })).reverse().slice(0, ends.length > 1 ? 500 : undefined));
+      const start = Number(query.get("iicontinue") ?? 0);
+      // Two at a time, so listings continue; more when there are many.
+      const step = all.length > 100 ? 250 : 2;
+      const some = all.slice(start, start + step);
+      return json({
+        ...(start + step < all.length && { continue: { iicontinue: String(start + step), continue: "||" } }),
+        query: {
+          normalized: asked.filter((title) => normalise(title) !== title).map((from) => ({ from, to: normalise(from) })),
+          redirects: [...followed].map(([from, to]) => ({ from, to })),
+          pages: ends.map((title) => {
+            const imageinfo = some.filter((each) => each.title === title).map(({ version, index, isLast }) => ({
+              timestamp: version.at, user: version.user ?? "Grace", userid: version.anon ? 0 : 9, ...(version.anon && { anon: true }), comment: version.summary ?? "",
+              url: version.url ?? `${origin}/images/${isLast ? "" : `archive/${index}/`}${uploadPath(title.slice(5))}`, descriptionurl: `https://${host}/wiki/${encodeURI(underscored(title))}`,
+              size: version.size ?? version.bytes.byteLength, mime: version.type ?? "image/png", sha1: createHash("sha1").update(version.bytes).digest("hex"),
+              extmetadata: version.licence ? { LicenseShortName: { value: `<b>${version.licence.name}</b>` }, LicenseUrl: { value: version.licence.url } } : [],
+            }));
+            return { ns: 6, title, ...(uploads[title.slice(5)] ? {} : { missing: true }), ...(imageinfo.length > 0 && { imageinfo }) };
+          }),
+        },
+      });
+    }
     return json({ query: {
       normalized: asked.filter((title) => normalise(title) !== title).map((from) => ({ fromencoded: false, from, to: normalise(from) })),
       redirects: [...followed].map(([from, to]) => ({ from, to })),
       pages: [...new Set(ends)].map((title) => {
         const article = found.find((candidate) => candidate.title === title);
-        const exists = article ?? (title in redirects || title in pages || files.includes(title.replace(/^File:/, "")) ? {} : { missing: true });
+        const exists = article ?? (title in redirects || title in pages || [...files, ...Object.keys(uploads)].includes(title.replace(/^File:/, "")) ? {} : { missing: true });
         // Like MediaWiki, only those that lead straight here.
         return { ns: namespaceOf(title), title, ...exists, redirects: Object.keys(redirects).filter((from) => redirects[from] === title && inAsked(from)).map((from) => ({ title: from })) };
       }),

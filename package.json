@@ -23,7 +23,7 @@
     "changeset": "changeset",
     "release:version": "changeset version && node scripts/release-version.mjs && pnpm install --lockfile-only --ignore-scripts",
     "release:bootstrap": "node scripts/release-publish.mjs bootstrap",
-    "test:release": "node --test scripts/release-*.test.mjs scripts/check-changesets.test.mjs scripts/changelog-section.test.mjs scripts/api-reference/index.test.mjs",
+    "test:release": "node --test scripts/release-*.test.mjs scripts/check-changesets.test.mjs scripts/changelog-section.test.mjs scripts/browser-apis.test.mjs scripts/api-reference/index.test.mjs",
     "svartz:build": "svartz run-managed-task svartz:build",
     "svartz:build:docs": "svartz build --vault docs",
     "svartz:dev:docs": "svartz dev --vault docs",

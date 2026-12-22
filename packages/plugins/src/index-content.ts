@@ -22,8 +22,9 @@ import type {
   TagIndexEntry,
 } from "@svartz/core";
 import { countWords, extractDescription, stripMarkdownToText } from "./internal/parse";
+import { hasImpossibleDay } from "./internal/calendar";
 import { normalizeDateTime, publicationOverride } from "./internal/datetime";
-import { allocateRedirects, alternateNames, markdownHref, routeHref } from "./internal/routes";
+import { allocateRedirects, alternateNames, hiddenSlugs, markdownHref, routeHref } from "./internal/routes";
 import { folderNoteRank, isFolderNote, normalizeSlugSegment, tagFromTitle } from "./internal/slug";
 import { portableMarkdown } from "./internal/agent-markdown";
 import { createAssetResolver } from "./internal/asset-references";
@@ -225,6 +226,12 @@ export const indexContent = definePlugin(() => ({
         const isDescriptionGenerated = !(typeof writtenDescription === "string" && writtenDescription.length > 0);
         const plainTextContent = stripMarkdownToText(file.content);
 
+        for (const field of new Set([fm.createdAtField, fm.updatedAtField, "published_at", fm.publishedField])) {
+          const value = frontmatter[field];
+          // `dateFormat` may put the day before the month, as in 2026-30-02.
+          if (typeof value !== "string" || !hasImpossibleDay(value) || normalizeDateTime(value, fm.dateFormat)) continue;
+          console.warn(`[svartz:index] ${file.path}: field "${field}" names a day the calendar doesn't have, so it gives the note no date`);
+        }
         const sources = ctx.config.discovery?.dateSources ?? ["frontmatter", "git", "filesystem"];
         const createdAt = chooseDate(sources, frontmatter[fm.createdAtField], file.gitCreatedAt, file.createdAt, fm.dateFormat);
         const modifiedAt = chooseDate(sources, frontmatter[fm.updatedAtField], file.gitModifiedAt, file.modifiedAt, fm.dateFormat);
@@ -392,6 +399,8 @@ export const indexContent = definePlugin(() => ({
         sortedGraph[slug] = graph[slug]!;
       }
 
+      // A hidden note's page wins at its address, and naming the address as a listing would point readers at it.
+      const hiddenHrefs = new Set([...hiddenSlugs(ctx.files)].map((slug) => routeHref(slug, mountPath)));
       const tags: TagIndexEntry[] = [...tagCounts.entries()]
         .sort(([left], [right]) => left.localeCompare(right))
         .map(([slug, noteCount]) => ({
@@ -399,7 +408,8 @@ export const indexContent = definePlugin(() => ({
           title: categoryTitles.get(slug) ?? slug,
           noteCount,
           href: routeHref(`${routeConfig.tags}/${slug}`, mountPath),
-        }));
+        }))
+        .filter(({ href }) => !hiddenHrefs.has(href));
 
       const folders: FolderIndexEntry[] = [...folderMembers.entries()]
         .sort(([left], [right]) => left.localeCompare(right))
@@ -418,8 +428,6 @@ export const indexContent = definePlugin(() => ({
       const home = routeHref("index", mountPath);
       const isManualRoute = (href: string) =>
         reservedPaths.has(href.slice(mountPath.length).replace(/^\/+|\/+$/g, ""));
-      // A hidden note's page wins at its address too, and naming the address as a listing would point readers at it.
-      const hiddenHrefs = new Set(ctx.files.filter((file) => file.protection?.hidden).map((file) => routeHref(file.slug, mountPath)));
       const isTaken = (href: string) => isManualRoute(href) || hiddenHrefs.has(href);
       const themeRoutes = staticThemeRoutes(ctx.meta.get("svartz:theme") as SvartzTheme | undefined, mountPath)
         .filter((href) => !isTaken(href));

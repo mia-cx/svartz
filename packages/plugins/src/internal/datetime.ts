@@ -3,6 +3,7 @@
  */
 
 import moment from "moment";
+import { hasImpossibleDay } from "./calendar";
 
 /** Pick the first nonblank publication override, with false meaning absent. */
 export function publicationOverride(frontmatter: Record<string, unknown> | undefined, field: string): unknown {
@@ -27,6 +28,9 @@ export const normalizeDateTime = (
         return normalizeDateToUTC(parsed.toDate());
       }
     }
+
+    // Moment hands a spelling it doesn't know, such as 2026-2-30, to `Date`, which rolls it over to another day.
+    if (hasImpossibleDay(value)) return null;
 
     const directParse = moment.utc(value);
     if (directParse.isValid()) {

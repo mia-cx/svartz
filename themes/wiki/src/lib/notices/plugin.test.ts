@@ -7,10 +7,11 @@ import { contextOf, note } from '../pipeline.test.harness.js';
 import { SECTION_NOTICES } from './notices.js';
 
 /** Builds the index of `files`, mounted at `/wiki`, and answers it with the lists it left for the dashboard and every warning printed. */
-async function build(files: ProcessedFile[], { reservedRoutes = [] }: { reservedRoutes?: string[] } = {}) {
+async function build(files: ProcessedFile[], { reservedRoutes = [], theme }: { reservedRoutes?: string[]; theme?: object } = {}) {
 	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 	const [extension] = extensions;
 	const ctx = contextOf(files, {
+		theme,
 		mountPath: '/wiki',
 		passwordGroups: { staff: { env: 'WIKI_STAFF' } },
 		meta: { 'svartz:theme': { routes: extension!.routes }, 'svartz:protectionReady': true, reservedRoutes: new Set(reservedRoutes) }
@@ -103,6 +104,11 @@ it("gives up a list's address to a hidden note, says so in the build, and names 
 		expect.stringMatching(/^\[svartz:theme-wiki\] notices\/stub\.md: is password-protected/),
 		expect.stringMatching(/^\[svartz:theme-wiki\] notices\/stub\.md: has the address of the notice "stub"/)
 	]);
+});
+
+it("says in the build which category a notice's list hides, when the vault puts categories in `notices/`", async () => {
+	const { warnings } = await build([note('Vessa.md', 'tags: [stub, heroes]')], { theme: { routes: { tags: 'notices' } } });
+	expect(warnings).toEqual([expect.stringMatching(/^\[svartz:theme-wiki\] \/wiki\/notices\/stub\/: lists the pages with the notice "stub"/)]);
 });
 
 it("leaves out a list whose address a host app's own route holds", async () => {

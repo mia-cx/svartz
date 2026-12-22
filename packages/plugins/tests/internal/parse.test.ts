@@ -54,6 +54,58 @@ Body content here.`;
     }
   });
 
+  // Proves a day the calendar lacks stays as its author wrote it, where YAML would roll it over to another day, and
+  // that every real one still reads as a date.
+  it("keeps an impossible date as text, and reads real ones as dates", () => {
+    const { frontmatter } = extractFrontmatter([
+      "---",
+      "impossible: [2026-02-30, 2025-02-29, 2026-13-01, 2026-04-31T10:00:00Z, 2026-2-30 10:00:00]",
+      "nested: { released: 2026-02-30 }",
+      "real: [2026-02-28, 2024-02-29, 2026-04-30T10:00:00Z, 2026-04-30T23:00:00-02:00, 2026-4-3 10:00:00]",
+      "quoted: ['2026-02-28', '2026-02-30']",
+      "others: [2026-02, 20260230, 2026-02-28-draft, 1.5, yes, true, null]",
+      "---",
+      "",
+    ].join("\n"));
+    expect(frontmatter).toEqual({
+      impossible: ["2026-02-30", "2025-02-29", "2026-13-01", "2026-04-31T10:00:00Z", "2026-2-30 10:00:00"],
+      nested: { released: "2026-02-30" },
+      real: ["2026-02-28T00:00Z", "2024-02-29T00:00Z", "2026-04-30T10:00Z", "2026-05-01T01:00Z", "2026-04-03T10:00Z"].map((date) => new Date(date)),
+      quoted: ["2026-02-28", "2026-02-30"],
+      others: ["2026-02", 20260230, "2026-02-28-draft", 1.5, "yes", true, null],
+    });
+  });
+
+  // Proves only a value that is a date and nothing else is read as one: text that starts with a date may hold lines
+  // that mean something at the start of a YAML document. A date its author tags as one takes the same path.
+  it("reads tagged dates like any other, and leaves text that starts with a date alone", () => {
+    const { frontmatter } = extractFrontmatter([
+      "---",
+      "impossible: !!timestamp 2026-02-30",
+      "real: !!timestamp 2026-02-28",
+      "divided: 2026-02-28",
+      "  --- and on",
+      "ended: 2026-02-28",
+      "  ...",
+      "described: 2026-02-28",
+      "  ---",
+      "  the harbour opened",
+      "block: |-",
+      "  2026-02-28",
+      "  ...",
+      "---",
+      "",
+    ].join("\n"));
+    expect(frontmatter).toEqual({
+      impossible: "2026-02-30",
+      real: new Date("2026-02-28T00:00Z"),
+      divided: "2026-02-28 --- and on",
+      ended: "2026-02-28 ...",
+      described: "2026-02-28 --- the harbour opened",
+      block: "2026-02-28\n...",
+    });
+  });
+
   // Reading only the fields above such a line would publish a note marked private below it.
   it.each(["false", "- a", "just text", "title: Hello\n----\nprivate: true", "title: Hello\n...\nprivate: true", "title: ["])("throws on frontmatter that is no set of fields: %j", (source) => {
     expect(() => extractFrontmatter(`---\n${source}\n---\nBody.`)).toThrow();
@@ -142,6 +194,28 @@ describe("heading extraction", () => {
       { depth: 2, text: "Hello world", slug: "hello-world-2" },
     ]);
     expect(extractSectionMarkdown(markdown, "hello-world-1")).toBe("Hello world\n===========\n```md\n# Fake\n```\n## Hello world");
+  });
+
+  it("ends a section at a heading that holds only an image, which the contents list leaves out", () => {
+    for (const image of ["![Timeline](timeline.svg)", "![[timeline.svg]]"]) {
+      const markdown = `## Summary\n\nShort.\n\n## ${image}\n\nLong.\n\n## Costs`;
+      expect(extractSectionMarkdown(markdown, "summary")).toBe("## Summary\n\nShort.");
+      expect(extractHeadings(markdown).map(({ text }) => text)).toEqual(["Summary", "Costs"]);
+    }
+    // Nothing names a heading without any text, so no section starts there.
+    expect(extractSectionMarkdown("## ![](timeline.svg)\n\nLong.", "")).toBeUndefined();
+  });
+
+  // Proves an embed that names a section still finds it: readers write what the heading's source says, alt text included.
+  it.each([
+    ["![Compass](compass.png) Navigation", "compass-navigation"],
+    ["![Timeline](timeline.svg)", "timeline"],
+    ["The [[raids/dawn|Dawn]] raid", "the-dawn-raid"],
+    ["Use `![[note]]`", "use-note"],
+    ["<em>Costs</em> in full", "costs-in-full"],
+    ["<em>Costs</em> in full", "emcostsem-in-full"],
+  ])("finds the section under %s", (heading, slug) => {
+    expect(extractSectionMarkdown(`Before.\n\n## ${heading}\n\nIts text.\n\n## Next`, slug)).toBe(`## ${heading}\n\nIts text.`);
   });
 });
 

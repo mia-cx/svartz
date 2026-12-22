@@ -17,7 +17,7 @@ export default defineConfig({
 
 Set `SVARTZ_FRIENDS_PASSWORD` in the build environment. Do not commit the password or use a public `PUBLIC_` or `VITE_` variable. Add `password_group: friends` to a published note. An unknown group or missing password fails the build.
 
-The public page shows a title and password prompt. Svartz encrypts the body and attachments used only by protected notes. Entering the password unlocks the group for the current page session. Set `hide_locked: true` to omit the note from public listings without removing its URL.
+The public page shows a title and password prompt. Svartz encrypts the body and attachments used only by protected notes. Entering the password unlocks the group for the current page session. Set `hide_locked: true` to omit the note from public listings without removing its URL. A category or feed with the same URL gives way to the note, and nothing links to it.
 
 This is shared-password publication, not account access. Anyone with the password and payload can decrypt it. Change the password and rebuild to rotate access; this cannot revoke a copy someone already has. Keep client imports browser-safe. Svartz rejects server-only imports and imports of unpublished notes or notes in another group.
 

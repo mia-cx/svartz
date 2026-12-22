@@ -1,6 +1,6 @@
 <!-- Every tag as its own section, with its first ten notes, as in Quartz's tag index. -->
 <script lang="ts">
-	import { count, notesTagged, tagHrefFor, type ThemePageProps } from '@svartz/ui';
+	import { count, notesTagged, tagPageHref, type ThemePageProps } from '@svartz/ui';
 	import ListHeader from '../components/ListHeader.svelte';
 	import PageList from '../components/PageList.svelte';
 
@@ -8,7 +8,7 @@
 
 	const SHOWN_PER_TAG = 10;
 	const tags = $derived([...vault.tags].sort((left, right) => left.slug.localeCompare(right.slug)));
-	const tagHref = $derived(tagHrefFor(vault));
+	const tagHref = $derived(tagPageHref(vault));
 </script>
 
 <ListHeader title="Tag index" summary="Found {count(tags.length, 'tag')}." />

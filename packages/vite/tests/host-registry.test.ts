@@ -136,6 +136,29 @@ describe("host registry", () => {
     }
   });
 
+  // Proves only the notes of the vault that serves an address keep redirects off it: a vault mounted inside another
+  // keeps its alias where the outer one has a note nobody can reach there, and still guards its own notes.
+  it("lets the vault that serves an address decide whether an alias may have it", async () => {
+    const root = await mkdtemp(join(tmpdir(), "svartz-host-registry-"));
+    try {
+      const outer = { all: [], notes: ["/", "/wiki/old-name/"], redirects: { "/wiki/secret/": "/", "/home/": "/" } };
+      const nested = { all: [], notes: ["/wiki/secret/", "/wiki/new-name/"], redirects: { "/wiki/old-name/": "/wiki/new-name/" } };
+      const configs = await Promise.all([["garden", "", outer], ["wiki", "/wiki", nested]].map(async ([id, mountPath, routes]) => {
+        await mkdir(join(root, id as string, "artifacts"), { recursive: true });
+        await writeFile(join(root, id as string, "artifacts/index.ts"), `export const index = ${JSON.stringify({ routes })};\n`);
+        await writeFile(join(root, id as string, "artifacts/plugin-pages.ts"), "export const pluginPages = [];\n");
+        return { ...vault(id as string, mountPath as string), outDir: join(root, id as string, "dist") };
+      }));
+      const registry = join(root, "runtime.ts");
+      await writeFile(registry, createHostRegistrySource(configs));
+      const { routes } = await import(registry) as { routes: { redirects: Record<string, string> } };
+
+      expect(routes.redirects).toEqual({ "/home/": "/", "/wiki/old-name/": "/wiki/new-name/" });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   // Proves a page below a vault's version mount renders from that version, though the vault's own mount, listed first,
   // holds the path too.
   it("serves a path from the deepest mount that holds it", async () => {

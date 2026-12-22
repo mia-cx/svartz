@@ -241,7 +241,7 @@ text: "{page} is still being fought, so this may change from day to day."
 - A name no notice has shows nothing, and the build prints a warning naming the page. So does a setting it can't read. The build still succeeds.
 - A password-protected note can't define a notice, since public pages show it.
 
-Each notice has a page at `/notices/<name>/` that lists every page carrying it, on the whole page or on a section. For a notice the vault defines, the list follows the note's own text, and `/notices/<name>/` redirects there when the note's address differs. A note that has a shipped notice's address without defining it, as a password-protected one does, leaves that notice without a list, and the build says so. The lists are public, as categories are. With the [[plugins/moderation|moderation plugin]], moderators find them all under **Page notices** on the dashboard.
+Each notice has a page at `/notices/<name>/` that lists every page carrying it, on the whole page or on a section. For a notice the vault defines, the list follows the note's own text, and `/notices/<name>/` redirects there when the note's address differs. A note that has a shipped notice's address without defining it, as a password-protected one does, leaves that notice without a list, and the build says so. Keep categories out of `/notices/` too: with `theme.routes.tags: notices`, the list of the stub notice hides the category `stub`, and the build warns about it. The lists are public, as categories are. With the [[plugins/moderation|moderation plugin]], moderators find them all under **Page notices** on the dashboard.
 
 ## Callouts
 

@@ -46,6 +46,11 @@ it('counts link fields as backlinks, resolved as links in the body are, and neve
 	expect(warnings).toEqual([]);
 });
 
+it("warns about a list from a type nobody defines, though the vault has no types", async () => {
+	const { warnings } = await build([note('Atlas.md', 'type: anything\nnavboxes: [{ title: Atlas, from: place }]')]);
+	expect(warnings).toEqual([expect.stringMatching(/Atlas\.md: field "navboxes" has a mistake in "Atlas": `from` names the page type "place", which no page/)]);
+});
+
 it('warns with the page and field for each mistake, and still builds', async () => {
 	const { index, warnings } = await build([
 		placeType(),
@@ -60,6 +65,15 @@ it('warns with the page and field for each mistake, and still builds', async () 
 		expect.stringMatching(/^\[svartz:theme-wiki\] places\/Harbour\.md: has the type "plaec"/)
 	]);
 	expect(index.entries).toHaveLength(3);
+});
+
+it('keeps an impossible date as its author wrote it, and names the page and the field', async () => {
+	const { index, warnings } = await build([
+		note('types/Book.md', 'defines: book\nfields:\n  released: { kind: date }'),
+		note('Lanterns.md', 'type: book\nreleased: 2026-02-30')
+	]);
+	expect(warnings).toEqual(['[svartz:theme-wiki] Lanterns.md: field "released" expected a date such as 2026-08-01, got "2026-02-30"']);
+	expect(index.entries.find(({ slug }) => slug === 'lanterns')!.properties.released).toBe('2026-02-30');
 });
 
 it('builds a typed page whose image is missing', async () => {
@@ -436,6 +450,12 @@ describe('kinds from plugins', () => {
 				groups: [['South', ['fort']], ['North', ['dam', 'eye']]]
 			});
 			expect((await shownBy(inWords, 'sortBy: where, order: descending')).groups).toEqual([[undefined, ['fort', 'dam', 'eye']]]);
+			// A number that has words is ordered by them, as it's grouped and found.
+			const latitude = { name: 'place', describe: () => 'A latitude', parse: (raw: unknown) => ({ ok: true, value: Number.parseFloat(String(raw)) }), text: (value: number) => (value > 50 ? 'North' : 'South') };
+			expect((await shownBy(latitude, 'sortBy: where')).groups).toEqual([[undefined, ['dam', 'eye', 'fort']]]);
+			// With blank words it stays a number: 1.12 comes before 1.2, which text puts the other way round.
+			const unnamed = { ...latitude, parse: (raw: unknown) => ({ ok: true, value: Number.parseFloat(String(raw)) > 50 ? 1.12 : 1.2 }), text: () => ' ' };
+			expect((await shownBy(unnamed, 'sortBy: where')).groups).toEqual([[undefined, ['dam', 'eye', 'fort']]]);
 			expect((await shownBy(inWords, 'where: { where: "60, 1" }')).groups).toEqual([[undefined, ['dam', 'eye']]]);
 		});
 

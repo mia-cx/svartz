@@ -22,6 +22,11 @@ describe('buildGraph', () => {
 		expect(graph.nodes.find((node) => node.id === '#x')).toMatchObject({ kind: 'tag', href: '/tags/x/' });
 	});
 
+	it('keeps a tag without a page of its own, which opens nothing', () => {
+		const graph = buildGraph({ notes, links, tagHref: () => undefined }, 'a', 2);
+		expect(graph.nodes.find((node) => node.id === '#x')).toEqual(expect.objectContaining({ kind: 'tag', href: undefined }));
+	});
+
 	it('includes every note at depth -1, and drops links to unpublished notes', () => {
 		const graph = buildGraph(
 			{ notes, links: { ...links, c: ['secret'] }, tagHref: (tag) => `/tags/${tag}/` },

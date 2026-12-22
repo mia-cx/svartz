@@ -86,7 +86,13 @@ describe("createCorePlugins", () => {
   it.each([
     ["a stray line of dashes in YAML", "---\ntitle: Plans\n----\nprivate: true\n---\nBody.", ", near line 4"],
     ["a bare word in TOML", "+++\ntitle = Plans\nprivate = true\n+++\nBody.", ", near line 2"],
-    ["a block that never ends", "---\nprivate: true\nBody.", ""],
+    ["a mistake below blank lines", "---\n\n\ntitle: Plans\n----\n---\nBody.", ", near line 6"],
+    ["a mistake below blank lines in TOML", "+++\n\ntitle = Plans\n+++\nBody.", ", near line 3"],
+    ["a mistake below a Templater tag of several lines", "---\ntitle: <%\n  tp.file.title\n%>\nother: <% 1 %>\n----\n---\nBody.", ", near line 7"],
+    ["a mistake above a Templater tag", "---\ntitle: Plans\n----\nother: <%\n 1\n%>\n---\nBody.", ", near line 4"],
+    ["a mistake right after a Templater tag of several lines", "---\ntitle: <%\n  tp.file.title\n%>: extra\n---\nBody.", ", near line 4"],
+    ["a mistake right before a Templater tag of several lines", "---\ntitle: a: <%\n  tp.file.title\n%>\n---\nBody.", ", near line 2"],
+    ["a block that never ends","---\nprivate: true\nBody.", ""],
   ])("stops the build at %s, naming the note and quoting nothing of it", async (_case, content, where) => {
     const parseFrontmatter = createCorePlugins().find((plugin) => plugin.id === "core:parse-frontmatter");
     const file = { path: "secret.md", slug: "secret", extension: ".md", content };
