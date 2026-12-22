@@ -12,6 +12,8 @@ alwaysApply: false
 - Parse inline tags from Markdown prose, skipping authored links and code. Expand published embeds with the same tag handling and record their tags on the host file. Normalize frontmatter tags before merging, so case variants share one route.
 - Protect Markdown AST code spans in every note. Also protect raw HTML nodes in executable `.svx` notes, since `<script>` template literals can contain OFM markers that must remain authored Svelte code.
 - A callout title needs a blank blockquote line before its body. Otherwise Markdown merges them into one paragraph.
+- A theme can't read a content slot's children: they are a snippet, on the server and in the editor's preview alike. When a callout needs its content taken apart, mark it up in `internal/ofm.ts`, which the build and `@svartz/plugins/preview` share (`timeline` dates), or let the child's own slot ask its context (`image` in the wiki's gallery). Never rewrite the DOM after mount.
+- Render an element from a slot's spread `attributes` with `<svelte:element this={tag}>`. On `<img {...attributes}>` Svelte's server render adds inline `onload` and `onerror` handlers, which the site's Content Security Policy blocks.
 - Rehype Pretty Code may put `data-language` on `pre` or `code`; the code-block slot must read both.
 - Mermaid fences become inert diagram markup through the OFM remark contribution. The browser renderer is a lazy, route-owned resource with strict Mermaid security. Keep diagram source inside protected payloads for encrypted notes.
 - Resolve first-party browser resource import IDs from the Vite package, since a consumer app does not need a direct `@svartz/plugins` dependency.

@@ -15,6 +15,8 @@ Callouts use Obsidian's blockquote syntax. Their title and first body line rende
 > Body text
 ```
 
+A `timeline` callout's list items may start with an ISO date (`2026-09-04`, `2026-09`, or two joined by a dash). Svartz wraps it in `<span class="callout-date">`, with a `<time>` for each date, and a `:` or dash after it in `<span class="callout-date-separator">`, so a theme can set the date apart. Without a theme's styles the item reads as written.
+
 Fenced `mermaid` blocks render as diagrams in the browser. Svartz loads Mermaid only for vaults that contain a diagram and uses Mermaid's strict security level. The original diagram text remains in the prerendered page until the browser renders it. An encrypted note keeps its diagram source in the encrypted payload until unlock.
 
 ````md

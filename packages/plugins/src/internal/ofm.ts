@@ -78,15 +78,37 @@ function normalizeCalloutType(type: string): string {
   return type.toLowerCase().replace(/[^a-z0-9_-]+/g, "-");
 }
 
+const ISO_DATE = String.raw`\d{4}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?`;
+/** A list item that starts with an ISO date or a range of two, then what separates it from the item's text. */
+const DATED_ITEM = new RegExp(
+  String.raw`^((?:[ \t]*>)+[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+)(${ISO_DATE})(?:( ?[–—] ?| - )(${ISO_DATE}))?(?=[\s:–—]|$)([ \t]*[:–—]|[ \t]+-(?=\s))?`,
+);
+
+const quoteDepth = (line: string) => /^(?:[ \t]*>)*/.exec(line)![0].replace(/[^>]/g, "").length;
+
+/** Mark up a timeline item's date, so a theme can set it apart from the text; elsewhere it reads as written. */
+function markDate(line: string): string {
+  return line.replace(DATED_ITEM, (_match, marker: string, start: string, dash = "", end?: string, separator?: string) => {
+    const time = (date: string) => `<time datetime="${date}">${date}</time>`;
+    const dates = `<span class="callout-date">${time(start)}${end ? dash + time(end) : ""}</span>`;
+    return `${marker}${dates}${separator ? `<span class="callout-date-separator">${separator}</span>` : ""}`;
+  });
+}
+
 function transformCallouts(markdown: string): string {
+  /** The quote depth of the `timeline` callout the line is in, or 0 outside one. */
+  let timeline = 0;
   return markdown
     .split("\n")
     .map((line) => {
+      const depth = quoteDepth(line);
+      if (depth < timeline) timeline = 0;
       const match = /^([ \t]*(?:>[ \t]*)+)\[!([^\]\s]+)\]([+-])?\s*(.*)\r?$/.exec(line);
-      if (!match) return line;
+      if (!match) return timeline && depth === timeline ? markDate(line) : line;
 
       const [, quotePrefix = "> ", rawType = "note", fold, customTitle] = match;
       const type = normalizeCalloutType(rawType);
+      if (type === "timeline") timeline = depth;
       const title = customTitle || titleCaseCalloutType(rawType);
       const foldState = fold === "+" ? "open" : fold === "-" ? "closed" : undefined;
       const foldAttribute = foldState ? ` data-callout-fold="${foldState}"` : "";
