@@ -263,6 +263,35 @@ it("leaves frontmatter it can't read as it is, for Source to put right", async (
   expect(await saved()).toBe(broken.replace('"griefed', '"griefed"'));
 });
 
+describe("closing the panel", () => {
+  const drafts = () => Object.keys(localStorage).filter((key) => key.includes(":draft:")).map((key) => localStorage.getItem(key));
+
+  it("leaves no draft behind once the reader discards, whatever a field still held", async () => {
+    vi.stubGlobal("confirm", () => true);
+    await edit(ARTWORK);
+    await input("Artists").fill("Newcomer");
+    // The first closes the suggestions.
+    await userEvent.keyboard("{Escape}{Escape}");
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+
+    await new Promise((done) => setTimeout(done, 600));
+    expect(drafts()).toEqual([]);
+  });
+
+  it("keeps the text of the field the reader was in when they leave the page", async () => {
+    await edit(ARTWORK);
+    await input("Artists").fill("Newcomer");
+    unmount?.();
+    unmount = undefined;
+
+    const [kept] = drafts();
+    localStorage.clear();
+    await new Promise((done) => setTimeout(done, 600));
+    expect(drafts()).toEqual([]);
+    expect(kept).toContain("[[Newcomer]]");
+  });
+});
+
 describe("a page field", () => {
   it("suggests the pages of its type, and links the one chosen from the keyboard", async () => {
     await edit(ARTWORK);

@@ -653,6 +653,9 @@ export function openEditor({ target, endpoint, base, mountContent, forms, upload
    */
   function close(keep = true) {
     if (!dialog.isConnected) return;
+    // A field writes to the note once the reader leaves it. Left in place, it would do so as the panel goes, and the
+    // autosave after that would bring back a discarded draft.
+    if (document.activeElement instanceof HTMLElement && dialog.contains(document.activeElement)) document.activeElement.blur();
     if (keep) save();
     clearTimeout(autosave);
     clearTimeout(destinationTimer);
