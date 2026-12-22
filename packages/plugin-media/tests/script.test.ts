@@ -10,7 +10,7 @@ it("stores a file from a Node script with the site's bindings, and skips it on a
     // Longer than the part read to identify it, which a Worker streams and Node can't.
     const bytes = Buffer.concat([await readFile(new URL("./fixtures/clip.webm", import.meta.url)), Buffer.alloc(1024 * 1024)]);
     const send = () => storeUpload({ database: site.db, bucket: site.bucket }, {
-      hash: sha256(bytes), bytes: bytes.byteLength, body: new Blob([bytes]).stream(), uploader: "importer", limits: { video: 5 },
+      hash: sha256(bytes), bytes: bytes.byteLength, body: new Blob([bytes]).stream(), uploader: "importer", limits: { webm: 5 },
     });
 
     expect(await send()).toMatchObject({ created: true, media: { reference: `media:${sha256(bytes)}.webm` } });
@@ -26,7 +26,7 @@ it("refuses a file that isn't as long as the script says, which would slip past 
   try {
     const bytes = Buffer.concat([await readFile(new URL("./fixtures/clip.webm", import.meta.url)), Buffer.alloc(2 * 1024 * 1024)]);
     const send = (claimed: number) => storeUpload({ database: site.db, bucket: site.bucket }, {
-      hash: sha256(bytes), bytes: claimed, body: new Blob([bytes]).stream(), uploader: "importer", limits: { video: 1 },
+      hash: sha256(bytes), bytes: claimed, body: new Blob([bytes]).stream(), uploader: "importer", limits: { webm: 1 },
     });
 
     expect(await send(1000)).toMatchObject({ refused: "wrong_hash" });
@@ -59,7 +59,7 @@ it("refuses a file over its limit after reading only its start, from a script to
       },
     }, { highWaterMark: 0 });
 
-    const result = await storeUpload({ database: site.db, bucket: site.bucket }, { hash: "a".repeat(64), bytes: chunks * CHUNK, body, uploader: "importer", limits: { video: 1 } });
+    const result = await storeUpload({ database: site.db, bucket: site.bucket }, { hash: "a".repeat(64), bytes: chunks * CHUNK, body, uploader: "importer", limits: { webm: 1 } });
 
     expect(result).toMatchObject({ refused: "too_large" });
     // The 512 KiB it takes to tell what a file is.
@@ -122,6 +122,18 @@ it("tells an importer what needs no upload without writing anything, and asks fo
     expect(await importing.store({ hash: sha256(removed), bytes: new Uint8Array(removed), from: "old.wiki" })).toEqual({ reference: `media:${name(removed)}#8x6`, removed: true });
     await site.bucket.delete([...await site.keys(name(lost)), ...await site.keys(name(removed))]);
     expect(await importing.settled(all)).toEqual(new Set([name(kept), name(removed)]));
+  } finally {
+    await site.dispose();
+  }
+});
+
+it("stores the WebM videos of an imported wiki, which are public already, as large as any video may be", async () => {
+  const site = await startSite();
+  try {
+    const bytes = Uint8Array.from(await readFile(new URL("./fixtures/clip.webm", import.meta.url)));
+    const store = (video: number) => importStorage({ database: site.db, bucket: site.bucket }, { editors: { video } }).store({ hash: sha256(bytes), bytes, from: "wiki.test" });
+    expect(await store(0.001)).toEqual({ refused: "Your account can upload WebM videos of up to 0.001 MB." });
+    expect(await store(1)).toEqual({ reference: `media:${sha256(bytes)}.webm` });
   } finally {
     await site.dispose();
   }

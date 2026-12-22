@@ -11,6 +11,8 @@ const NOTES = [
   { link: "alliances/BPS", title: "BPS", slug: "alliances/bps", path: "alliances/BPS.md", href: "/wiki/alliances/bps/" },
   { link: "Mia", title: "Mia", slug: "mia", path: "Mia.md", href: "/wiki/mia/" },
   { link: "Springfield", title: "Springfield", slug: "springfield", path: "Springfield.md", href: "/wiki/springfield/" },
+  { link: "Harbour one", title: "Harbour", slug: "harbour-one", path: "Harbour one.md", href: "/wiki/harbour-one/" },
+  { link: "Harbour two", title: "Harbour", slug: "harbour-two", path: "Harbour two.md", href: "/wiki/harbour-two/" },
   { link: "South/Springfield", title: "Springfield", slug: "south/springfield", path: "South/Springfield.md", href: "/wiki/south/springfield/" },
 ];
 
@@ -202,6 +204,13 @@ describe("an existing page", () => {
       .replace("calm", "stormy"));
   });
 
+  it("keeps text as text where the field held null or a number", async () => {
+    const note = (...values: string[]) => `---\ntype: conflict\nsides:\n${values.map((value) => `  - side: ${value}\n`).join("")}---\nWar.\n`;
+    await edit(note("null", "~", "5"));
+    for (const index of [0, 1, 2]) await input(/^Side \(/).nth(index).fill("007");
+    expect(await saved()).toBe(note('"007"', '"007"', '"007"'));
+  });
+
   it("takes a cleared field out, and leaves a note nobody changed alone", async () => {
     await edit(ARTWORK);
     await userEvent.click(input("Started"));
@@ -284,6 +293,12 @@ describe("a page field", () => {
     expect(await saved()).toContain('- "[[South/Springfield]]"');
   });
 
+  it("tells pages of one title in one folder apart by their file", async () => {
+    await edit(ARTWORK);
+    await input("Artists").fill("harb");
+    expect(suggestions().getByRole("option").elements().map((option) => option.textContent)).toEqual(["Harbour Harbour one", "Harbour Harbour two"]);
+  });
+
   it("adds pages to a list, one nobody has written yet too", async () => {
     await edit(ARTWORK);
     await input("Artists").fill("the osu");
@@ -346,6 +361,14 @@ describe("entries", () => {
     // Pasted, it arrives at once.
     await input(/^Side \(/).nth(1).fill("Navy, first");
     expect(await saved()).toBe(line.replace("{ side: Red }", '{ side: Red }, { side: "Navy, first" }'));
+  });
+
+  it("keep a comma after a plain value that wasn't a list", async () => {
+    const plain = "---\ntype: conflict\nsides: Old\n---\nWar.\n";
+    await edit(plain);
+    await page.getByRole("button", { name: "Add entry" }).click();
+    await input(/^Side \(/).fill("Navy, first");
+    expect(await saved()).toBe(plain.replace("Old", '[Old, { side: "Navy, first" }]'));
   });
 
   it("go when removed, and an empty one is never written", async () => {
@@ -413,6 +436,31 @@ describe("a required field", () => {
   });
 });
 
+describe("a gap an entry came with", () => {
+  const joined = (day: string) => `  - joined: 2026-08-0${day}\n`;
+  const war = (...entries: string[]) => `---\ntype: conflict\nsides:\n${entries.join("")}---\nWar.\n`;
+
+  it("goes with the entry, so a new one in its place is asked for its own", async () => {
+    await edit(war("  - side: Red\n", joined("1")));
+    await page.getByRole("button", { name: "Remove entry 2" }).click();
+    await page.getByRole("button", { name: "Add entry" }).click();
+    await input("Joined").nth(1).fill("2026-08-09");
+    await publish();
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Sides, entry 2: Side: Fill this in.");
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  it("stays its own when another entry goes, in the form and in Source", async () => {
+    await edit(war("  - side: Red\n", joined("1"), joined("2")));
+    await page.getByRole("button", { name: "Remove entry Red" }).click();
+    await input("Joined").nth(0).fill("2026-08-05");
+    await page.getByRole("radio", { name: "Source" }).click();
+    await page.getByText("joined: 2026-08-02").click();
+    await userEvent.keyboard("{End}{Backspace}7");
+    expect(await saved()).toBe(war(joined("5"), joined("7")));
+  });
+});
+
 describe("a mistake", () => {
   const WRONG = ARTWORK.replace("2026-08-01", "last summer").replace("griefed", "gone");
 
@@ -441,6 +489,16 @@ describe("a mistake", () => {
     await expect.element(input("Main colour")).not.toHaveAttribute("aria-invalid");
     await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
     expect(await saved()).toBe(ARTWORK.replace("  - '[[Nobody]]'\r\n", "  - '[[Nobody]]'\r\nink: \"#ED1C24\"\r\n"));
+  });
+
+  it("in an entry below a removed one takes the reader to that entry", async () => {
+    await edit("---\ntype: conflict\nsides:\n  - side: Red\n  - side: Blue\n    joined: 2026-08-02\n  - side: Gold\n---\n");
+    await page.getByRole("group", { name: "Blue" }).getByRole("textbox", { name: /^Side/ }).fill("");
+    await page.getByRole("button", { name: "Remove entry Red" }).click();
+    await publish();
+    await expect.element(page.getByRole("alert")).toBeVisible();
+    await expect.element(input(/^Side \(/).first()).toHaveFocus();
+    expect(sent).not.toHaveBeenCalled();
   });
 
   it("that leaves the properties unreadable holds the save back", async () => {

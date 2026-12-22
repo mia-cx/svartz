@@ -1,4 +1,5 @@
 import type { IndexEntry, VaultView } from '@svartz/core';
+import { parseMediaReference, type MediaReference } from '@svartz/plugins/media';
 import type { RendererSite } from '@svartz/theme-minimal/runtime';
 import { noticeAt, pageNotices, siteNotices, type Notice } from './notices/notices.js';
 import { isRecord, newestFirst, noteDate, type ExplorerNode } from '@svartz/ui';
@@ -214,7 +215,8 @@ export const fieldValues = (fields: readonly FieldValue[]): ReadonlyMap<string, 
 
 /** An infobox ready to render, whichever frontmatter it came from. */
 export interface InfoboxContent {
-	readonly figure?: { readonly src: string; readonly alt: string; readonly caption?: string };
+	/** An uploaded image comes with its size, which holds its space on the page while it loads. */
+	readonly figure?: { readonly src: string; readonly size?: MediaReference['size']; readonly alt: string; readonly caption?: string };
 	readonly sections: readonly { readonly heading?: string; readonly rows: readonly InfoboxRow[] }[];
 	/** The values of the page's fields, for a plugin's kind that shows several together. */
 	readonly values: ReadonlyMap<string, unknown>;
@@ -231,11 +233,15 @@ export function infoboxContent(
 	imageSrc: (name: string) => string | undefined
 ): InfoboxContent | undefined {
 	const image = infobox?.image ?? (fields?.some(({ name, definition }) => definition && name === 'image') ? undefined : scalar(page.properties.image));
-	const ownSrc = image ? imageSrc(image) : undefined;
+	const picture = (name: string | undefined) => {
+		const src = name ? imageSrc(name) : undefined;
+		return src ? { src, size: parseMediaReference(name!)?.size } : undefined;
+	};
+	const own = picture(image);
 	if (infobox) {
 		const { caption } = infobox;
 		return {
-			figure: ownSrc ? { src: ownSrc, alt: caption ?? '', caption } : undefined,
+			figure: own && { ...own, alt: caption ?? '', caption },
 			sections: infobox.sections.map(({ heading, rows }) => ({
 				heading,
 				rows: rows.map(([label, value]) => ({ label, text: value, kind: { name: 'text', value, settings: undefined } }))
@@ -245,14 +251,14 @@ export function infoboxContent(
 	}
 	if (!fields) return undefined;
 
-	const mediaSrc = ({ definition, result }: FieldValue) =>
-		definition?.kind.name === 'media' && result.ok ? imageSrc(String(result.value)) : undefined;
-	const lead = fields.find((field) => !field.definition?.section && mediaSrc(field));
-	const leadSrc = lead ? mediaSrc(lead) : ownSrc;
+	const pictureIn = ({ definition, result }: FieldValue) =>
+		definition?.kind.name === 'media' && result.ok ? picture(String(result.value)) : undefined;
+	const lead = fields.find((field) => !field.definition?.section && pictureIn(field));
+	const figure = lead ? pictureIn(lead) : own;
 	const rows = fields.filter((field) => field !== lead);
-	if (rows.length === 0 && !leadSrc) return undefined;
+	if (rows.length === 0 && !figure) return undefined;
 	return {
-		figure: leadSrc ? { src: leadSrc, alt: page.title } : undefined,
+		figure: figure && { ...figure, alt: page.title },
 		sections: bySection(rows, sectionOf).map(({ heading, items }) => ({
 			heading,
 			rows: items.map(infoboxRow)

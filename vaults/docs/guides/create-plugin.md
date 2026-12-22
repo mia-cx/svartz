@@ -28,7 +28,7 @@ getCompilerContributions(ctx).browserResources.set("example:styles", {
 });
 ```
 
-Use `kind: "script"` for a browser module that exports `mount(pathname, options, context)` and can return a cleanup function. Keep contributions scoped to the build.
+Use `kind: "script"` for a browser module that exports `mount(pathname, options, context)` and can return a cleanup function. It can also export `provides(options, context)`: another script reads what that returns with `await context.provided?.("<resource id>")`, which is `undefined` on a site without it. Keep contributions scoped to the build.
 
 For a new kind of field in the wiki theme's page types, see [[guides/add-field-kind|Add a field kind]].
 

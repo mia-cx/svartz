@@ -15,7 +15,7 @@
  * live, and the panel reopened on the same page says how the reader's last edit is doing above everything else.
  */
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { Compartment, EditorState, type Extension } from "@codemirror/state";
+import { ChangeSet, Compartment, EditorState, MapMode, type Extension, type Text } from "@codemirror/state";
 import { EditorView, keymap, placeholder } from "@codemirror/view";
 import type { BrowserScriptContext, PageForms } from "@svartz/core";
 import { openSignIn } from "@svartz/auth/browser";
@@ -40,6 +40,7 @@ import { livePreview, mediaRoot } from "./live-preview";
 import type { Mistake } from "./page-form";
 import type { Preview, PreviewSource } from "./preview";
 import { ASK, siteForms } from "./site-forms";
+import { pendingUpload, pictureFieldAt, refuseStrayFiles, takeUploads, uploadBar, type Uploads } from "./uploads";
 import { wikilinkCompletion } from "./wikilinks";
 
 /**
@@ -52,7 +53,7 @@ export type EditorTarget =
   | { readonly kind: "new"; readonly folders: readonly string[]; readonly title?: string };
 
 /** The site's page types, and what the panel asks of them. */
-export type EditorForms = { readonly forms: PageForms } & Pick<typeof import("./page-form"), "newMistakes" | "showType" | "writeType">;
+export type EditorForms = { readonly forms: PageForms } & Pick<typeof import("./page-form"), "newMistakes" | "pictureField" | "showType" | "writeType">;
 
 export interface EditorInput {
   readonly target: EditorTarget;
@@ -64,6 +65,11 @@ export interface EditorInput {
   readonly mountContent?: BrowserScriptContext["mountContent"];
   /** The forms the site's theme has for its page types; none on a site without them. */
   readonly forms?: EditorForms;
+  /**
+   * What the reader may upload into the page; none where they may not, or the site takes no uploads. The panel opens
+   * without waiting for the answer, and offers uploads when it comes.
+   */
+  readonly uploads?: Promise<Uploads | undefined>;
   /** The page the panel opened on, which a draft kept for sign-in is saved under. */
   readonly pathname: string;
   /** Focus returns here when the panel closes. */
@@ -80,10 +86,10 @@ export interface EditorInput {
  * beside the rendered page.
  */
 const MODES: Record<"live" | "source" | "rich" | "split", { label: string; extension: () => Extension | Promise<Extension> }> = {
-  live: { label: "Live Preview", extension: livePreview },
-  source: { label: "Source", extension: () => [] },
+  live: { label: "Live Preview", extension: () => [livePreview(), uploadBar] },
+  source: { label: "Source", extension: () => uploadBar },
   rich: { label: "Rich text", extension: () => import("./rich-text").then(({ richText }) => richText()) },
-  split: { label: "Split", extension: () => [] },
+  split: { label: "Split", extension: () => uploadBar },
 };
 type Mode = keyof typeof MODES;
 /** theme-minimal's phone breakpoint: below it, Split's panes become Write and Preview tabs. */
@@ -297,7 +303,7 @@ function query<E extends Element>(root: ParentNode, selector: string): E {
 }
 
 /** Open the panel on `target`. Returns a function that closes it without asking, for navigation cleanup. */
-export function openEditor({ target, endpoint, base, mountContent, forms, pathname, opener, turnstileSiteKey, tracked }: EditorInput): () => void {
+export function openEditor({ target, endpoint, base, mountContent, forms, uploads, pathname, opener, turnstileSiteKey, tracked }: EditorInput): () => void {
   const offered = (Object.keys(MODES) as Mode[]).filter((mode) => mode !== "split" || mountContent);
   const dialog = document.createElement("dialog");
   dialog.className = "svartz-submissions";
@@ -367,6 +373,15 @@ export function openEditor({ target, endpoint, base, mountContent, forms, pathna
       lastEdit.hidden = false;
     }, 0);
   }
+  refuseStrayFiles(dialog);
+  const uploading = new Compartment();
+  /** What lets the source take files, once the site has said that the reader may send any. */
+  let taken: Extension = [];
+  void uploads?.then((offered) => {
+    if (!offered || !dialog.isConnected) return;
+    taken = takeUploads(offered);
+    view?.dispatch({ effects: uploading.reconfigure(taken) });
+  });
   const closers = dialog.querySelectorAll<HTMLButtonElement>("[data-close]");
   const title = dialog.querySelector<HTMLInputElement>('input[name="title"]');
   const folder = dialog.querySelector<HTMLSelectElement>('select[name="folder"]');
@@ -519,6 +534,9 @@ export function openEditor({ target, endpoint, base, mountContent, forms, pathna
   const editable = new Compartment();
   let view: EditorView | undefined;
   let original = "";
+  /** The source as it opened, and every change to it since; none once a draft took its place. */
+  let openedDoc: Text | undefined;
+  let since: ChangeSet | undefined;
   /**
    * The {@link Draft.sourceHash} of what the source holds: the loaded source's, or a restored draft's, so a draft
    * restored over a newer source still warns when it is offered again.
@@ -594,17 +612,20 @@ export function openEditor({ target, endpoint, base, mountContent, forms, pathna
    * mistake the page already had when it opened isn't theirs, so it holds nothing up.
    */
   function mistakes(): Pick<Mistake, "label" | "message" | "path">[] {
-    if (!view || !forms) return [];
+    if (!view || !forms || !openedDoc) return [];
+    const opened = { doc: openedDoc, ...(since && { moved: (place: number) => since!.mapPos(place, 1, MapMode.TrackDel) }) };
     const partial = [...source.querySelectorAll<HTMLInputElement>("[data-field] input")].filter(({ validity }) => validity.badInput).map((input) => {
       const row = input.closest<HTMLElement>("[data-field]")!;
       return { path: JSON.parse(row.dataset.field!), label: row.querySelector("label")!.textContent!, message: row.querySelector(".svartz-submissions-mistake")!.textContent! };
     });
     const typedInto = new Set(partial.map(({ path }) => JSON.stringify(path)));
-    return [...partial, ...forms.newMistakes(view.state.sliceDoc(), original, forms.forms).filter(({ path }) => !typedInto.has(JSON.stringify(path)))];
+    return [...partial, ...forms.newMistakes(view.state, opened, forms.forms).filter(({ path }) => !typedInto.has(JSON.stringify(path)))];
   }
 
   /** Whether the error says what the reader got wrong in the form. */
   let mistaken = false;
+  /** Whether the error says that a file isn't on the page yet. */
+  let awaited = false;
   /** Say what is wrong with each field, and go to the first when the form shows. */
   function showMistakes(wrong: ReturnType<typeof mistakes>) {
     showError({ message: wrong.map(({ label, message }) => `${label}: ${message}`).join(" ") });
@@ -616,6 +637,7 @@ export function openEditor({ target, endpoint, base, mountContent, forms, pathna
 
   function showError({ message, code, existing }: { message: string; code?: string; existing?: string }) {
     error.textContent = message;
+    awaited = false;
     conflict = code === "exists";
     if (existing) {
       const link = Object.assign(document.createElement("a"), { href: existing, textContent: "Open the existing page" });
@@ -648,7 +670,7 @@ export function openEditor({ target, endpoint, base, mountContent, forms, pathna
   /** Close on request, asking first when unsubmitted work would be lost. Ignored while sending. */
   function dismiss(): boolean {
     if (phase === "sending") return false;
-    if (phase !== "sent" && typed() && !window.confirm(target.kind === "edit" ? "Discard your edit?" : "Discard this page?")) return false;
+    if (phase !== "sent" && (typed() || (view && pendingUpload(view))) && !window.confirm(target.kind === "edit" ? "Discard your edit?" : "Discard this page?")) return false;
     // The reader discarded what they wrote; a draft still on offer, or one the panel couldn't load the source for, stays.
     if (!unrestored) forget();
     close(false);
@@ -783,6 +805,12 @@ export function openEditor({ target, endpoint, base, mountContent, forms, pathna
     if (!view || phase !== "editing" || !ready()) return;
     const turnstileToken = turnstile?.api.getResponse(turnstile.id);
     if (turnstileSiteKey && !turnstileToken) return showError({ message: UNVERIFIED });
+    const upload = pendingUpload(view);
+    if (upload) {
+      showError(upload);
+      awaited = true;
+      return upload.focus();
+    }
     const wrong = mistakes();
     if (wrong.length > 0) return showMistakes(wrong);
     // Sending what's on screen answers the offer: the kept draft gives way to it.
@@ -899,10 +927,17 @@ export function openEditor({ target, endpoint, base, mountContent, forms, pathna
           presentation.of([]),
           mediaRoot.of(endpoint.slice(0, -`/_svartz/${PLUGIN_ID}`.length)),
           wikilinkCompletion(endpoint),
+          uploading.of(taken),
+          ...(forms ? [pictureFieldAt.of((view, pos) => forms.pictureField(view, forms.forms, pos))] : []),
           ...(forms ? [siteForms.of({ forms: forms.forms, endpoint, picksType: target.kind === "edit" })] : []),
           ...(target.kind === "new" ? [placeholder("Write the page in Markdown.")] : []),
           EditorView.updateListener.of((update) => {
+            if (awaited && !pendingUpload(update.view)) {
+              awaited = false;
+              error.hidden = true;
+            }
             if (!update.docChanged) return;
+            since = since?.compose(update.changes);
             refreshPreview();
             if (type) forms!.showType(type, update.state.sliceDoc(), forms!.forms);
             if (phase !== "editing") return;
@@ -916,6 +951,8 @@ export function openEditor({ target, endpoint, base, mountContent, forms, pathna
         ],
       }),
     });
+    openedDoc = view.state.doc;
+    since = ChangeSet.empty(openedDoc.length);
     if (type) forms!.showType(type, markdown, forms!.forms);
     present();
     refreshPreview();
@@ -924,6 +961,7 @@ export function openEditor({ target, endpoint, base, mountContent, forms, pathna
   /** The draft's fields, in place of the panel's. Saved at once, so a sign-in draft no longer reopens the panel. */
   function restore({ markdown, note: text, ...rest }: Draft) {
     view?.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: markdown } });
+    since = undefined;
     note.value = text;
     if (rest.kind === "edit") {
       sourceHash = rest.sourceHash;

@@ -8,10 +8,11 @@
 import { fileURLToPath } from "node:url";
 import { definePlugin, getCompilerContributions, type NormalizedSvartzPlugin, type PluginContext, type SiteVaults, type SvartzPlugin } from "@svartz/core";
 import { mediaEmbeds, mediaNames } from "@svartz/plugins";
-import { MEDIA_TYPES, parseMediaReference, rehypeMedia } from "@svartz/plugins/media";
+import { MEDIA_TYPES, parseMediaReference, rehypeMedia, type MediaExtension } from "@svartz/plugins/media";
 import type { BrowserOptions } from "./browser";
 import { DEFAULT_LIMITS } from "./limits";
 import { PERMISSIONS } from "./permissions";
+import { limitedAs } from "./refusals";
 import type { MediaData, MediaOptions, MediaServerOptions } from "./server";
 
 export { DEFAULT_LIMITS } from "./limits";
@@ -29,7 +30,7 @@ const BROWSER_MODULE = fileURLToPath(new URL("./browser.js", import.meta.url));
 
 const NOTE = /\.(?:md|mdx|svx)$/i;
 
-const KINDS: ReadonlySet<string> = new Set(Object.values(MEDIA_TYPES).map(({ kind }) => kind));
+const KINDS: ReadonlySet<string> = new Set((Object.keys(MEDIA_TYPES) as MediaExtension[]).map(limitedAs));
 
 function fail(message: string): never {
   throw new Error(`[svartz:media] ${message}`);
