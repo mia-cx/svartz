@@ -150,9 +150,9 @@ export const countWords = (markdown: string): number => {
 export const extractHeadings = (markdown: string): TocEntry[] => {
   const slugger = new GithubSlugger();
   const headings: TocEntry[] = [];
-  // Links are HTML already, so whatever else has brackets shows them. Embeds are still to be filled in: a comment,
-  // which has no words either, keeps the space around each.
-  visit(markdownParser.parse(replaceEmbeds(markdown, () => "<!---->")), "heading", (node) => {
+  // Links are HTML already, so whatever else has brackets shows them. Embeds are still to be filled in: an empty image,
+  // which has no words either, keeps the space around each, and a line that starts with one can still be a heading.
+  visit(markdownParser.parse(replaceEmbeds(markdown, () => "![]()")), "heading", (node) => {
     const text = toString(node, { includeHtml: false, includeImageAlt: false });
     const slug = slugger.slug(text);
     if (text.trim()) headings.push({ depth: node.depth, text: text.trim(), slug });
@@ -162,23 +162,32 @@ export const extractHeadings = (markdown: string): TocEntry[] => {
 
 /**
  * The section of a note's source under the heading that `headingSlug` names, up to the next heading as high or higher.
- * An embed names a heading by what its source says, an image's alt text and a link's label included.
+ * An embed names a heading by what its source says, an image's alt text and a link's label included, or else by the
+ * words it shows, without HTML tags and pictures.
  */
 export const extractSectionMarkdown = (
   markdown: string,
   headingSlug: string,
 ): string | undefined => {
-  const slugger = new GithubSlugger();
-  const headings: { depth: number; line: number; slug: string | undefined }[] = [];
+  const [sources, words] = [new GithubSlugger(), new GithubSlugger()];
+  const slugOf = (slugger: GithubSlugger, text: string) => {
+    const name = text.replace(/!?\[\[([^\]|]*?)(?:\|([^\]]*))?\]\]/g, (_m, target, label) => label ?? target).trim();
+    return name ? slugger.slug(name) : undefined;
+  };
+  // One without a name still ends the section before it.
+  const headings: { depth: number; line: number; source: string | undefined; shown: string | undefined }[] = [];
   visit(markdownParser.parse(markdown), "heading", (node) => {
-    const name = toString(node)
-      .replace(/!?\[\[([^\]|]*?)(?:\|([^\]]*))?\]\]/g, (_m, target, label) => label ?? target)
-      .trim();
-    // One without a name still ends the section before it.
-    if (node.position) headings.push({ depth: node.depth, line: node.position.start.line - 1, slug: name ? slugger.slug(name) : undefined });
+    if (!node.position) return;
+    headings.push({
+      depth: node.depth,
+      line: node.position.start.line - 1,
+      source: slugOf(sources, toString(node)),
+      shown: slugOf(words, toString(node, { includeHtml: false, includeImageAlt: false })),
+    });
   });
   const lines = markdown.split("\n");
-  const start = headings.findIndex(({ slug }) => slug === headingSlug);
+  const bySource = headings.findIndex(({ source }) => source === headingSlug);
+  const start = bySource < 0 ? headings.findIndex(({ shown }) => shown === headingSlug) : bySource;
   if (start < 0) return undefined;
   const end = headings.slice(start + 1).find(({ depth }) => depth <= headings[start]!.depth)?.line ?? lines.length;
   return lines.slice(headings[start]!.line, end).join("\n").trim();

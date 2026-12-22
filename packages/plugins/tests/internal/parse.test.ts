@@ -212,6 +212,8 @@ describe("heading extraction", () => {
     ["![Timeline](timeline.svg)", "timeline"],
     ["The [[raids/dawn|Dawn]] raid", "the-dawn-raid"],
     ["Use `![[note]]`", "use-note"],
+    ["<em>Costs</em> in full", "costs-in-full"],
+    ["<em>Costs</em> in full", "emcostsem-in-full"],
   ])("finds the section under %s", (heading, slug) => {
     expect(extractSectionMarkdown(`Before.\n\n## ${heading}\n\nIts text.\n\n## Next`, slug)).toBe(`## ${heading}\n\nIts text.`);
   });

@@ -32,6 +32,8 @@ it("lists headings by their plain text, under the ids the page gives them", asyn
         "## Use `[[note|label]]`, not \\[[note]]",
         "## <b>Salt</b> &amp; `<rope>`",
         "## [[Dawn|the *raid*]]",
+        "![[crest.svg]] Underlined\n===",
+        "![A crest](https://example.com/crest.svg) Underlined\n---",
         "## Dawn",
       ].join("\n\n")),
       { path: "crest.svg", slug: "crest", extension: ".svg", content: "", sourcePath: "/vault/crest.svg" },
@@ -44,7 +46,7 @@ it("lists headings by their plain text, under the ids the page gives them", asyn
   const hub = ctx.files.find(({ path }) => path === "Hub.md")!;
   expect(hub.toc!.map(({ text }) => text)).toEqual([
     "Dawn", "Before the raid and Nowhere", "A link to code and bold", "Marked #tagged", "Dawn", "House Quill", "House Vessa",
-    "Use ![[note]]", "Use [[note|label]], not [[note]]", "Salt & <rope>", "[[Dawn|the raid]]", "Dawn",
+    "Use ![[note]]", "Use [[note|label]], not [[note]]", "Salt & <rope>", "[[Dawn|the raid]]", "Underlined", "Underlined", "Dawn",
   ]);
 
   const ids: unknown[] = [];
