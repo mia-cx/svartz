@@ -183,10 +183,7 @@ export async function storeUpload({ database, bucket }: MediaStorage, upload: Up
     // Another bucket's copy isn't this one's, and a bucket can lose an object: then store it as if it were new.
     if (known && held && await bucket.head(held)) return { media: mediaOf(known), created: false };
 
-    // Node, under `svartz dev` or in a script, can't stream to R2, so there the whole file is read, and a byte more
-    // would show it's longer than it claims.
-    const { FixedLengthStream } = globalThis as { FixedLengthStream?: FixedLength };
-    const { bytes: head, ended } = await readUpTo(reader, FixedLengthStream ? HEAD_BYTES : bytes + 1);
+    const { bytes: head, ended } = await readUpTo(reader, HEAD_BYTES);
     const identified = identify(head);
     if (!identified) return refuse("unsupported_type", "Upload a PNG, JPEG, GIF, WebP or AVIF image, an MP4 or WebM video, or a PDF.");
     const { type, kind } = MEDIA_TYPES[identified.extension];
@@ -194,9 +191,12 @@ export async function storeUpload({ database, bucket }: MediaStorage, upload: Up
     if (!limit) return refuse("type_not_allowed", `Your account can't upload ${PLURALS[kind]}.`);
     if (bytes > limit * MEGABYTE) return refuse("too_large", `Your account can upload ${PLURALS[kind]} of up to ${limit} MB.`);
     const mismatch = () => refuse("wrong_hash", "The file didn't arrive as it was sent. Try again.");
-    // Set when more of the file is still to come, which only a Worker leaves unread.
-    const Streaming = ended ? undefined : FixedLengthStream;
-    if (!Streaming && head.byteLength !== bytes) return mismatch();
+    const { FixedLengthStream } = globalThis as { FixedLengthStream?: FixedLength };
+    // Node, under `svartz dev` or in a script, can't stream to R2, so there the rest is read now that the file is
+    // allowed, and a byte past its length would show it's longer than it claims.
+    const rest = ended || FixedLengthStream ? undefined : await readUpTo(reader, bytes - head.byteLength + 1);
+    const whole = ended ? head : rest && concat([head, rest.bytes]);
+    if (whole && whole.byteLength !== bytes) return mismatch();
 
     const file = { hash, bytes, ...identified };
     const copy: Copy = { key: `${fileName(file)}/${crypto.randomUUID()}`, bucket: id, hash };
@@ -208,7 +208,7 @@ export async function storeUpload({ database, bucket }: MediaStorage, upload: Up
     };
     await reserveCopy(database, copy);
     try {
-      await (Streaming ? putStream(Streaming, put, head, reader, bytes) : put(head));
+      await (whole ? put(whole) : putStream(FixedLengthStream!, put, head, reader, bytes));
     } catch (error) {
       await discard();
       if (error instanceof Error && /checksum/i.test(error.message)) return mismatch();

@@ -36,3 +36,35 @@ it("refuses a file that isn't as long as the script says, which would slip past 
     await site.dispose();
   }
 });
+
+it("refuses a file over its limit after reading only its start, from a script too", async () => {
+  const site = await startSite();
+  try {
+    const CHUNK = 64 * 1024;
+    const start = await readFile(new URL("./fixtures/clip.webm", import.meta.url));
+    const chunks = 160;
+    let sent = 0;
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const chunk = new Uint8Array(CHUNK);
+        if (sent === 0) chunk.set(start);
+        sent++;
+        controller.enqueue(chunk);
+        if (sent === chunks) controller.close();
+      },
+      cancel() {
+        cancelled = true;
+      },
+    }, { highWaterMark: 0 });
+
+    const result = await storeUpload({ database: site.db, bucket: site.bucket }, { hash: "a".repeat(64), bytes: chunks * CHUNK, body, uploader: "importer", limits: { video: 1 } });
+
+    expect(result).toMatchObject({ refused: "too_large" });
+    // The 512 KiB it takes to tell what a file is.
+    expect(sent).toBe(8);
+    expect(cancelled).toBe(true);
+  } finally {
+    await site.dispose();
+  }
+});

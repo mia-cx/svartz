@@ -51,9 +51,15 @@ const assetUrl = (links: AgentMarkdownLinks, target: string): string | undefined
   return url && `${url}${/[?#].*$/.exec(target)?.[0] ?? ""}`;
 };
 
-/** An image that names an upload: readers of the copy have no player or download link, so only an image stays one. */
-const mediaMarkdown = (media: MediaReference, alt: string | null | undefined, links: AgentMarkdownLinks): string =>
-  media.kind === "image" ? `![${escapeLabel(alt ?? "")}](${links.media(media.name)})` : `[${escapeLabel(alt || media.name)}](${links.media(media.name)})`;
+/**
+ * An image that names an upload: readers of the copy have no player or download link, so only an image stays one. A link
+ * can't hold another, so `inLink` anything else is its words alone, and the link around it keeps working.
+ */
+function mediaMarkdown(media: MediaReference, alt: string | null | undefined, links: AgentMarkdownLinks, inLink = false): string {
+  if (media.kind === "image") return `![${escapeLabel(alt ?? "")}](${links.media(media.name)})`;
+  const label = escapeLabel(alt || media.name);
+  return inLink ? label : `[${label}](${links.media(media.name)})`;
+}
 
 /** A reference definition's destination, rewritten like an inline link's. Undefined keeps it as authored. */
 function definitionUrl(target: string, links: AgentMarkdownLinks): string | undefined {
@@ -74,25 +80,31 @@ function embedReplacements(source: string, links: AgentMarkdownLinks): Replaceme
   const definitions = new Map<string, string>();
   // The first definition of a name counts.
   visit(tree, "definition", ({ identifier, url }) => void (definitions.has(identifier) || definitions.set(identifier, url)));
+  const linked = new Set<unknown>();
+  visit(tree, ["link", "linkReference"], (link) => visit(link, ["image", "imageReference"], (image) => void linked.add(image)));
   visit(tree, (node) => {
     const start = node.position?.start.offset;
     if (start === undefined) return;
     if (node.type === "link") {
       const media = parseMediaReference(node.url);
-      const destination = media && linkDestination(source, node);
-      if (destination) replacements.push({ ...destination, text: links.media(media.name) });
+      if (!media) return;
+      const destination = linkDestination(source, node);
+      // An autolink, `<media:…>`, has no destination of its own, and none could hold a relative URL.
+      replacements.push(destination
+        ? { ...destination, text: links.media(media.name) }
+        : { start, end: node.position!.end.offset!, text: `[${media.name}](${links.media(media.name)})` });
       return;
     }
     if (node.type === "imageReference") {
       // An image's definition is rewritten where it stands; anything else becomes a link here.
       const media = parseMediaReference(definitions.get(node.identifier) ?? "");
-      if (media && media.kind !== "image") replacements.push({ start, end: node.position!.end.offset!, text: mediaMarkdown(media, node.alt, links) });
+      if (media && media.kind !== "image") replacements.push({ start, end: node.position!.end.offset!, text: mediaMarkdown(media, node.alt, links, linked.has(node)) });
       return;
     }
     if (node.type === "image") {
       const media = parseMediaReference(node.url);
       if (media) {
-        replacements.push({ start, end: node.position!.end.offset!, text: mediaMarkdown(media, node.alt, links) });
+        replacements.push({ start, end: node.position!.end.offset!, text: mediaMarkdown(media, node.alt, links, linked.has(node)) });
         return;
       }
       const url = assetUrl(links, node.url);
@@ -100,9 +112,13 @@ function embedReplacements(source: string, links: AgentMarkdownLinks): Replaceme
       return;
     }
     if (node.type === "html") {
+      for (const { name, value, start: from, end: to } of node.value.includes("media:") ? urlAttributes(node.value) : []) {
+        const media = parseMediaReference(value);
+        if (!media || source.slice(start + from, start + to) !== node.value.slice(from, to)) continue;
+        replacements.push({ start: start + from, end: start + to, text: `${name}="${writeAttribute(links.media(media.name))}"` });
+      }
       for (const span of htmlAssetSpans(node.value)) {
-        const media = parseMediaReference(span.target);
-        const url = media ? links.media(media.name) : assetUrl(links, span.target);
+        const url = parseMediaReference(span.target) ? undefined : assetUrl(links, span.target);
         // A tag inside a blockquote or list loses its markers in `value`, so its offsets may not match the source.
         if (!url || source.slice(start + span.start, start + span.end) !== span.target) continue;
         replacements.push({ start: start + span.start, end: start + span.end, text: url });
@@ -231,6 +247,19 @@ function labelEnd(markdown: string, start: number): number {
 
 type HtmlNode = DefaultTreeAdapterMap["childNode"];
 
+/** The attributes in `html` that hold URLs, quoted or not, with each one's span. */
+function* urlAttributes(html: string): Generator<{ name: string; value: string; start: number; end: number }> {
+  const elements = (nodes: readonly HtmlNode[]): HtmlNode[] =>
+    nodes.flatMap((child) => ("childNodes" in child ? [child, ...elements(child.childNodes)] : [child]));
+  for (const element of elements(parseFragment(html, { sourceCodeLocationInfo: true }).childNodes)) {
+    if (!("tagName" in element) || !URL_ELEMENTS.has(element.tagName)) continue;
+    for (const { name, value } of element.attrs) {
+      const location = element.sourceCodeLocation?.attrs?.[name];
+      if (URL_ATTRIBUTES.has(name) && location) yield { name, value, start: location.startOffset, end: location.endOffset };
+    }
+  }
+}
+
 const isHtmlSpace = (char: string | undefined) => char === " " || char === "\t" || char === "\n" || char === "\f" || char === "\r";
 
 /**
@@ -291,20 +320,14 @@ export function rebaseLinks(markdown: string, from: URL, format: (url: URL) => s
         if (markdown[start] === "[" && markdown[close] === "]" && markdown[close + 1] === "(") replacements.push({ start: close + 1, end, text: `(${target})` });
       }
     } else if (node.type === "html") {
-      const elements = (nodes: readonly HtmlNode[]): HtmlNode[] =>
-        nodes.flatMap((child) => ("childNodes" in child ? [child, ...elements(child.childNodes)] : [child]));
-      for (const element of elements(parseFragment(node.value, { sourceCodeLocationInfo: true }).childNodes)) {
-        if (!("tagName" in element) || !URL_ELEMENTS.has(element.tagName)) continue;
-        for (const { name, value } of element.attrs.filter((attribute) => URL_ATTRIBUTES.has(attribute.name))) {
-          const location = element.sourceCodeLocation?.attrs?.[name];
-          // A tag inside a blockquote or list loses its markers in `value`, so its offsets may not match the source.
-          if (!location || markdown.slice(start + location.startOffset, start + location.endOffset) !== node.value.slice(location.startOffset, location.endOffset)) continue;
-          const rebased = name === "srcset"
-            ? srcsetCandidates(value).map(({ url, descriptors }) => [rebase(url) ?? url, descriptors].filter(Boolean).join(" ")).join(", ")
-            : rebase(value);
-          if (rebased !== undefined && rebased !== value) {
-            replacements.push({ start: start + location.startOffset, end: start + location.endOffset, text: `${name}="${writeAttribute(rebased)}"` });
-          }
+      for (const { name, value, start: from, end: to } of urlAttributes(node.value)) {
+        // A tag inside a blockquote or list loses its markers in `value`, so its offsets may not match the source.
+        if (markdown.slice(start + from, start + to) !== node.value.slice(from, to)) continue;
+        const rebased = name === "srcset"
+          ? srcsetCandidates(value).map(({ url, descriptors }) => [rebase(url) ?? url, descriptors].filter(Boolean).join(" ")).join(", ")
+          : rebase(value);
+        if (rebased !== undefined && rebased !== value) {
+          replacements.push({ start: start + from, end: start + to, text: `${name}="${writeAttribute(rebased)}"` });
         }
       }
     }
