@@ -11,7 +11,9 @@ import {
   attribute, element, findElement, findElements, hasClass, isBlank, isBlankInfobox, isElement, isInfobox, parseBody, parseData, plainText, relations, roles, text,
   type TemplateData,
 } from "./html";
+import { readInfobox, UNSHOWN, type Fields, type InfoboxRule, type Piece } from "./fields";
 import type { Refusal } from "./held";
+import { infoboxSource, type FilledInfoboxes } from "./infobox";
 import { LEFT_OUT, replaceLinks } from "./links";
 import { BLOCK_SOURCE, FOOTNOTE, INLINE_SOURCE, writeMarkdown, type FootnoteText } from "./markdown";
 import type { Note, Plan } from "./plan";
@@ -37,7 +39,11 @@ export type FindingKind =
   /** An address on the wiki that may lead to something held, by the address. */
   | "wiki-address"
   /** A table Markdown can't hold, kept as HTML. */
-  | "html-table";
+  | "html-table"
+  /** An infobox parameter the mapping has no field for, or an infobox it can't use. */
+  | "unmapped-parameter"
+  /** What a field couldn't hold of an infobox's value. */
+  | "unread-value";
 
 export interface Finding {
   readonly kind: FindingKind;
@@ -47,6 +53,8 @@ export interface Finding {
 
 export interface ConvertedArticle {
   readonly markdown: string;
+  /** Its page type and that type's fields, from an infobox the mapping covers. */
+  readonly fields: Fields;
   /** Its categories as tags. */
   readonly tags: readonly string[];
   readonly findings: readonly Finding[];
@@ -55,8 +63,8 @@ export interface ConvertedArticle {
 export interface ArticleSource {
   /** Parsoid's HTML of the revision. */
   readonly html: string;
-  /** The article's infoboxes with their values, in order, when Parsoid left them blank: see `fillInfoboxes`. */
-  readonly infoboxHtml?: string;
+  /** The article's infoboxes with their values, in order, when Parsoid left them blank: see `infoboxFiller`. */
+  readonly infoboxes?: FilledInfoboxes;
 }
 
 export interface ConvertContext {
@@ -65,6 +73,8 @@ export interface ConvertContext {
   readonly note: Note;
   /** Categories the wiki hides from readers, which become no tags. */
   readonly hiddenCategories: ReadonlySet<string>;
+  /** What the infoboxes of a template become in this article. */
+  readonly rule: (template: string) => InfoboxRule | undefined;
   /** Why an address can't stay, if it can't. */
   readonly checkLink: (url: string) => Refusal | undefined;
   /** Takes the addresses of people who edited without an account out of a name. */
@@ -160,13 +170,13 @@ export function unlinkTags(markdown: string, wiki: Wiki, tags: ReadonlySet<strin
 }
 
 /** Writes one article. A closure rather than a class: every step shares what the ones before it found out. */
-export function convertArticle(source: ArticleSource, { wiki, plan, note, hiddenCategories, checkLink, clean }: ConvertContext): ConvertedArticle {
+export function convertArticle(source: ArticleSource, { wiki, plan, note, hiddenCategories, rule: ruleOf, checkLink, clean }: ConvertContext): ConvertedArticle {
   const base = wiki.articleUrl.replace("$1", "");
   /** A link's whole address. Parsoid writes one to a page of the wiki as `./Title`, wherever its articles live. */
   const linkUrl = (href: string) => absoluteUrl(href.replace(/^\.\/([^?#]*)/, (_link, title: string) =>
     base + (base.includes("?") ? title.replaceAll("&", "%26") : title)), base);
   const body = parseBody(source.html);
-  const filled = source.infoboxHtml === undefined ? undefined : parseBody(source.infoboxHtml);
+  const filled = source.infoboxes && parseBody(source.infoboxes.html);
   const findings: Finding[] = [];
   const found = (kind: FindingKind, name = "") => {
     if (!findings.some((finding) => finding.kind === kind && finding.name === name)) findings.push({ kind, name });
@@ -193,7 +203,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
           // A parser function, such as DISPLAYTITLE, is part of MediaWiki rather than a template.
           if (!target || target.function) continue;
           const name = (target.href?.replace(/^\.\//, "") ?? target.wt ?? "").replaceAll("_", " ").trim();
-          found("template", name.replace(/^[^:]+:/, ""));
+          if (!ruleOf(name)) found("template", name.replace(/^[^:]+:/, ""));
         }
       }
     }
@@ -380,6 +390,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
       }
       if (child.type !== "element" || DROPPED.has(child.tagName) || isHidden(child)) return [];
       const inside = (parent: Element) => parent.children.flatMap((grandchild) => clean(grandchild, literal || parent.tagName === "pre"));
+      if (emptied.has(child)) return [];
       if (isBlankInfobox(child) && filledInfoboxes.has(child)) return fromFilled(child, (box) => clean(box, literal));
       if (isReference(child)) {
         const label = footnoteLabel(child);
@@ -632,7 +643,8 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
       else child.children.filter(isElement).forEach(read);
     };
     node.children.filter(isElement).forEach(read);
-    return [...images, ...(rows.length > 0 ? [markdownTable([[title, []], ...rows], false)] : [])];
+    // One whose values are fields by now may have a title left to show.
+    return [...images, ...(rows.length > 0 || (mapped.has(node) && title.length > 0) ? [markdownTable([[title, []], ...rows], false)] : [])];
   }
 
   // ---- Everything else
@@ -718,6 +730,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
       return label === undefined ? [] : [footnoteReference(label)];
     }
     if (isReferenceList(node)) return [element(REFERENCES, {}, [])];
+    if (emptied.has(node)) return [];
     if (isInfobox(node)) return filledInfoboxes.has(node) ? fromFilled(node, infobox) : infobox(node);
     if (isGallery(node)) return gallery(node);
     if (node.tagName === "figure") return figure(node);
@@ -764,6 +777,57 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     return content;
   }
 
+  /** A value of an infobox, piece by piece. */
+  function piecesOf(node: Element): Piece[] {
+    return node.children.flatMap((child): Piece[] => {
+      if (child.type === "text") return [{ kind: "text", text: child.value.replace(/\s+/g, " ") }];
+      if (!isElement(child) || DROPPED.has(child.tagName) || isHidden(child)) return [];
+      const gap: Piece = { kind: "break", text: "" };
+      if (child.tagName === "br") return [gap];
+      if (isReference(child) || child.tagName === "table") return [{ kind: "other", text: isReference(child) ? "" : plainText(child) }];
+      if (isMedia(child)) {
+        const src = mediaSource(child);
+        return src ? [{ kind: child.tagName === "img" ? "image" : "other", text: "", url: originalFile(src) }] : [];
+      }
+      if (isFile(child) && !findElement(child, isMedia)) return [{ kind: "text", text: plainText(child).replace(/^[^:]+:/, "") }];
+      if (child.tagName === "a" && !findElement(child, isMedia)) {
+        const label = showsRefused(child) ? LEFT_OUT : plainText(child);
+        const target = destination(child);
+        if (target.kind === "note") return [{ kind: "note", text: label, note: target.note }];
+        return [target.kind === "url" ? { kind: "address", text: label, url: target.url } : { kind: "text", text: label, isLink: true }];
+      }
+      const inside = piecesOf(child);
+      return ["p", "div", "li", "dd", "dt", "h1", "h2", "h3", "h4", "h5", "h6"].includes(child.tagName) ? [gap, ...inside, gap] : inside;
+    });
+  }
+
+  /** Infoboxes that a rule covers, and those of them with nothing left to show. */
+  const mapped = new Set<Element>(), emptied = new Set<Element>();
+  let fields: Fields = {};
+  for (const infobox of findElements(body, isInfobox)) {
+    const box = filledInfoboxes.get(infobox) ?? infobox;
+    const { template, parameters } = infoboxSource(body, infobox);
+    const rule = template === undefined ? undefined : ruleOf(template);
+    if (!template || !rule) continue;
+    const name = template.replace(/^[^:]+:/, "");
+    if ("type" in fields || source.infoboxes?.raw) {
+      // An article has one page type, and wikitext the wiki wouldn't render says nothing for sure.
+      if ("type" in fields) found("unmapped-parameter", `${name}: a second infobox`);
+      for (const node of findElements(box, (child) => attribute(child, UNSHOWN) !== undefined)) box.children = box.children.filter((child) => child !== node);
+      continue;
+    }
+    const read = readInfobox(box, {
+      rule, template: name, parameters, titles: [note.title, note.wikiTitle, ...(note.shownTitle ? [note.shownTitle] : [])], pieces: piecesOf, found,
+      findNote: (title) => {
+        const target = plan.find(title);
+        return target.kind === "note" && target.note !== note ? target.note : undefined;
+      },
+    });
+    fields = read.fields;
+    mapped.add(box);
+    if (read.isEmpty) emptied.add(infobox);
+  }
+
   // An infobox's headings become table rows, so they neither take a slug nor count for the shift.
   const headings: Element[] = [];
   const collectHeadings = (node: Element) => {
@@ -792,5 +856,5 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     const isList = (next: ElementContent | undefined) => isElement(next) && next.tagName === REFERENCES;
     return !isList(after[0]) || !(after[1] === undefined || (isElement(after[1]) && HEADING.test(after[1].tagName)));
   });
-  return { markdown: writeMarkdown(content, footnotes), tags: [...tags], findings };
+  return { markdown: writeMarkdown(content, footnotes), fields, tags: [...tags], findings };
 }

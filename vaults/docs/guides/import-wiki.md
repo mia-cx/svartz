@@ -33,7 +33,7 @@ Give it the wiki's address, or any page on it. The importer shows the licence th
 - Categories become tags, except those the wiki hides.
 - Images, sound and video keep pointing at the source wiki.
 - A gallery becomes a `[!gallery]` [[themes/wiki|callout]], with each caption as its image's alt text.
-- An infobox becomes its images and a table, where it sat in the article. Other templates keep what they showed.
+- An infobox becomes its images and a table, where it sat in the article, or [[#Turn infoboxes into fields|fields of a page type]]. Other templates keep what they showed.
 - A table that Markdown can't hold, such as one with merged cells, stays HTML. So does a table readers can fold.
 
 Two notes come with the articles. `Source licence` credits the wiki and is published with them. `Import report` is private and lists what needs a look: templates, missing files, errors, HTML tables, renamed articles and links to articles that didn't come over. The next import from the same wiki replaces its report. If you already have a note with either name, yours stays and the importer's gets a number.
@@ -93,6 +93,58 @@ The report can't tell when an older edit of another article has the same text in
 When the importer can't tell whether a title is held, it holds back and the report says so. That happens when you import single articles and one links to a title that differs from a held one only in its capitals.
 
 A mapping only counts for edits that aren't imported yet. To hold something you already imported, start again in a new repository.
+
+## Turn infoboxes into fields
+
+An imported article can get the same infobox as the pages you write in Svartz: a [[themes/wiki#Page types|page type]] with its fields. Under `infoboxes`, the mapping file says which page type a template stands for, and where each of its parameters goes:
+
+```yaml
+infoboxes:
+  - template: Alliance
+    type: alliance
+    fields:
+      logo: { field: avatar, kind: media }
+      creationdate: { field: founded, kind: date }
+      allies: { field: allies, kind: links }
+      status: { field: status, kind: choice, options: [active, disbanded] }
+      # "109 (November 16 2026)": the number, then the day it was counted.
+      members:
+        - { field: member count, kind: number }
+        - { field: counted on, kind: date }
+```
+
+An article with that infobox then starts with fields, and the infobox leaves its text:
+
+```yaml
+type: "alliance"
+avatar: "https://static.example.org/a/ab/Logo.png"
+founded: "2025-08-18"
+allies:
+  - "[[La Commune]]"
+member count: 109
+counted on: "2026-11-16"
+```
+
+Use the kind the field has in your page type:
+
+| `kind` | What it reads |
+| --- | --- |
+| `text` | What the wiki shows, on one line. Links to articles stay links. Use it for a kind that isn't in this table, too. |
+| `number` | `1,093` and `1 093` become `1093`. |
+| `date` | `August 18th 2025`, `18 August 2025` and `21/8/2025`, with English months. For dates like `12/08/2025`, say which number is the month: `written: day/month/year` or `written: month/day/year`. |
+| `choice` | One of its `options`, in any capitals. |
+| `link`, `links` | Names of imported articles, by title or redirect, linked on the wiki or not. |
+| `media` | The address of an image, on the wiki. |
+| `url` | A web address. |
+
+- What a field can't hold stays in the article: "August 2025" is no day, and "Unknown" is no article. The infobox then keeps those rows, and the report lists them, so you can fill in the field by hand and delete the row. A parameter that isn't in the mapping stays too.
+- With two fields for one parameter, the first gets what stands before the brackets and the second what's in them.
+- To give some articles another page type, add the template a second time, above or below, with those articles under `pages`.
+- Each older edit gets the fields its infobox had then. When a parameter had another name in the past, add that name to `fields` as well. A template's old names count by themselves as long as the wiki still redirects them.
+- An article has one page type, from its first infobox that's in the mapping. The import doesn't make the page types: define them in the vault's `types/` folder.
+- It reads portable infoboxes, which Fandom, wiki.gg and Miraheze wikis use. One made from a table stays a table.
+
+The import stops before it writes anything when the mapping names a template or article the wiki doesn't have, or a kind it doesn't know. The mapping has to be right before you import the history: it only counts for edits that aren't imported yet.
 
 ## When the wiki's API is elsewhere
 

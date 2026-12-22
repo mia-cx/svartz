@@ -173,7 +173,7 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
     const plan = planVault({ wiki, contents, mapping, imported, held, isPartial: only.length > 0, clean });
     if (!(yield* accept(plan))) return undefined;
 
-    const read = revisionReader({ wiki, plan, held, clean, hiddenCategories: new Set(contents.hiddenCategories) });
+    const read = revisionReader({ wiki, plan, mapping, held, clean, hiddenCategories: new Set(contents.hiddenCategories) });
     const checkLink = linkChecker({ wiki, held, find: plan.find });
     const gate = new LastGate({ withoutKnown, refuses: (url) => checkLink(url) !== undefined, files: present.map(([file]) => file) });
     const converted: { note: Note; article: ConvertedArticle }[] = [];
@@ -205,7 +205,7 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
 
     /** A note's text, given the tags that have a page. */
     const textOf = ({ note, article }: (typeof converted)[number], tags: ReadonlySet<string>) => gate.content(writeNote({
-      title: noteTitle(note), aliases: note.aliases, tags: article.tags, from: revisionAddress(wiki, note.page.id, note.page.revision),
+      title: noteTitle(note), fields: article.fields, aliases: note.aliases, tags: article.tags, from: revisionAddress(wiki, note.page.id, note.page.revision),
       body: linkCategories(article.markdown, note, wiki, tags),
     }), note.file);
     const tagsWith = (articles: typeof converted) => new Set([...tagsOf(wiki, present), ...articles.flatMap(({ article }) => article.tags)]);

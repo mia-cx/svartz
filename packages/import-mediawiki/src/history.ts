@@ -6,7 +6,7 @@ import { Effect } from "effect";
 import { createHash } from "node:crypto";
 import { isRevisionFailure, revisionReader, type PageContent } from "./articles";
 import { revisionAddress, type History, type Revision, type Wiki, type WikiContents } from "./client";
-import { categoryTag, linkCategories, unlinkTags, type Finding } from "./convert";
+import { categoryTag, linkCategories, unlinkTags, type Finding, type FindingKind } from "./convert";
 import { ANONYMOUS, author, commitSummary, importer, mayHoldAddress, quiet } from "./credit";
 import { RepositoryUnfit, WikiRequestFailed } from "./errors";
 import { LastGate, type Caught } from "./gate";
@@ -19,6 +19,9 @@ import { LICENCE_NOTE, planVault, type Note, type Plan } from "./plan";
 import { wikiOrigin, writeLicence, type HistoryCounts, type LocalChange } from "./report";
 import { CommitWriter, dropProgress, findProgress, finish, type FileChange, type JobName, type Repository } from "./repository";
 import { comparePages, readVault, type Vault } from "./vault";
+
+/** What the report says about every edit, not only about the text an article ends on. */
+const IN_EVERY_EDIT = new Set<FindingKind>(["held", "wiki-address", "unmapped-parameter"]);
 
 /** Part of what names an import's progress, with the mapping, what the wiki hides and who edited it without an account: when any changes, it starts over. A new number keeps commits of another format from being gone on from. */
 const FORMAT = 6;
@@ -211,9 +214,9 @@ export const importHistory = (job: HistoryJob) =>
           const target = book.find(note.wikiTitle);
           verb = target ? `Redirect ${note.title} to ${target.title}` : `Redirect ${note.title}`;
         } else {
-          findings.push(...content.findings.filter(({ kind }) => isLast || kind === "held" || kind === "wiki-address").map((finding) => ({ note, finding })));
+          findings.push(...content.findings.filter(({ kind }) => isLast || IN_EVERY_EDIT.has(kind)).map((finding) => ({ note, finding })));
           changes.push(...book.writeArticle(note, {
-            title: noteTitle(note), tags: content.tags, from: address, body: linkCategories(content.markdown, note, wiki, tags),
+            title: noteTitle(note), fields: content.fields, tags: content.tags, from: address, body: linkCategories(content.markdown, note, wiki, tags),
           }));
         }
 
