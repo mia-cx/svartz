@@ -91,15 +91,30 @@ describe("note embeds", () => {
   // Proves an embed shows the section its source link leads to: the page keeps the space beside a picture in the id, so
   // these headings are `costs-` and `costs`. Only when no heading has the id does one that shows the same words count.
   it.each([
-    ["the heading with the id", "## <em>Costs</em> ![Chart](chart.svg)\n\nIn a chart.\n\n## <em>Costs</em>\n\nIn words.", "In words.", "In a chart."],
-    ["the only heading with the words", "## Costs ![Chart](chart.svg)\n\nIn a chart.\n\n## Gains\n\nNone.", "In a chart.", "None."],
-  ])("transcludes %s when a heading has a picture beside its words", (_case, report, shown, other) => {
+    ["the heading with the id", "## <em>Costs</em> ![Chart](chart.svg)\n\nIn a chart.\n\n## <em>Costs</em>\n\nIn words.", "In words.", "In a chart.", "costs"],
+    ["the only heading with the words", "## Costs ![Chart](chart.svg)\n\nIn a chart.\n\n## Gains\n\nNone.", "In a chart.", "None.", "costs-"],
+  ])("transcludes %s when a heading has a picture beside its words", (_case, report, shown, other, id) => {
     const source = note("home.md", "![[Report#Costs]]");
     transformEmbeds().transformEmbeds!.run(context([source, note("Report.md", report)]));
 
-    expect(source.content).toContain('href="../Report/#costs"');
+    expect(source.content).toContain(`href="../Report/#${id}"`);
     expect(source.content).toContain(shown);
     expect(source.content).not.toContain(other);
+  });
+
+  it("fills in an embed with code in its label, and none that code holds or cuts", () => {
+    const cut = "![[Dawn|a `b]] c` d";
+    const source = note("home.md", `![[Dawn|the \`raid\`]]\n\n${cut}\n\n![[\`Dawn\`|x]]`);
+    transformEmbeds().transformEmbeds!.run(context([source, note("Dawn.md", "Won.")]));
+    expect(source.content).toContain('<a href="../Dawn/">the `raid`</a>');
+    expect(source.content).toContain("Won.");
+    expect(source.content).toMatch(/!\[\[Dawn\|a `b\]\] c` d\n\n!\[\[`Dawn`\|x\]\]$/);
+  });
+
+  it("formats the label of a wikilink in what it transcludes", () => {
+    const source = note("home.md", "![[Report]]");
+    transformEmbeds().transformEmbeds!.run(context([source, note("Report.md", "Told in [[Dawn|the *raid* `<x>`]]."), note("Dawn.md", "Won.")]));
+    expect(source.content).toContain('<a href="../Dawn/">the *raid* `<x>`</a>');
   });
 
   it("resolves an embed by physical basename when frontmatter slugs change the URLs", () => {

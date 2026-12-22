@@ -185,22 +185,53 @@ describe("extractRawLinks", () => {
   });
 });
 
+describe("wikilinks with formatting in their label", () => {
+  it.each([
+    ["Before [[Dawn|the *raid*]] and after", "[[Dawn|the *raid*]]", "the raid"],
+    ["[[Dawn#Losses|the `raid`]]", "[[Dawn#Losses|the `raid`]]", "the raid"],
+    ["[[Dawn|**The** ~~first~~ _raid **ever**_]]", "[[Dawn|**The** ~~first~~ _raid **ever**_]]", "The first raid ever"],
+    // A bracket in code closes nothing.
+    ["[[Dawn|the `raids[0]` entry]]", "[[Dawn|the `raids[0]` entry]]", "the raids[0] entry"],
+    ["| Raid |\n| - |\n| [[Dawn\\|the *raid*]] |", "[[Dawn\\|the *raid*]]", "the raid"],
+    ["*Told in [[Dawn|the **raid**]]*", "[[Dawn|the **raid**]]", "the raid"],
+    ["An [[ open bracket, *then* [[Dawn|the *raid*]]", "[[Dawn|the *raid*]]", "the raid"],
+    // Brackets in code start no other link, in emphasis either.
+    ["[[Dawn|write `[[` *or `[[x]]`*]]", "[[Dawn|write `[[` *or `[[x]]`*]]", "write [[ or [[x]]"],
+  ])("reads the one in %s", (markdown, raw, label) => {
+    expect(extractRawLinks(markdown)).toEqual([{ raw, target: "Dawn", section: raw.includes("#") ? "Losses" : undefined, label, type: "wikilink" }]);
+  });
+
+  it("reads them in the order they are written, among plain ones", () => {
+    expect(extractRawLinks("[[A|*a*]], *[[B|b]]*, [c](C.md) and [[D|`d`]] [[E]]").map(({ target }) => target)).toEqual(["A", "B", "C.md", "D", "E"]);
+  });
+
+  it.each([
+    "`[[Dawn|the *raid*]]`", "\\[[Dawn|the *raid*]]", "![[Dawn|the *raid*]]", "<p>[[Dawn|the *raid*]]</p>",
+    // Neither a link nor a picture fits in a link's label.
+    "[[Dawn|see [the *raid*](https://example.com)]]", "[[Dawn|![a](b.png) raid]]",
+    // Emphasis that starts inside and ends outside belongs to neither.
+    "[[Dawn|the *raid]] ends*", "[[Dawn|the *[[raid* x]]",
+  ])("finds none in %s", (markdown) => {
+    expect(extractRawLinks(markdown)).toEqual([]);
+  });
+});
+
 describe("heading extraction", () => {
   it("uses Setext headings and stable duplicate IDs while ignoring code", () => {
     const markdown = ["# Hello *world*", "Hello world", "===========", "```md", "# Fake", "```", "## Hello world"].join("\n");
-    expect(extractHeadings(markdown)).toEqual([
+    expect(extractHeadings(markdown, () => "![]()")).toEqual([
       { depth: 1, text: "Hello world", slug: "hello-world" },
       { depth: 1, text: "Hello world", slug: "hello-world-1" },
       { depth: 2, text: "Hello world", slug: "hello-world-2" },
     ]);
-    expect(extractSectionMarkdown(markdown, "hello-world-1")).toBe("Hello world\n===========\n```md\n# Fake\n```\n## Hello world");
+    expect(extractSectionMarkdown(markdown, "hello-world-1")?.markdown).toBe("Hello world\n===========\n```md\n# Fake\n```\n## Hello world");
   });
 
   it("ends a section at a heading that holds only an image, which the contents list leaves out", () => {
     for (const image of ["![Timeline](timeline.svg)", "![[timeline.svg]]"]) {
       const markdown = `## Summary\n\nShort.\n\n## ${image}\n\nLong.\n\n## Costs`;
-      expect(extractSectionMarkdown(markdown, "summary")).toBe("## Summary\n\nShort.");
-      expect(extractHeadings(markdown).map(({ text }) => text)).toEqual(["Summary", "Costs"]);
+      expect(extractSectionMarkdown(markdown, "summary")?.markdown).toBe("## Summary\n\nShort.");
+      expect(extractHeadings(markdown, () => "![]()").map(({ text }) => text)).toEqual(["Summary", "Costs"]);
     }
     // Nothing names a heading without any text, so no section starts there.
     expect(extractSectionMarkdown("## ![](timeline.svg)\n\nLong.", "")).toBeUndefined();
@@ -215,7 +246,7 @@ describe("heading extraction", () => {
     ["<em>Costs</em> in full", "costs-in-full"],
     ["<em>Costs</em> in full", "emcostsem-in-full"],
   ])("finds the section under %s", (heading, slug) => {
-    expect(extractSectionMarkdown(`Before.\n\n## ${heading}\n\nIts text.\n\n## Next`, slug)).toBe(`## ${heading}\n\nIts text.`);
+    expect(extractSectionMarkdown(`Before.\n\n## ${heading}\n\nIts text.\n\n## Next`, slug)?.markdown).toBe(`## ${heading}\n\nIts text.`);
   });
 });
 
@@ -228,6 +259,7 @@ describe("extractDescription", () => {
     { name: "skips headings, code and embeds", markdown: "# Title\n\n```js\ncode\n```\n\n![[diagram.png]]\n\nSee [[guides/setup|the setup]] and [[faq]].", description: "See the setup and faq." },
     { name: "keeps inline code and hyphenated words", markdown: "Run `pnpm dev` for a well-known server.", description: "Run pnpm dev for a well-known server." },
     { name: "keeps a space at a hard break", markdown: "First line.  \nSecond line.\\\nThird line.", description: "First line. Second line. Third line." },
+    { name: "shows a wikilink's label without its formatting", markdown: "See [[raids|the `raids[0]` *entry*]] and `[[raids]]`.", description: "See the raids[0] entry and [[raids]]." },
     { name: "gives a note that is only an embed none", markdown: "![[diagram.png]]", description: "" },
     { name: "leaves out footnote marks", markdown: "It opened[^1] in May.[^note]\n\n[^1]: A leaflet.\n[^note]: Another.", description: "It opened in May." },
     { name: "leaves out footnote marks without a footnote, but not in code", markdown: "It opened[^1] in May. Write `[^1]` for a note.", description: "It opened in May. Write [^1] for a note." },
