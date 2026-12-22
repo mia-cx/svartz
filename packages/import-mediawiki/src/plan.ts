@@ -189,7 +189,7 @@ export function planVault({ wiki, contents, mapping, imported, held: heldOnWiki,
       (name === undefined ? undefined : { kind: "left-out", title: name, held: true });
     // The wiki's own titles tell `Secret case` from `Secret Case`. Only one it doesn't list may be a held one misspelt.
     const isListed = pages.has(full) || redirects.has(full);
-    const heldTitle = heldOut(heldOnWiki.page(full) ?? (isListed ? undefined : heldOnWiki.pageInAnyCase(full)));
+    const heldTitle = heldOut(heldOnWiki.page(full) ?? (isListed ? undefined : heldOnWiki.pageInAnySpelling(full)));
     if (heldTitle) return heldTitle;
     if (namespace?.id === FILE_NAMESPACE || namespace?.id === MEDIA_NAMESPACE) {
       const file = heldOut(heldOnWiki.file(name));

@@ -1,5 +1,6 @@
 /** The notes an import writes: what's in one, and how a later import knows them again. */
 import { articleAddress, readRevisionAddress, type Wiki, type WikiPage } from "./client";
+import type { Fields } from "./fields";
 import { frontmatter, ORIGIN_FIELD, readFrontmatter } from "./frontmatter";
 import type { Note } from "./plan";
 import { wikiOrigin } from "./report";
@@ -7,6 +8,8 @@ import { wikiOrigin } from "./report";
 /** What an import puts in a note. */
 export interface NoteContent {
   readonly title?: string;
+  /** Its page type and that type's fields. */
+  readonly fields: Fields;
   readonly aliases: readonly string[];
   readonly tags: readonly string[];
   /** The address of the revision it holds. */
@@ -14,16 +17,16 @@ export interface NoteContent {
   readonly body: string;
 }
 
-export const writeNote = ({ title, aliases, tags, from, body }: NoteContent): string =>
-  [frontmatter({ title, aliases, tags, [ORIGIN_FIELD]: from }), body].join("\n");
+export const writeNote = ({ title, fields, aliases, tags, from, body }: NoteContent): string =>
+  [frontmatter({ title, ...fields, aliases, tags, [ORIGIN_FIELD]: from }), body].join("\n");
 
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : []);
 
 /** Reads back a note that nobody changed since {@link writeNote} wrote it. */
 export const readNote = (note: string): NoteContent => {
-  const { title, aliases, tags, [ORIGIN_FIELD]: from } = readFrontmatter(note);
+  const { title, aliases, tags, [ORIGIN_FIELD]: from, ...fields } = readFrontmatter(note);
   return {
-    title: typeof title === "string" ? title : undefined, aliases: strings(aliases), tags: strings(tags), from: String(from),
+    title: typeof title === "string" ? title : undefined, fields: fields as Fields, aliases: strings(aliases), tags: strings(tags), from: String(from),
     body: note.replace(/^---\n[\s\S]*?\n---\n\n?/, ""),
   };
 };

@@ -21,8 +21,11 @@
 	let { shell, data, entry, summary, actions, content }: RendererProps<Article> = $props();
 
 	const infobox = $derived(infoboxContent(data, entry, (name) => assetHref(shell.vault, entry, name)));
-	/** With only notices or lists of its own, it reads as the plain note it was, which shows no description. */
-	const plain = $derived(!data.fields && !data.infobox && !data.hatnote && !data.defines);
+	/**
+	 * With only notices or lists of its own, it reads as the plain note it was, which shows no description. A description
+	 * the build made comes from the first paragraph, which follows anyway.
+	 */
+	const showsSummary = $derived(!entry.isDescriptionGenerated && Boolean(data.fields || data.infobox || data.hatnote || data.defines));
 	const lists = $derived(articleLists(entry, shell.vault, shell.themeConfig));
 </script>
 
@@ -31,7 +34,7 @@
 	{#if data.hatnote}<p class="hatnote"><DescText value={data.hatnote} entries={shell.vault.entries} /></p>{/if}
 	{#if data.notices?.length}<Notices notices={data.notices} pageTitle={entry.title} entries={shell.vault.entries} />{/if}
 	{#if infobox}<Infobox {infobox} {entry} vault={shell.vault} />{/if}
-	{#if !plain}{@render summary()}{/if}
+	{#if showsSummary}{@render summary()}{/if}
 	{@render content()}
 	{#if data.defines}<FieldTable type={data.defines} vault={shell.vault} />{/if}
 	{#if data.definesNotice}<NoticeList notice={data.definesNotice} vault={shell.vault} />{/if}
