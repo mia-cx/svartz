@@ -144,7 +144,7 @@ describe("transformOfm", () => {
     transformOfm().transformOfm!.run(ctx);
 
     expect(ctx.files[0]!.content).toContain(
-      '> <span class="callout-marker" data-callout="important" data-callout-fold="open" aria-hidden="true"></span> **Important**',
+      '> <span class="callout-marker" data-callout="important" data-callout-fold="open" data-callout-untitled="true" aria-hidden="true"></span> **Important**',
     );
   });
 

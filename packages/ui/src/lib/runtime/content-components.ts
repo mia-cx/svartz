@@ -12,6 +12,10 @@ export interface ContentComponentProps {
 	readonly language?: string;
 	readonly calloutType?: string;
 	readonly title?: string;
+	/** Whether a callout's `title` is only its type's name, since the author wrote none. */
+	readonly untitled?: boolean;
+	/** Whether a callout shows nothing below its title. */
+	readonly bodiless?: boolean;
 	readonly fold?: string;
 	readonly target?: string;
 	readonly children?: Snippet;

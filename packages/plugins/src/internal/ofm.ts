@@ -113,7 +113,10 @@ function transformCallouts(markdown: string): string {
       const foldState = fold === "+" ? "open" : fold === "-" ? "closed" : undefined;
       const foldAttribute = foldState ? ` data-callout-fold="${foldState}"` : "";
 
-      return `${quotePrefix}<span class="callout-marker" data-callout="${type}"${foldAttribute} aria-hidden="true"></span> **${title}**\n${quotePrefix.trimEnd()}`;
+      // The type's name stands in for a title, which the marker says: an author may write the same words.
+      const untitledAttribute = customTitle ? "" : ' data-callout-untitled="true"';
+
+      return `${quotePrefix}<span class="callout-marker" data-callout="${type}"${foldAttribute}${untitledAttribute} aria-hidden="true"></span> **${title}**\n${quotePrefix.trimEnd()}`;
     })
     .join("\n");
 }

@@ -126,11 +126,19 @@ it.each([
 	['> [!needs-sources]', "Needs sources Some of this doesn't say where it comes from."],
 	['> [!Disputed]\n> Two alliances claim it.', 'Disputed Two alliances claim it.'],
 	['> [!outdated] Old prices', 'Old prices War has changed since this was written.'],
+	// What it shows is the author's own, though it has no words.
+	['> [!stub]\n> ![](https://i.example/map.png)', 'Stub'],
+	['> [!stub] Map wanted\n> ![](https://i.example/map.png)', 'Map wanted'],
 	['> [!outdated]- Old prices\n> From *May*.\n>\n> - Oil\n> - Glass', 'Old prices From May. Oil Glass']
 ])('shows %j on a section', async (markdown, expected) => {
 	const pane = await preview(markdown, 'War');
 	expect([...pane.querySelectorAll('[role="note"]')].map(seen)).toEqual([expected]);
 	expect(pane.querySelector('.sv-callout')).toBeNull();
+});
+
+it("shows a notice's title unless the author wrote one, whatever its name looks like", async () => {
+	const pane = await preview('> [!old_pricing]\n\n> [!old_pricing] Old Pricing\n\n> [!stub] Stub\n> Soon.', undefined, [entry('notices/old_pricing.md', 'Check prices', { text: 'These may be out of date.' })]);
+	expect([...pane.querySelectorAll('[role="note"]')].map(seen)).toEqual(['Check prices These may be out of date.', 'Old Pricing These may be out of date.', 'Stub Soon.']);
 });
 
 it("shows the vault's own notices on sections, and leaves other callouts and quotes alone", async () => {
