@@ -17,6 +17,7 @@ export { default as PageActions } from './PageActions.svelte';
 export { default as SiteActions } from './SiteActions.svelte';
 export { default as SearchDialog } from './SearchDialog.svelte';
 export { default as DescText } from './DescText.svelte';
+export { getContentPage, type ContentPage } from './content-page.js';
 export * from './content/index.js';
 export { COLOR_MODE_KEY, COLOR_MODE_SCRIPT, COLOR_MODE_SCRIPT_HASH, currentColorMode, setColorMode, type ColorMode } from './color-mode.js';
 export { formatDate, isoDate, readingTime } from './format.js';

@@ -1122,6 +1122,23 @@ describe("Split", () => {
     expect(preview.getByRole("link", { name: "Ada Lovelace" }).element().classList).toContain("sv-link-internal");
   });
 
+  // Proves a content component that names its page, as a wiki's notices do, names the previewed one and not the one behind the editor.
+  it("titles the preview as the page it shows: the published page's title, or a new page's own", async () => {
+    const titles: Array<string | undefined> = [];
+    const view = { render: (_html: string, shown?: { title?: string }) => void titles.push(shown?.title), destroy: () => {} };
+    serve(() => Response.json({}), () => Response.json({ markdown: GUIDE }));
+    unmount = mount("/docs/wiki/guide/", OPTIONS, { base: "/docs", mountContent: async () => view });
+    await page.getByRole("button", { name: "Edit" }).click();
+    await page.getByRole("radio", { name: "Split" }).click();
+    await expect.poll(() => titles.at(-1)).toBe("Guide");
+    await userEvent.keyboard("{Escape}");
+
+    await page.getByRole("button", { name: "New page" }).click();
+    await page.getByRole("textbox", { name: "Title" }).fill("Raid of 2026");
+    await page.getByRole("radio", { name: "Split" }).click();
+    await expect.poll(() => titles.at(-1)).toBe("Raid of 2026");
+  });
+
   it("leaves the source's bytes as they were", async () => {
     const fetch = await openSplit(() => Response.json({ url: "https://github.com/acme/wiki/pull/7", number: 7 }, { status: 201 }));
     await userEvent.keyboard("Welcome.");

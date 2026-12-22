@@ -40,6 +40,8 @@ export async function createPreview(
   // `.js`, as tsup emits it beside this module in dist; Vite bundles it as a worker.
   const worker = new Worker(new URL("./preview-worker.js", import.meta.url), { type: "module", name: "svartz-submissions-preview" });
   let latest: PreviewSource | undefined;
+  /** The title of the page being rendered: the published one's, or the one a new page is named by. */
+  let title: string | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let busy = false;
   /** Whether the source changed since the render in flight started. */
@@ -54,7 +56,9 @@ export async function createPreview(
     busy = true;
     stale = false;
     const { markdown, note } = latest;
-    const path = "path" in note ? note.path : links.notes.find(({ href }) => href === note.page)?.path ?? "index.md";
+    const published = links.notes.find(({ href, path }) => "path" in note ? path === note.path : href === note.page);
+    const path = "path" in note ? note.path : published?.path ?? "index.md";
+    title = published?.title ?? path.slice(path.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "");
     worker.postMessage({ markdown, options: { ...links, path, base } } satisfies PreviewRequest);
   }
 
@@ -62,7 +66,7 @@ export async function createPreview(
     busy = false;
     if (stale) return render();
     if ("error" in data) console.error("[submissions] couldn't render the preview", data.error);
-    else view.render(data.html);
+    else view.render(data.html, { title });
   });
 
   // Links open beside the editor, and a heading's anchor scrolls the preview, so following one never leaves the page.

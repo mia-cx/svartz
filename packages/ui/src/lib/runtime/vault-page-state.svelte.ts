@@ -1,5 +1,6 @@
 import type { Component } from 'svelte';
 import { createVaultEntryView, decodeRoutePath, type ProtectedGroupPayload } from '@svartz/core';
+import { getContentPage, setContentPage } from '../content-page.js';
 import { setDeploymentBase } from '../deployment-base.js';
 import { browser } from '$app/environment';
 import {
@@ -41,10 +42,11 @@ export function artifactKeyToSlug(artifactKey: string | undefined): string | und
 export class VaultPageState {
 	#input: () => VaultPageInput;
 
-	/** Construct during component init: it gives descendants (logos, protected notes) the vault's deployment base. */
+	/** Construct during component init: it gives descendants the vault's deployment base, and content components their page. */
 	constructor(input: () => VaultPageInput) {
 		this.#input = input;
 		setDeploymentBase(() => this.artifacts.deploymentBasePath);
+		setContentPage(() => ({ vault: this.vault, title: this.entry?.title }));
 	}
 
 	unlockedGroups = $state<ReadonlyMap<string, ProtectedGroupPayload>>(new Map());
@@ -157,7 +159,8 @@ export class VaultPageState {
  * They remount when `pathname` or the rendered note (`noteHref`) changes: unlocking a hidden
  * note renders its header, and the page-actions region in it, without navigating. `note` is the
  * body a host page's `SvartzNoteContent` renders, which scripts then work on instead of the document's.
- * `contentComponents` are the page's, which scripts render HTML through (`context.mountContent`).
+ * `contentComponents` are the page's, which scripts render HTML through (`context.mountContent`), on the page's site.
+ * Call it during component init, after the page's `VaultPageState` is constructed.
  */
 export function useBrowserResources(
 	input: () =>
@@ -170,6 +173,7 @@ export function useBrowserResources(
 		  }
 		| undefined
 ): void {
+	const page = getContentPage();
 	$effect(() => {
 		if (!browser) return;
 		// Calling `input` tracks everything it reads, `noteHref` included; scripts get the pathname and note.
@@ -178,7 +182,7 @@ export function useBrowserResources(
 		const { artifacts, pathname, note, contentComponents } = resources;
 		// The renderer loads only when a script first shows content.
 		const mountContent = async (target: HTMLElement) =>
-			(await import('./mount-content.svelte.js')).mountContent(target, contentComponents);
+			(await import('./mount-content.svelte.js')).mountContent(target, contentComponents, () => page()?.vault);
 		let released = false;
 		let dispose: (() => void) | undefined;
 		void artifacts

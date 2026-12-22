@@ -1,7 +1,8 @@
-import type { ContentView } from '@svartz/core';
+import type { ContentView, VaultView } from '@svartz/core';
 import type { RootContent } from 'hast';
 import { fromDom } from 'hast-util-from-dom';
 import { mount, unmount } from 'svelte';
+import { contentPageContext } from '../content-page.js';
 import ContentTree from './ContentTree.svelte';
 import type { ContentComponents } from './content-components.js';
 
@@ -14,12 +15,19 @@ const markup = (node: ChildNode) => (node instanceof Element ? node.outerHTML : 
  *
  * A top-level block whose markup a render didn't change keeps its tree, and so its DOM: an edit to one paragraph of a
  * long page redraws that paragraph.
+ *
+ * The components read the site from `vault`, and the page's title from each `render`.
  */
-export function mountContent(target: HTMLElement, components: ContentComponents): ContentView {
+export function mountContent(target: HTMLElement, components: ContentComponents, vault?: () => VaultView | undefined): ContentView {
 	// Raw: a deep proxy would wrap each node anew on every render, so no block would ever be kept.
 	let nodes = $state.raw<RootContent[]>([]);
+	let title = $state<string>();
 	const tree = mount(ContentTree, {
 		target,
+		context: contentPageContext(() => {
+			const site = vault?.();
+			return site && { vault: site, title };
+		}),
 		props: {
 			get nodes() {
 				return nodes;
@@ -29,7 +37,8 @@ export function mountContent(target: HTMLElement, components: ContentComponents)
 	});
 	let shown = new Map<string, RootContent[]>();
 	return {
-		render(html) {
+		render(html, page) {
+			title = page?.title;
 			const template = document.createElement('template');
 			template.innerHTML = html;
 			const next = new Map<string, RootContent[]>();
