@@ -55,9 +55,7 @@ interface Shown {
 function isPublic(ctx: PluginContext, path: string, markdown: string): boolean {
   if (!/\.md$/i.test(path)) return false;
   try {
-    const { frontmatter, bodyMarkdown } = extractFrontmatter(markdown);
-    // A block that was there but read as nothing: the build refuses such a note, so the version can't say it's public.
-    if (frontmatter === undefined && bodyMarkdown !== markdown) return false;
+    const { frontmatter } = extractFrontmatter(markdown);
     return publishesNote(ctx.config, path, frontmatter) && frontmatter?.password_group === undefined;
   } catch {
     return false;
