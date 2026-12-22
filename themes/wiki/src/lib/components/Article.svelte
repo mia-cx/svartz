@@ -24,7 +24,7 @@
 	{#if infobox}<Infobox {infobox} {entry} vault={shell.vault} />{/if}
 	{@render summary()}
 	{@render content()}
-	{#if data.defines}<FieldTable type={data.defines} />{/if}
+	{#if data.defines}<FieldTable type={data.defines} vault={shell.vault} />{/if}
 </div>
 
 <style>

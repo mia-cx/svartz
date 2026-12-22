@@ -10,7 +10,11 @@ Say "page type", never "template": in Wplace a template is the overlay image peo
 
 - `page-types/kinds.ts` and `page-types.ts` run in the build, the theme and the browser editor. Import nothing from Svelte, Node or `@svartz/ui` there, types aside. Only `plugin.ts` is Node code, and `page-types/index.ts` never exports it.
 - A `FieldKind` owns everything about a value except its looks: its settings, parsing, the pages it links to, the file it names. Its component sits in `components/fields/`, keyed by the kind's name. Pass a set of kinds to `readPageTypes`; nothing looks one up globally.
-- Definitions and values never throw. A bad definition falls back to text, a bad value to plain text, and both become a `Problem` the build prints.
+- Ask `isPageOfType` whether a page is of a type. Comparing `type:` misses the pages of types that extend it.
+- Definitions and values never throw. A bad definition falls back to text, a bad value to plain text, and both become a `Problem` the build prints. The one `fatal` problem, types that extend each other in a circle, throws in `plugin.ts` only, because the editor reads half-written definitions too.
+- A child type's field is read from its parent's `raw` definition with the child's keys on top, so a kind gets the whole definition and needs `context.inherited` only to compare the two.
+- Walk values with `withRecords` when you collect links, files or categories, or those inside records go missing.
+- A category is a title on `file.categories`. `core:index` turns it into a tag, so nothing else spells one. The plugin sets it in `indexContent`, before `core:index`, because a link's category is named by the page the link resolved to.
 - The build check and `assetHref` both find a file with core's `attachmentPath`. Change the rule there, so a file the build accepts always renders.
 - Link fields reach backlinks by joining `file.rawLinks` before `core:resolve-links`. The renderer reads the resolved URL from the entry's `links` by the raw text, so the infobox and the graph can't disagree.
 - The build plugin runs in `allocateRoutes`. `compileNoteVersion` repeats `resolveLinks` to `transformEmbeds` for every past version of a note, so a warning from those stages would repeat too.

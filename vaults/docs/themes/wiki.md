@@ -78,9 +78,11 @@ The type's own page shows its body, as documentation for editors, above a table 
 | `colour` | `glass: "#f3c969"` | A swatch and the hex code. Keep the quotes: YAML reads a bare `#` as a comment. |
 | `url` | `patch notes: https://example.com/1-3` | A link to the address. |
 | `media` | `image: https://example.com/lantern.png` | The image. The first one without a `section` leads the infobox. |
+| `records` | A list of small records. See [[themes/wiki#Records\|Records]]. | Each record as a group of its own fields. |
 
 - Fields show in the order the type lists them: those without a `section` first, then each section. Blank fields are left out.
 - A field's `label` defaults to its name. The type's own `label` defaults to its page's title.
+- `required: true` makes the build warn about each page that leaves the field blank. The type's own page says the field is required.
 - `to` names the page type a link should point at, or a list of them. It shows in the field table; links to other pages still work.
 - `options` colours are `blue`, `cyan`, `teal`, `green`, `amber`, `orange`, `red`, `violet` and `neutral`.
 - `link` and `links` fields count as links from the page: they join the graph and the other page's "What links here". They find a page by its file name or alias, as links in the body do.
@@ -88,6 +90,66 @@ The type's own page shows its body, as documentation for editors, above a table 
 - A field can't use the name of page metadata, such as `title`, `tags`, `aliases`, `order`, `notices` or `type`, or a name the vault's [[reference/configuration|frontmatter settings]] give it. The build warns and skips it.
 - A password-protected note can't define a type, since public pages depend on it.
 - A `media` value is a web address. An attachment's file name works in `image`, or wherever another part of the vault already publishes the file.
+
+### Records
+
+A `records` field holds a repeated group, such as an item's upgrades. Its `fields` define what each record has, with any kind except `records`:
+
+```yaml
+# types/Item.md
+fields:
+  upgrades:
+    kind: records
+    fields:
+      name: { kind: text, required: true }
+      cost: { kind: number }
+      fitted by: { kind: link, to: character }
+```
+
+```yaml
+# items/Storm lantern.md
+upgrades:
+  - name: Brass cap
+    cost: 4
+    fitted by: "[[Harbourmaster Quill]]"
+  - name: Double wick
+    cost: 9
+```
+
+Links in a record count as links from the page. A warning names the entry and the field, such as `entry 2: "cost"`, and the other entries still show.
+
+### Categories from fields
+
+A field's `category` files each page that sets it into a category, with `{value}` for what the page sets:
+
+```yaml
+# types/Item.md
+fields:
+  rarity: { kind: choice, options: [common, rare], category: "{value} items" }
+```
+
+A page with `rarity: rare` joins "Rare items". The category is the tag `rare-items`, so a page with `tags: [rare-items]` or `tags: [Rare items]` is on the same category page. In a wiki whose page types give categories, every tag with a space in it is read as a title like this. A tag without spaces keeps its spelling, so `c++` and `c#` stay apart. In a `link` or `links` field, `{value}` is the title of each page it links to. A `records` field takes a `category` without `{value}`; the fields in it can use either.
+
+### Extending a page type
+
+`extends` starts a page type from another one's fields:
+
+```yaml
+# types/Lantern.md
+title: Lantern
+defines: lantern
+extends: item
+fields:
+  rarity: { options: [uncommon, rare] }
+  burn time: { kind: text }
+```
+
+A lantern has every field of an item, then `burn time`. Its pages count as items wherever pages are picked by type.
+
+- To change an inherited field, write only what differs. The field keeps its place, and the options keep their badge colours.
+- A type can narrow the options it inherits, but it can't add options or change a field's kind. The build warns and keeps the inherited setting.
+- A type can extend one that extends another.
+- Types that extend each other in a circle fail the build, which names them.
 
 Set `theme.typesFolder` to keep page types in another folder. The nested `infobox:` block above still suits a one-off page. A page with both uses its type and prints a warning.
 

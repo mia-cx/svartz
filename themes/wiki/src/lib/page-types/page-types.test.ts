@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { bySection, pageProblems, pageTypeOf, readFields, readPageTypes, sectionOf } from './index.js';
+import { bySection, isPageOfType, pageCategories, pageProblems, pageTypeOf, readFields, readPageTypes, sectionOf, withRecords } from './index.js';
 
 const define = (properties: Record<string, unknown>, path = 'types/Artwork.md') => ({ path, properties: { defines: 'artwork', ...properties } });
 
@@ -158,5 +158,200 @@ describe('typed pages', () => {
 	it("doesn't make a page of the note that defines the type", () => {
 		expect(pageTypeOf({ path: 'art/tide.md', properties: { type: 'artwork' } }, types)).toBe(type);
 		expect(pageTypeOf({ path: 'types/Artwork.md', properties: { type: 'artwork' } }, types)).toBeUndefined();
+	});
+});
+
+/** Wikiplace's own types: https://github.com/wikiplace/wikiplace.live/blob/main/docs/page-types.md */
+const wikiplace = (conflict: Record<string, unknown> = {}) => [
+	define(
+		{
+			defines: 'community-event',
+			label: 'Community event',
+			fields: {
+				starts: { kind: 'date' },
+				kind: { kind: 'choice', label: 'Kind of event', options: { trend: 'blue', raid: 'red', other: null }, category: '{value} events' },
+				outcome: { kind: 'text', section: 'Result' }
+			}
+		},
+		'types/Community event.md'
+	),
+	define(
+		{
+			defines: 'conflict',
+			extends: 'community-event',
+			fields: {
+				scale: { kind: 'choice', options: ['war', 'incident'] },
+				belligerents: { kind: 'records', fields: { side: { kind: 'text', required: true }, alliances: { kind: 'links', to: 'alliance' }, joined: { kind: 'date' } } }
+			},
+			...conflict
+		},
+		'types/Conflict.md'
+	),
+	define({ defines: 'siege', extends: 'conflict' }, 'types/Siege.md')
+];
+
+describe('a type that extends another', () => {
+	it('has the fields of every type above it, with its own after them', () => {
+		const { types, problems } = readPageTypes(wikiplace());
+		expect(problems).toEqual([]);
+		expect(types.get('siege')!.fields.map(({ name, section }) => [name, section])).toEqual([
+			['starts', undefined],
+			['kind', undefined],
+			['outcome', 'Result'],
+			['scale', undefined],
+			['belligerents', undefined]
+		]);
+		expect(types.get('siege')!.label).toBe('Siege');
+	});
+
+	it('counts its pages as each type above it, and never the other way', () => {
+		const { types } = readPageTypes(wikiplace());
+		const counts = (type: string) => [...types.keys()].filter((name) => isPageOfType({ path: 'x.md', properties: { type } }, name, types));
+		expect(counts('siege')).toEqual(['community-event', 'conflict', 'siege']);
+		expect(counts('community-event')).toEqual(['community-event']);
+		expect(counts('nothing')).toEqual([]);
+	});
+
+	it('narrows a choice in place, and keeps the rest of the definition', () => {
+		const { types, problems } = readPageTypes(wikiplace({ fields: { kind: { options: ['raid'] } } }));
+		expect(problems).toEqual([]);
+		const kind = types.get('siege')!.fields[1]!;
+		expect(kind).toMatchObject({ name: 'kind', label: 'Kind of event', category: '{value} events' });
+		expect(kind.settings).toEqual({ options: new Map([['raid', 'red']]) });
+		expect(readFields(types.get('community-event')!, { kind: 'trend' })[0]!.result.ok).toBe(true);
+		expect(readFields(types.get('siege')!, { kind: 'trend' })[0]!.result.ok).toBe(false);
+	});
+
+	it("adds to a record's fields", () => {
+		const { types } = readPageTypes([
+			...wikiplace(),
+			define({ defines: 'war', extends: 'siege', fields: { belligerents: { fields: { leaders: { kind: 'links' } } } } }, 'types/War.md')
+		]);
+		const [belligerents] = readFields(types.get('war')!, { belligerents: [{ leaders: '[[Mia]]', side: 'North' }] });
+		expect(withRecords([belligerents!]).map(({ name, result }) => [name, result.ok])).toEqual([['belligerents', true], ['side', true], ['leaders', true]]);
+	});
+
+	it.each([
+		['widens a choice', { fields: { kind: { options: ['raid', 'siege'] } } }, 'kind', /adds the options siege/, ['raid']],
+		['has none of its options', { fields: { kind: { options: ['siege'] } } }, 'kind', /adds the options siege/, ['trend', 'raid', 'other']],
+		['changes a kind', { fields: { kind: { kind: 'text', label: 'Sort' } } }, 'kind', /is of the kind choice in the parent type/, ['trend', 'raid', 'other']],
+		['miscolours an option', { fields: { kind: { options: { raid: 'pink' } } } }, 'kind', /colour "pink".*parent type's settings are used/, ['trend', 'raid', 'other']],
+		['extends a type nobody defined', { extends: 'event' }, undefined, /extends the page type "event", which no page/, undefined],
+		['extends two types', { extends: ['community-event', 'war'] }, undefined, /`extends` must name one page type/, undefined]
+	])('loses only the mistake when it %s', (_, conflict, field, message, options) => {
+		const { types, problems } = readPageTypes(wikiplace(conflict));
+		expect(problems).toEqual([{ path: 'types/Conflict.md', field, message: expect.stringMatching(message) }]);
+		const kind = types.get('conflict')!.fields.find(({ name }) => name === 'kind');
+		expect(kind && [...(kind.settings as { options: Map<string, string> }).options.keys()]).toEqual(options);
+	});
+
+	it("can't extend a password-protected type", () => {
+		const [event, ...rest] = wikiplace();
+		const { problems } = readPageTypes([{ ...event!, properties: { ...event!.properties, password_group: 'staff' } }, ...rest]);
+		expect(problems).toEqual([{ path: 'types/Conflict.md', message: expect.stringContaining('extends the page type "community-event"') }]);
+	});
+
+	it('names the types in a circle once, and still answers', () => {
+		const circle = (name: string, parent: string) => define({ defines: name, extends: parent, fields: { [name]: { kind: 'text' } } }, `types/${name}.md`);
+		const { types, problems } = readPageTypes([circle('raid', 'war'), circle('war', 'siege'), circle('siege', 'war'), circle('self', 'self')]);
+		expect(problems.map(({ path, fatal, message }) => [path, fatal, message])).toEqual([
+			['types/siege.md', true, 'makes page types extend each other in a circle: war → siege → war'],
+			['types/self.md', true, 'makes page types extend each other in a circle: self → self']
+		]);
+		expect([...types.keys()].sort()).toEqual(['raid', 'self', 'siege', 'war']);
+	});
+});
+
+describe('records', () => {
+	const { types } = readPageTypes(wikiplace());
+	const conflict = types.get('conflict')!;
+	const problems = (belligerents: unknown) => pageProblems({ path: 'War.md', properties: { belligerents } }, conflict).map(({ field, message }) => `${field} ${message}`);
+
+	it('reads each field with its own kind, and skips entries left blank', () => {
+		const [value] = readFields(conflict, { belligerents: [{ alliances: ['[[Osu]]'], side: 'North', joined: new Date('2026-08-01') }, { side: '', alliances: null }] });
+		const records = value!.definition!.kind.records!((value!.result as { value: unknown }).value);
+		expect(records.map(({ values }) => values.map(({ label, result }) => [label, result]))).toEqual([
+			[
+				['Side', { ok: true, value: 'North' }],
+				['Alliances', { ok: true, value: [{ raw: '[[Osu]]', target: 'Osu', label: undefined }] }],
+				['Joined', { ok: true, value: '2026-08-01' }]
+			]
+		]);
+		expect(readFields(conflict, { belligerents: [{ side: '' }] })).toEqual([]);
+	});
+
+	it('names the entry and field of a mistake, and keeps the rest', () => {
+		expect(problems([{ side: 'North' }, { side: 'South', joined: 'spring', constructor: 'x' }, { joined: '2026-08-01' }])).toEqual([
+			'belligerents has a mistake in entry 2: "joined" expected a date such as 2026-08-01, got "spring"',
+			'belligerents has a mistake in entry 2: "constructor" isn\'t a field of these records',
+			'belligerents has a mistake in entry 3: "side" is required, but left blank'
+		]);
+		expect(problems('North')).toEqual(['belligerents expected a list of records, each with its own fields, got "North"']);
+	});
+
+	it('loses only the entry that is no record, and counts blank ones in its position', () => {
+		const belligerents = [null, { side: 'North', alliances: '[[Osu]]' }, 'South'];
+		expect(problems(belligerents)).toEqual(['belligerents has a mistake in entry 3: expected a record with its own fields, got "South"']);
+		expect(withRecords(readFields(conflict, { belligerents })).map(({ name, result, text }) => [name, result.ok, text]).slice(1)).toEqual([
+			['side', true, 'North'],
+			['alliances', true, '[[Osu]]'],
+			['', false, 'South']
+		]);
+	});
+
+	it('names the field of a mistake in their definition, and holds no records of their own', () => {
+		const fields: Record<string, unknown> = { by: { kind: 'lnik' }, title: { kind: 'text' } };
+		fields.more = { kind: 'records', fields };
+		const { types, problems } = readPageTypes([define({ fields: { restorations: { kind: 'records', fields }, empty: { kind: 'records' } } })]);
+		expect(problems.map(({ field, message }) => `${field} ${message}`)).toEqual([
+			expect.stringMatching(/^restorations has a mistake in its field "by", which has the unknown kind "lnik"/),
+			expect.stringMatching(/^restorations has a mistake in its field "more", which has the unknown kind "records"/),
+			expect.stringMatching(/^empty records need `fields`/)
+		]);
+		expect(readFields(types.get('artwork')!, { restorations: { title: 'First' } })[0]!.result.ok).toBe(true);
+	});
+});
+
+describe('required fields', () => {
+	const { types, problems } = readPageTypes([define({ fields: { image: { kind: 'media', required: true }, size: { kind: 'text', required: 'yes' } } })]);
+	const blank = (properties: Record<string, unknown>) => pageProblems({ path: 'Tide.md', properties }, types.get('artwork')!);
+
+	it('warns about each one a page leaves blank', () => {
+		expect(blank({})).toEqual([{ path: 'Tide.md', field: 'image', message: 'is required, but left blank' }]);
+		expect(blank({ image: ' ' })).toHaveLength(1);
+		expect(blank({ image: 'tide.png' })).toEqual([]);
+		expect(problems).toEqual([{ path: 'types/Artwork.md', field: 'size', message: expect.stringContaining('`required`') }]);
+	});
+});
+
+describe('categories', () => {
+	const { types, problems } = readPageTypes([
+		define({
+			fields: {
+				status: { kind: 'choice', options: ['griefed', 'lost'], category: '{value} artworks' },
+				alliances: { kind: 'links', category: 'Artworks of {value}' },
+				restorations: { kind: 'records', category: 'Restored artworks', fields: { by: { kind: 'link', category: 'Restored by {value}' } } },
+				sides: { kind: 'records', category: '{value} sides', fields: { side: { kind: 'text' } } },
+				motto: { kind: 'text', category: 7 }
+			}
+		})
+	]);
+	const categories = (properties: Record<string, unknown>) => pageCategories(types.get('artwork')!, properties);
+
+	it("takes the value's place in the pattern, once for each page a field links to", () => {
+		expect(categories({ status: 'griefed' })).toEqual(['Griefed artworks']);
+		expect(categories({ alliances: ['[[groups/Osu|the circle]]', '[[AC$&DC]]'] })).toEqual(['Artworks of Osu', 'Artworks of AC$&DC']);
+		expect(categories({ restorations: [{ by: '[[Osu]]' }, { by: '[[Osu]]' }] })).toEqual(['Restored artworks', 'Restored by Osu']);
+	});
+
+	it('files nothing under a value left blank or that its kind refuses', () => {
+		expect(categories({ status: 'gone', alliances: [] })).toEqual([]);
+	});
+
+	it('reports a pattern it cannot use', () => {
+		expect(problems.map(({ field, message }) => `${field} ${message}`)).toEqual([
+			expect.stringMatching(/^sides can't use \{value\} in its `category`/),
+			expect.stringMatching(/^motto needs a `category` in quotes/)
+		]);
 	});
 });

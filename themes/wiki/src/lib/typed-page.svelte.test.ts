@@ -40,7 +40,10 @@ const TYPE = entry('types/Artwork.md', 'Artwork', {
 	}
 });
 
-function show(shown: IndexEntry, { type = TYPE, metadataFields, assets = [] }: { type?: IndexEntry; metadataFields?: string[]; assets?: Index['assets'] } = {}) {
+function show(
+	shown: IndexEntry,
+	{ type = TYPE, metadataFields, assets = [], tags = [] }: { type?: IndexEntry; metadataFields?: string[]; assets?: Index['assets']; tags?: Index['tags'] } = {}
+) {
 	const entries = [type, ...(shown === type ? [] : [shown])];
 	const hrefs = entries.map(({ href }) => href);
 	const index: Index = {
@@ -49,7 +52,7 @@ function show(shown: IndexEntry, { type = TYPE, metadataFields, assets = [] }: {
 		graph: {},
 		backlinks: {},
 		search: [],
-		tags: [],
+		tags,
 		folders: [],
 		routes: { mountPath: '', notes: hrefs, redirects: {}, tags: [], folders: [], feed: [], theme: [], all: hrefs },
 		assets,
@@ -170,5 +173,60 @@ it("lists a page type's fields below its documentation", async () => {
 		['History'],
 		['Started', 'started', 'A date, such as 2026-08-01'],
 		['Source', 'source', 'A web address']
+	]);
+});
+
+const RECORDS = entry('types/Artwork.md', 'Artwork', {
+	defines: 'artwork',
+	fields: {
+		status: { kind: 'text', required: true },
+		restorations: { kind: 'records', section: 'History', fields: { date: { kind: 'date', required: true }, by: { kind: 'link' }, state: { kind: 'choice', options: ['whole', 'partial'] } } }
+	}
+});
+
+it('groups records, each field shown by its own kind', async () => {
+	const restorations = [
+		{ date: new Date('2026-08-01'), by: '[[Osu]]', state: 'whole' },
+		{ by: 'Osu', date: '2026-09-02' },
+		'twice in 2027'
+	];
+	show(entry('art/Tide.md', 'Tide', { type: 'artwork', restorations }, [{ raw: '[[Osu]]', href: '/alliances/osu/' }]), { type: RECORDS });
+	const infobox = page.getByRole('complementary', { name: 'Summary of Tide' });
+	await expect.element(infobox.getByRole('link', { name: 'Osu' })).toHaveAttribute('href', '/alliances/osu/');
+	const groups = [...document.querySelectorAll('.infobox li')].map((item) => [...item.querySelectorAll('dt, dd')].map((element) => element.textContent!.trim()));
+	expect(groups).toEqual([
+		['Date', 'Aug 1, 2026', 'By', 'Osu', 'State', 'whole'],
+		['Date', 'Sep 2, 2026', 'By', 'Osu'],
+		[]
+	]);
+	expect(document.querySelector('.infobox li:last-child')?.textContent?.trim()).toBe('twice in 2027');
+	expect(document.querySelector('.infobox li .sv-badge')?.textContent).toBe('whole');
+	expect(document.querySelectorAll('.infobox a')).toHaveLength(1);
+});
+
+it('says on a type\'s own page which fields are required, what its records hold, and what it extends', async () => {
+	const mural = entry('types/Mural.md', 'Mural', { defines: 'mural', extends: 'artwork', fields: { wall: { kind: 'text' } } });
+	show(mural, { type: RECORDS });
+	await expect.element(page.getByText('This page type extends').getByRole('link', { name: 'Artwork' })).toHaveAttribute('href', '/types/artwork/');
+	const rows = [...document.querySelectorAll('tbody tr')].map((row) => [...row.children].map((cell) => cell.textContent!.trim()));
+	expect(rows).toEqual([
+		['Page type', 'type', 'mural'],
+		['Status', 'status', 'Required. Text'],
+		['Wall', 'wall', 'Text'],
+		['History'],
+		['Restorations', 'restorations', 'A list of records, each with:'],
+		['Date', 'date', 'Required. A date, such as 2026-08-01'],
+		['By', 'by', 'A link to a page'],
+		['State', 'state', 'One of: whole, partial']
+	]);
+});
+
+it('links the categories that have a page, and shows one only protected pages are in as text', async () => {
+	const unlocked = { ...entry('art/Tide.md', 'Tide', { type: 'artwork' }), tags: ['griefed-artworks', 'staff-artworks'] };
+	show(unlocked, { tags: [{ slug: 'griefed-artworks', title: 'Griefed artworks', noteCount: 2, href: '/tags/griefed-artworks/' }] });
+	await expect.element(page.getByRole('link', { name: 'Griefed artworks' })).toHaveAttribute('href', '/tags/griefed-artworks/');
+	expect([...document.querySelectorAll('.categories li')].map((item) => [item.textContent!.trim(), item.querySelector('a') !== null])).toEqual([
+		['Griefed artworks', true],
+		['staff-artworks', false]
 	]);
 });

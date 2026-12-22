@@ -52,7 +52,7 @@ async function build(files: ProcessedFile[], { theme = {}, frontmatter = {}, pas
 	await runStages(plugins, ctx, ['parseFrontmatter', 'filterUnpublished', 'allocateRoutes', 'resolveLinks', 'indexContent']);
 	// Of the emitters, only this one reads a page's image; the others write to disk.
 	await runStages(plugins.filter((plugin) => 'id' in plugin && plugin.id === 'core:emit-images'), ctx, ['emitArtifacts']);
-	return { index: ctx.index!, warnings: warn.mock.calls.map(([message]) => String(message)) };
+	return { ctx, index: ctx.index!, warnings: warn.mock.calls.map(([message]) => String(message)) };
 }
 
 afterEach(() => {
@@ -153,4 +153,113 @@ it('reads types from the folder `theme.typesFolder` names, and leaves `type` alo
 	vi.restoreAllMocks();
 	const { index, warnings } = await build(pages());
 	expect([index.backlinks.quill, warnings]).toEqual([[], []]);
+});
+
+const artworkType = () =>
+	note(
+		'types/Artwork.md',
+		[
+			'defines: artwork',
+			'fields:',
+			'  image: { kind: media, required: true }',
+			'  status: { kind: choice, options: [griefed, in progress], category: "{value} artworks" }',
+			'  restorations: { kind: records, fields: { by: { kind: link }, proof: { kind: media } } }'
+		].join('\n')
+	);
+
+it('files a page under the category its field gives, on the page a hand-written tag leads to', async () => {
+	vi.stubEnv('WIKI_STAFF', 'secret');
+	const { index } = await build(
+		[
+			artworkType(),
+			note('Tide.md', 'type: artwork\nstatus: griefed\ntags: [ocean, griefed-artworks]\nimage: https://i.example/t.png'),
+			note('Mural.md', 'type: artwork\nstatus: in progress'),
+			note('Essay.md', 'tags: [Griefed artworks]'),
+			note('Vault.md', 'type: artwork\nstatus: griefed\npassword_group: staff')
+		],
+		{ passwordGroups: { staff: { env: 'WIKI_STAFF' } }, meta: { 'svartz:protectionReady': true } }
+	);
+	expect(index.entries.filter(({ tags }) => tags.length > 0).map(({ slug, tags }) => [slug, tags])).toEqual([
+		['essay', ['griefed-artworks']],
+		['mural', ['in-progress-artworks']],
+		['tide', ['ocean', 'griefed-artworks']]
+	]);
+	expect(index.tags).toEqual([
+		{ slug: 'griefed-artworks', title: 'Griefed artworks', noteCount: 2, href: '/tags/griefed-artworks/' },
+		{ slug: 'in-progress-artworks', title: 'In progress artworks', noteCount: 1, href: '/tags/in-progress-artworks/' },
+		{ slug: 'ocean', title: 'ocean', noteCount: 1, href: '/tags/ocean/' }
+	]);
+	// Authored frontmatter is published as written.
+	expect(index.entries.find(({ slug }) => slug === 'mural')!.properties.tags).toBeUndefined();
+});
+
+it("keeps a protected page's category out of the public index, and with the page", async () => {
+	vi.stubEnv('WIKI_STAFF', 'secret');
+	const meta = { 'svartz:protectionReady': true };
+	const { index, ctx } = await build([artworkType(), note('Vault.md', 'type: artwork\nstatus: griefed\npassword_group: staff')], { passwordGroups: { staff: { env: 'WIKI_STAFF' } }, meta });
+	expect(index.tags).toEqual([]);
+	const sealed = ctx.meta.get('svartz:protectedEntries') as Map<string, { tags: string[] }[]>;
+	expect(sealed.get('staff')!.map(({ tags }) => tags)).toEqual([['griefed-artworks']]);
+});
+
+it("counts a record's links as backlinks and checks its files, and builds when a required field is blank", async () => {
+	const { index, warnings } = await build([artworkType(), note('Tide.md', 'type: artwork\nrestorations:\n  - { by: "[[Osu]]", proof: gone.png }'), note('Osu.md', '')]);
+	expect(index.backlinks.osu).toEqual(['tide']);
+	expect(warnings).toEqual([
+		'[svartz:theme-wiki] Tide.md: field "image" is required, but left blank',
+		expect.stringMatching(/Tide\.md: field "proof" names the file "gone\.png"/)
+	]);
+});
+
+it('fails on page types that extend each other in a circle, and names them', async () => {
+	const files = [note('types/Raid.md', 'defines: raid\nextends: conflict'), note('types/Conflict.md', 'defines: conflict\nextends: raid')];
+	await expect(build(files)).rejects.toMatchObject({ errors: [{ message: expect.stringContaining('conflict → raid → conflict') }] });
+});
+
+it('files pages that link to one page together, by its title, however they spell the link', async () => {
+	vi.stubEnv('WIKI_STAFF', 'secret');
+	const type = note('types/Artwork.md', 'defines: artwork\nfields:\n  alliance: { kind: link, category: "{value} artworks" }');
+	const artwork = (name: string, link: string) => note(`${name}.md`, `type: artwork\nalliance: "[[${link}]]"`);
+	const { index } = await build(
+		[
+			type,
+			note('alliances/osu.md', 'title: The Osu! circle\naliases: [Circle]'),
+			note('alliances/Plain.md', ''),
+			note('alliances/Vault.md', 'title: Staff only\npassword_group: staff'),
+			...[artwork('A', 'osu'), artwork('B', 'Circle'), artwork('C', 'alliances/osu|them'), artwork('D', 'Plain'), artwork('E', 'Nobody'), artwork('F', 'Vault')]
+		],
+		{ passwordGroups: { staff: { env: 'WIKI_STAFF' } }, meta: { 'svartz:protectionReady': true } }
+	);
+	expect(index.tags.map(({ title, noteCount }) => [title, noteCount])).toEqual([
+		['Nobody artworks', 1],
+		['Plain artworks', 1],
+		['The Osu! circle artworks', 3],
+		// What a protected page is called stays with it; this is what the public page wrote.
+		['Vault artworks', 1]
+	]);
+});
+
+it("reads a category's title typed as a tag as that category, punctuation and all", async () => {
+	const type = note('types/Guide.md', 'defines: guide\nfields:\n  level: { kind: text, category: "{value} guides" }');
+	const { index } = await build([type, note('A.md', 'type: guide\nlevel: Beginner’s'), note('B.md', 'tags: ["#Beginner’s guides", c++]'), note('C.md', 'type: guide\nlevel: C')]);
+	expect(index.tags.map(({ slug, noteCount }) => [slug, noteCount])).toEqual([['beginner-s-guides', 2], ['c-guides', 1], ['c++', 1]]);
+});
+
+it("keeps a hand-written category at one address when another page's field changes", async () => {
+	const pages = (status: string) => [artworkType(), note('Tide.md', `type: artwork\nstatus: ${status}`), note('Essay.md', 'tags: [Griefed artworks, c++]')];
+	const essay = async (status: string) => (await build(pages(status))).index.entries.find(({ slug }) => slug === 'essay')!.tags;
+	expect(await essay('griefed')).toEqual(['griefed-artworks', 'c++']);
+	vi.restoreAllMocks();
+	expect(await essay('in progress')).toEqual(['griefed-artworks', 'c++']);
+	vi.restoreAllMocks();
+	const { index } = await build(pages('in progress'));
+	expect(index.tags.find(({ slug }) => slug === 'griefed-artworks')).toMatchObject({ title: 'Griefed artworks', noteCount: 1 });
+	vi.restoreAllMocks();
+	// A vault whose types give no categories keeps the tag pages it has.
+	expect((await build([placeType(), note('Essay.md', 'tags: [Old maps]')])).index.tags.map(({ slug }) => slug)).toEqual(['old maps']);
+});
+
+it('adds to the categories another plugin gave a page', async () => {
+	const { index } = await build([artworkType(), { ...note('Tide.md', 'type: artwork\nstatus: griefed'), categories: ['Featured'] }]);
+	expect(index.tags.map(({ slug }) => slug)).toEqual(['featured', 'griefed-artworks']);
 });

@@ -5,6 +5,7 @@
  */
 import { parseMediaReference } from '@svartz/plugins/media';
 import type { BadgeHue } from '@svartz/ui';
+import type { FieldDefinition, FieldValue } from './page-types.js';
 
 export type Properties = Readonly<Record<string, unknown>>;
 
@@ -18,6 +19,16 @@ export interface PageLink {
 	readonly label?: string;
 }
 
+/** What a kind can ask for while it reads a field's definition. */
+export interface SettingsContext<Settings = unknown> {
+	/** What this kind read from the parent type's definition, when a child type redefines the field. */
+	readonly inherited?: Settings;
+	/** Reads the fields of a record as a page type's own are read, on top of those it inherits. */
+	readFields(raw: Properties, inherited?: readonly FieldDefinition[]): RecordSettings;
+	/** Reports a mistake that the definition still works without. */
+	report(problem: string): void;
+}
+
 /**
  * One kind of field. `Settings` is what a field's definition configures, such as a choice's options; a kind without
  * any leaves `settings` out.
@@ -26,7 +37,7 @@ export interface FieldKind<Value = unknown, Settings = unknown> {
 	/** What a field's `kind:` names. */
 	readonly name: string;
 	/** Reads this kind's own keys from a field's definition. */
-	settings?(definition: Properties): Parsed<Settings>;
+	settings?(definition: Properties, context: SettingsContext<Settings>): Parsed<Settings>;
 	/** What the field holds, in a few words, for the page type's own page: `One of: active, disbanded`. */
 	describe(settings: Settings): string;
 	/** Reads one page's value. Never called for an empty value. */
@@ -35,6 +46,10 @@ export interface FieldKind<Value = unknown, Settings = unknown> {
 	links?(value: Value): readonly PageLink[];
 	/** The vault attachment the value names, if it names one. */
 	attachment?(value: Value): string | undefined;
+	/** For a kind that holds records: the fields each record has. */
+	fields?(settings: Settings): readonly FieldDefinition[];
+	/** For a kind that holds records: each one. Their links, files and mistakes count as the page's. */
+	records?(value: Value): readonly FieldRecord[];
 }
 
 const ok = <Value>(value: Value): Parsed<Value> => ({ ok: true, value });
@@ -43,8 +58,12 @@ export const isRecord = (value: unknown): value is Properties =>
 	typeof value === 'object' && value !== null && !Array.isArray(value) && !(value instanceof Date);
 
 /** A field someone left blank, as in a form's untouched inputs: it shows nothing and isn't a mistake. */
-export const isEmpty = (raw: unknown) =>
-	raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '') || (Array.isArray(raw) && raw.length === 0);
+export const isEmpty = (raw: unknown): boolean =>
+	raw === undefined ||
+	raw === null ||
+	(typeof raw === 'string' && raw.trim() === '') ||
+	(Array.isArray(raw) && raw.every(isEmpty)) ||
+	(isRecord(raw) && Object.values(raw).every(isEmpty));
 
 /** Any frontmatter value as the plain text a reader can make sense of. */
 export function plainText(raw: unknown): string {
@@ -167,19 +186,25 @@ export interface ChoiceSettings {
 
 const choice: FieldKind<string, ChoiceSettings> = {
 	name: 'choice',
-	settings({ options }) {
-		const entries: [string, unknown][] = Array.isArray(options)
-			? options.map((option) => [plainText(option), 'neutral'])
+	settings({ options }, { inherited, report }) {
+		const written: [string, unknown][] = Array.isArray(options)
+			? options.map((option) => [plainText(option), undefined])
 			: isRecord(options)
-				? Object.entries(options).map(([option, hue]) => [option, hue ?? 'neutral'])
+				? Object.entries(options)
 				: [];
+		const entries = written.map(([option, hue]) => [option, hue ?? inherited?.options.get(option) ?? 'neutral'] as const);
 		if (entries.length === 0) return { ok: false, problem: 'a choice needs `options`, such as [active, disbanded]' };
 		const hues = new Map<string, BadgeHue>();
 		for (const [option, hue] of entries) {
 			if (!isHue(hue)) return { ok: false, problem: `the option "${option}" has the colour "${plainText(hue)}"; use one of ${Object.keys(HUES).join(', ')}` };
 			hues.set(option, hue);
 		}
-		return ok({ options: hues });
+		// A list of the parent type groups the child's pages by the parent's options.
+		const added = inherited ? [...hues.keys()].filter((option) => !inherited.options.has(option)) : [];
+		if (added.length === 0) return ok({ options: hues });
+		report(`adds the options ${added.join(', ')}, but a type can only narrow the options it inherits`);
+		added.forEach((option) => hues.delete(option));
+		return ok(hues.size > 0 ? { options: hues } : inherited!);
 	},
 	describe: ({ options }) => `One of: ${[...options.keys()].join(', ')}`,
 	parse(raw, { options }) {
@@ -235,6 +260,38 @@ const media: FieldKind<string> = {
 	attachment: (value) => (SCHEME.test(value) ? undefined : value)
 };
 
+/** The fields each record has, and how to read one record's values. */
+export interface RecordSettings {
+	readonly fields: readonly FieldDefinition[];
+	read(record: Properties): readonly FieldValue[];
+}
+
+/** One entry of a `records` field. */
+export interface FieldRecord {
+	/** Its place in the list as written, from 1. */
+	readonly position: number;
+	/** The fields it sets, or a single value without a label for an entry that is no record. */
+	readonly values: readonly FieldValue[];
+}
+
+/** A repeated group: a list of small records, each with typed fields of its own. */
+const records: FieldKind<readonly FieldRecord[], RecordSettings> = {
+	name: 'records',
+	settings: ({ fields }, { inherited, readFields }) =>
+		isRecord(fields) && !isEmpty(fields)
+			? ok(readFields(fields, inherited?.fields))
+			: { ok: false, problem: 'records need `fields`, such as { date: { kind: date } }' },
+	describe: () => 'A list of records, each with:',
+	parse(raw, { read }) {
+		if (!Array.isArray(raw) && !isRecord(raw)) return expected('a list of records, each with its own fields', raw);
+		const notRecord = (item: unknown): FieldValue => ({ name: '', label: '', result: expected('a record with its own fields', item), text: plainText(item) });
+		const entries = [raw].flat().map((item: unknown, index) => ({ position: index + 1, item }));
+		return ok(entries.filter(({ item }) => !isEmpty(item)).map(({ position, item }) => ({ position, values: isRecord(item) ? read(item) : [notRecord(item)] })));
+	},
+	fields: ({ fields }) => fields,
+	records: (value) => value
+};
+
 /** A set of kinds by name. */
 export type FieldKinds = ReadonlyMap<string, FieldKind>;
 
@@ -243,5 +300,5 @@ export const textKind: FieldKind = text;
 
 /** The kinds every wiki has. */
 export const builtInKinds: FieldKinds = new Map<string, FieldKind>(
-	[text, number, date, link, links, choice, colour, url, media].map((kind) => [kind.name, kind])
+	[text, number, date, link, links, choice, colour, url, media, records].map((kind) => [kind.name, kind])
 );

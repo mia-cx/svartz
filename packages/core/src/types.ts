@@ -251,6 +251,8 @@ interface ProcessedFile {
   links?: string[];
   /** Inline Obsidian tags found in the note body after OFM transformation. */
   inlineTags?: string[];
+  /** Categories a plugin files the note under, by title. Each becomes a tag, as if the note's author had written it. */
+  categories?: readonly string[];
   linkTargets?: Record<string, string>;
   createdAt?: Date;
   modifiedAt?: Date;

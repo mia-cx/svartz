@@ -1,13 +1,13 @@
 <!-- Below an article: its categories bar, what links here, and when it was last edited. The main page has none. -->
 <script lang="ts">
 	import type { RegionProps } from '@svartz/theme-minimal/runtime';
-	import { formatDate, isoDate, noteDate, tagHrefFor } from '@svartz/ui';
+	import { formatDate, isoDate, noteDate } from '@svartz/ui';
+	import CategoryLink from '../components/CategoryLink.svelte';
 	import { wikiRoutes } from '../wiki.js';
 
 	let { shell }: RegionProps = $props();
 
 	const entry = $derived(shell.currentHref === shell.homeHref ? undefined : shell.entry);
-	const tagHref = $derived(tagHrefFor(shell.vault));
 	const categoriesHref = $derived(`${shell.vault.routes.mountPath}/${wikiRoutes(shell.themeConfig).tags}/`);
 	const linksHere = $derived(entry ? (shell.vault.note(entry.slug)?.backlinks ?? []) : []);
 	const edited = $derived(entry ? noteDate(entry) : undefined);
@@ -19,7 +19,7 @@
 			<div class="categories">
 				<span><a class="categories-label" href={categoriesHref}>Categories</a>:</span>
 				<ul>
-					{#each entry.tags as tag (tag)}<li><a href={tagHref(tag)}>{tag}</a></li>{/each}
+					{#each entry.tags as tag (tag)}<li><CategoryLink {tag} vault={shell.vault} /></li>{/each}
 				</ul>
 			</div>
 		{/if}
@@ -71,7 +71,7 @@
 		color: var(--sv-rule-strong);
 	}
 
-	.categories a {
+	.categories :global(a) {
 		color: var(--sv-ink);
 	}
 

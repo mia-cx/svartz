@@ -8,12 +8,27 @@
  * label: Artwork
  * fields:
  *   image: { kind: media }
- *   status: { kind: choice, options: { maintained: green, griefed: red } }
+ *   status: { kind: choice, options: { maintained: green, griefed: red }, required: true, category: "{value} artworks" }
  *   alliance: { kind: link, to: alliance }
  *   started: { kind: date, section: History }
+ *   restorations: { kind: records, section: History, fields: { date: { kind: date }, by: { kind: link } } }
  * ```
+ *
+ * `extends: artwork` in another definition starts from these fields: it can add some, and redefine what it names.
  */
-import { builtInKinds, isEmpty, isRecord, plainText, textKind, type FieldKind, type FieldKinds, type Parsed, type Properties } from './kinds.js';
+import {
+	builtInKinds,
+	isEmpty,
+	isRecord,
+	plainText,
+	textKind,
+	type FieldKind,
+	type FieldKinds,
+	type PageLink,
+	type Parsed,
+	type Properties,
+	type RecordSettings
+} from './kinds.js';
 
 /** A note as the build and the published index both hold it. */
 export interface PageSource {
@@ -29,9 +44,15 @@ export interface FieldDefinition {
 	readonly label: string;
 	/** The infobox section it sits in; a field without one leads the infobox. */
 	readonly section?: string;
+	/** Leaving it blank is a mistake, which the build warns about. */
+	readonly required: boolean;
+	/** The category a page joins by setting the field, with `{value}` for what it sets: `{value} artworks`. */
+	readonly category?: string;
 	readonly kind: FieldKind;
 	/** What the kind read from the definition, for the kind's own functions. */
 	readonly settings: unknown;
+	/** The definition as written, on top of the parent type's: what a child type's own starts from. */
+	readonly raw: Properties;
 }
 
 export interface PageType {
@@ -40,6 +61,8 @@ export interface PageType {
 	readonly label: string;
 	/** The note that defines it. */
 	readonly path: string;
+	/** The type it extends, whose fields are among its own. To ask what a page counts as, use {@link isPageOfType}. */
+	readonly parent?: PageType;
 	/** In the order the infobox shows them. */
 	readonly fields: readonly FieldDefinition[];
 	/** Frontmatter that is page metadata in this vault, so never a field. */
@@ -53,6 +76,8 @@ export interface Problem {
 	readonly path: string;
 	readonly field?: string;
 	readonly message: string;
+	/** Nothing sensible can be built until it is fixed, so it fails the build. */
+	readonly fatal?: true;
 }
 
 /** One field a typed page sets. */
@@ -79,34 +104,88 @@ const RESERVED = new Set([
 const SHARED = new Set(['image', 'cover', 'socialImage', 'source']);
 
 /** `part of` and `part-of` read "Part of" unless the definition says otherwise, whatever the reader's locale. */
-const labelFrom = (name: string) => {
-	const words = name.replace(/[-_]+/g, ' ').trim();
-	return words.charAt(0).toUpperCase() + words.slice(1);
-};
+const labelFrom = (name: string) => upperFirst(name.replace(/[-_]+/g, ' ').trim());
+
+const upperFirst = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
+
+/** Stands for what a page sets in a field's `category`. */
+const VALUE = '{value}';
 
 const string = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
 
 /** The vault folder page types live in: `theme.typesFolder`, or `types`. */
 export const typesFolder = (themeConfig?: Properties) => string(themeConfig?.typesFolder)?.replace(/^\/+|\/+$/g, '') || 'types';
 
-function readField(name: string, raw: unknown, kinds: FieldKinds): { field: FieldDefinition; problem?: string } {
-	const definition = isRecord(raw) ? raw : {};
-	const base = { name, label: string(definition.label) ?? labelFrom(name), section: string(definition.section) };
-	/** The field as plain text, so a slip in the definition never hides what pages say. */
-	const asText = (problem: string) => ({ field: { ...base, kind: textKind, settings: undefined }, problem: `${problem}; shown as text` });
+type Report = (field: string, message: string) => void;
 
-	const kindName = string(definition.kind);
+/** Reads one field's definition, on top of the one it redefines from the parent type. */
+function readField(name: string, written: unknown, parent: FieldDefinition | undefined, kinds: FieldKinds, reportField: Report): FieldDefinition {
+	const report = (message: string) => reportField(name, message);
+	const own = isRecord(written) ? written : {};
+	if (parent && !isRecord(written) && !isEmpty(written)) report('must map settings to values, such as { label: Status }; the parent type\'s definition is used');
+
+	let raw: Properties = { ...parent?.raw, ...own };
+	const parentKind = kinds.get(string(parent?.raw.kind) ?? '');
+	if (parentKind && string(raw.kind) !== parentKind.name) {
+		report(`is of the kind ${parentKind.name} in the parent type, which a child type can't change`);
+		raw = { ...raw, kind: parentKind.name };
+	}
+
+	if (!isEmpty(raw.required) && typeof raw.required !== 'boolean') report('has a `required` that is neither true nor false, so it is ignored');
+	if (!isEmpty(raw.category) && !string(raw.category)) report('needs a `category` in quotes, such as "{value} pages", so it is ignored');
+	const base = {
+		label: string(raw.label) ?? labelFrom(name),
+		section: string(raw.section),
+		required: raw.required === true,
+		category: string(raw.category)
+	};
+	/** The field as plain text, so a slip in the definition never hides what pages say. */
+	const asText = (problem: string): FieldDefinition => {
+		report(`${problem}; shown as text`);
+		return { name, ...base, kind: textKind, settings: undefined, raw };
+	};
+
+	const kindName = string(raw.kind);
 	if (!kindName) return asText('needs a kind, such as { kind: text }');
 	const kind = kinds.get(kindName);
 	if (!kind) return asText(`has the unknown kind "${kindName}"; the kinds are ${[...kinds.keys()].join(', ')}`);
-	const settings = kind.settings?.(definition);
-	if (settings && !settings.ok) return asText(settings.problem);
-	return { field: { ...base, kind, settings: settings?.value } };
+	const inherited = parent?.kind === kind ? parent : undefined;
+	const settings = kind.settings?.(raw, {
+		inherited: inherited?.settings,
+		readFields: (fields, from) => readRecordFields(fields, from, kinds, (field, message) => report(`has a mistake in its field "${field}", which ${message}`)),
+		report
+	});
+	if (settings && !settings.ok) {
+		if (!inherited) return asText(settings.problem);
+		report(`${settings.problem}; the parent type's settings are used`);
+		return { name, ...base, kind, settings: inherited.settings, raw: { ...inherited.raw, ...base } };
+	}
+	if (kind.fields && base.category?.includes(VALUE)) {
+		report(`can't use ${VALUE} in its \`category\`, since it holds several values; give the category to one of its fields`);
+		return { name, ...base, category: undefined, kind, settings: settings?.value, raw: { ...raw, category: undefined } };
+	}
+	return { name, ...base, kind, settings: settings?.value, raw };
+}
+
+/** Reads a map of field definitions, over those of the parent type: one of the same name keeps its place. */
+function readDefinitions(raw: Properties, parent: readonly FieldDefinition[], kinds: FieldKinds, report: Report): FieldDefinition[] {
+	const fields = new Map(parent.map((field) => [field.name, field]));
+	for (const [name, written] of Object.entries(raw)) fields.set(name, readField(name, written, fields.get(name), kinds, report));
+	return [...fields.values()];
+}
+
+/** The fields of a `records` field. Their names are the record's own, so page metadata's are free to use. */
+function readRecordFields(raw: Properties, parent: readonly FieldDefinition[] = [], kinds: FieldKinds, report: Report): RecordSettings {
+	// Records in records would nest without end when a definition's YAML refers to itself.
+	const flat: FieldKinds = new Map([...kinds].filter(([, kind]) => !kind.fields));
+	const fields = readDefinitions(raw, parent, flat, report);
+	return { fields, read: (record) => [...definedValues(fields, record), ...unknownValues(fields, record, "isn't a field of these records")] };
 }
 
 /**
  * The page types `pages` define, by name, and what is wrong with their definitions. A definition with a mistake still
- * defines its type, less the mistake, so one bad edit never takes a wiki's infoboxes down. A password-protected note
+ * defines its type, less the mistake, so one bad edit never takes a wiki's infoboxes down. Types that extend each other
+ * in a circle are the one `fatal` problem, though this still answers with types that end. A password-protected note
  * defines nothing: public pages can't depend on what only some readers can open. `metadataFields` are the keys the
  * vault's config gives its metadata, beyond the default names.
  */
@@ -119,34 +198,61 @@ export function readPageTypes(
 	}: { readonly folder?: string; readonly kinds?: FieldKinds; readonly metadataFields?: readonly string[] } = {}
 ): { types: PageTypes; problems: readonly Problem[] } {
 	const metadata = new Set([...RESERVED, ...metadataFields]);
-	const types = new Map<string, PageType>();
 	const problems: Problem[] = [];
-	const definitions = pages
+	const definitions = new Map<string, PageSource>();
+	const inFolder = pages
 		.filter(({ path, properties }) => path.startsWith(`${folder}/`) && string(properties.defines) && properties.password_group === undefined)
 		.sort((left, right) => (left.path < right.path ? -1 : 1));
-	for (const { path, properties } of definitions) {
-		const name = string(properties.defines)!;
-		const other = types.get(name);
-		if (other) {
-			problems.push({ path, message: `defines the page type "${name}", which ${other.path} already defines` });
-			continue;
-		}
+	for (const page of inFolder) {
+		const name = string(page.properties.defines)!;
+		const other = definitions.get(name);
+		if (other) problems.push({ path: page.path, message: `defines the page type "${name}", which ${other.path} already defines` });
+		else definitions.set(name, page);
+	}
+
+	const types = new Map<string, PageType>();
+	/** The type `name`, once the types it extends are read. `children` led here, each extending the next. */
+	function read(name: string, children: readonly string[]): PageType {
+		const known = types.get(name);
+		if (known) return known;
+		const { path, properties } = definitions.get(name)!;
+		const parent = readParent(properties.extends, path, [...children, name]);
+
 		if (!isEmpty(properties.fields) && !isRecord(properties.fields)) {
 			problems.push({ path, message: '`fields` must map each field name to its kind, such as { status: { kind: text } }' });
 		}
-		const fields: FieldDefinition[] = [];
-		for (const [fieldName, raw] of isRecord(properties.fields) ? Object.entries(properties.fields) : []) {
-			if (metadata.has(fieldName)) {
-				problems.push({ path, field: fieldName, message: 'is page metadata, so a page type cannot use the name' });
-				continue;
-			}
-			const { field, problem } = readField(fieldName, raw, kinds);
-			fields.push(field);
-			if (problem) problems.push({ path, field: fieldName, message: problem });
+		const own = Object.entries(isRecord(properties.fields) ? properties.fields : {});
+		for (const [field] of own.filter(([field]) => metadata.has(field))) {
+			problems.push({ path, field, message: 'is page metadata, so a page type cannot use the name' });
 		}
-		types.set(name, { name, label: string(properties.label) ?? string(properties.title) ?? labelFrom(name), path, fields, metadata });
+		const usable = Object.fromEntries(own.filter(([field]) => !metadata.has(field)));
+		const fields = readDefinitions(usable, parent?.fields ?? [], kinds, (field, message) => problems.push({ path, field, message }));
+		const type: PageType = { name, label: string(properties.label) ?? string(properties.title) ?? labelFrom(name), path, parent, fields, metadata };
+		types.set(name, type);
+		return type;
 	}
-	return { types, problems };
+
+	function readParent(raw: unknown, path: string, lineage: readonly string[]): PageType | undefined {
+		if (isEmpty(raw)) return undefined;
+		const name = string(raw);
+		if (!name) {
+			problems.push({ path, message: '`extends` must name one page type, so it is ignored' });
+			return undefined;
+		}
+		if (!definitions.has(name)) {
+			problems.push({ path, message: `extends the page type "${name}", which no page in the types folder defines` });
+			return undefined;
+		}
+		if (lineage.includes(name)) {
+			const circle = [...lineage.slice(lineage.indexOf(name)), name];
+			problems.push({ path, fatal: true, message: `makes page types extend each other in a circle: ${circle.join(' → ')}` });
+			return undefined;
+		}
+		return read(name, lineage);
+	}
+
+	// In the order of their paths, although a parent is read before its children.
+	return { types: new Map([...definitions.keys()].map((name) => [name, read(name, [])])), problems };
 }
 
 /** The page type a note is a page of. A note that defines a type is its documentation, never a page of another. */
@@ -158,24 +264,59 @@ export function pageTypeOf({ path, properties }: PageSource, types: PageTypes): 
 /** The page type the note at `path` defines. */
 export const definedBy = (path: string, types: PageTypes): PageType | undefined => [...types.values()].find((type) => type.path === path);
 
-/** The fields a page sets: its type's, in the type's order, then any the type doesn't have. Blank ones are left out. */
-export function readFields(type: PageType, properties: Properties): FieldValue[] {
-	const defined = type.fields
+/**
+ * Whether `page` counts as the page type `name`: it is a page of that type, or of one that extends it, however far
+ * down. Everything that lists or selects pages by type asks this, so a Conflict shows wherever Community events do.
+ */
+export function isPageOfType(page: PageSource, name: string, types: PageTypes): boolean {
+	for (let type = pageTypeOf(page, types); type; type = type.parent) if (type.name === name) return true;
+	return false;
+}
+
+/** The values `properties` sets for `fields`, in their order. Blank ones are left out. */
+const definedValues = (fields: readonly FieldDefinition[], properties: Properties): FieldValue[] =>
+	fields
 		.filter(({ name }) => Object.hasOwn(properties, name) && !isEmpty(properties[name]))
-		.map((definition): FieldValue => {
+		.map((definition) => {
 			const { name, label, kind, settings } = definition;
 			return { name, label, definition, result: kind.parse(properties[name], settings), text: plainText(properties[name]) };
 		});
-	const names = new Set(type.fields.map(({ name }) => name));
-	const unknown = Object.entries(properties)
-		.filter(([name, raw]) => !names.has(name) && !type.metadata.has(name) && !SHARED.has(name) && !isEmpty(raw))
-		.map(([name, raw]): FieldValue => ({
-			name,
-			label: labelFrom(name),
-			result: { ok: false, problem: `isn't a field of the page type "${type.name}"` },
-			text: plainText(raw)
-		}));
-	return [...defined, ...unknown];
+
+/** What `properties` sets that isn't one of `fields`, each with `problem`. */
+const unknownValues = (fields: readonly FieldDefinition[], properties: Properties, problem: string): FieldValue[] =>
+	Object.entries(properties)
+		.filter(([name, raw]) => !isEmpty(raw) && !fields.some((field) => field.name === name))
+		.map(([name, raw]) => ({ name, label: labelFrom(name), result: { ok: false, problem }, text: plainText(raw) }));
+
+/** The fields a page sets: its type's, in the type's order, then any the type doesn't have. Blank ones are left out. */
+export const readFields = (type: PageType, properties: Properties): FieldValue[] => [
+	...definedValues(type.fields, properties),
+	...unknownValues(type.fields, properties, `isn't a field of the page type "${type.name}"`).filter(
+		({ name }) => !type.metadata.has(name) && !SHARED.has(name)
+	)
+];
+
+/** The records a field holds. */
+const recordsOf = ({ definition, result }: FieldValue) => (definition && result.ok ? (definition.kind.records?.(result.value) ?? []) : []);
+
+/** `values`, each followed by the values in its records: everything a page links to, names or is filed by. */
+export const withRecords = (values: readonly FieldValue[]): FieldValue[] =>
+	values.flatMap((value) => [value, ...recordsOf(value).flatMap(({ values }) => withRecords(values))]);
+
+/**
+ * The categories a page's fields file it under, by title: `status: griefed` with `{value} artworks` gives "Griefed
+ * artworks". A link stands for the page it leads to, by the title `titleOf` gives, so every spelling of a link files
+ * into one category; without a title it is the name as written. A value its kind can't read files the page nowhere.
+ */
+export function pageCategories(type: PageType, properties: Properties, titleOf: (link: PageLink) => string | undefined = () => undefined): string[] {
+	const titles = withRecords(readFields(type, properties)).flatMap(({ definition, result }) => {
+		if (!definition?.category || !result.ok) return [];
+		const { category, kind } = definition;
+		const pages = (kind.links?.(result.value) ?? []).map((link) => titleOf(link) ?? link.target.split('/').at(-1)!);
+		// A slash in a category starts one within another, which only the pattern should do.
+		return (pages.length > 0 ? pages : [plainText(result.value)]).map((name) => upperFirst(category.replaceAll(VALUE, () => name.replaceAll('/', '-'))));
+	});
+	return [...new Set(titles)];
 }
 
 /** Heads the fields a page sets that its type doesn't have. */
@@ -194,11 +335,31 @@ export function bySection<T>(items: readonly T[], sectionOf: (item: T) => string
 /** The infobox section a page's field shows in. */
 export const sectionOf = ({ definition }: FieldValue) => (definition ? definition.section : UNKNOWN_SECTION);
 
-/** What is wrong with one typed page: values its type can't read, fields it doesn't have, and a leftover `infobox:`. */
+/** What is wrong with `values`, set for `fields`: ones their kinds can't read, and required ones left blank. */
+function mistakes(fields: readonly FieldDefinition[], values: readonly FieldValue[]): { field: string; message: string }[] {
+	const unreadable = values.flatMap((value) => {
+		const { name: field, definition, result } = value;
+		if (!result.ok) return [{ field, message: result.problem }];
+		const inRecords = definition?.kind.fields?.(definition.settings) ?? [];
+		return recordsOf(value).flatMap(({ position, values }) =>
+			mistakes(inRecords, values).map((mistake) => ({
+				field,
+				message: `has a mistake in entry ${position}: ${mistake.field && `"${mistake.field}" `}${mistake.message}`
+			}))
+		);
+	});
+	// An entry that is no record is wrong as a whole.
+	if (values.some(({ name }) => name === '')) return unreadable;
+	const blank = fields.filter(({ name, required }) => required && !values.some((value) => value.name === name));
+	return [...unreadable, ...blank.map(({ name }) => ({ field: name, message: 'is required, but left blank' }))];
+}
+
+/**
+ * What is wrong with one typed page: values its type can't read, fields it doesn't have, required ones left blank, and
+ * a leftover `infobox:`.
+ */
 export function pageProblems({ path, properties }: PageSource, type: PageType): Problem[] {
-	const problems = readFields(type, properties).flatMap(({ name, result }): Problem[] =>
-		result.ok ? [] : [{ path, field: name, message: result.problem }]
-	);
+	const problems = mistakes(type.fields, readFields(type, properties)).map((mistake): Problem => ({ path, ...mistake }));
 	if (properties.infobox !== undefined) {
 		problems.push({ path, message: `has both \`type: ${type.name}\` and \`infobox:\`; the page type is used and \`infobox:\` is ignored` });
 	}

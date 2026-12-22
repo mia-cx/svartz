@@ -7,6 +7,7 @@ import Media from './Media.svelte';
 import NumberValue from './NumberValue.svelte';
 import PageLinks from './PageLinks.svelte';
 import type { FieldProps } from './props.js';
+import Records from './Records.svelte';
 import Text from './Text.svelte';
 import WebAddress from './WebAddress.svelte';
 
@@ -19,7 +20,8 @@ const renderers = {
 	choice: Choice,
 	colour: Colour,
 	url: WebAddress,
-	media: Media
+	media: Media,
+	records: Records
 };
 
 /** Each component takes the value its own kind parses, which a lookup by name can't express. */

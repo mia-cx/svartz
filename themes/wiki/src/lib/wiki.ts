@@ -124,6 +124,13 @@ export interface InfoboxRow {
 	readonly kind?: { readonly name: string; readonly value: unknown; readonly settings: unknown };
 }
 
+/** A typed page's field as a line of its infobox. */
+export const infoboxRow = ({ label, text, definition, result }: FieldValue): InfoboxRow => ({
+	label,
+	text,
+	kind: definition && result.ok ? { name: definition.kind.name, value: result.value, settings: definition.settings } : undefined
+});
+
 /** An infobox ready to render, whichever frontmatter it came from. */
 export interface InfoboxContent {
 	readonly figure?: { readonly src: string; readonly alt: string; readonly caption?: string };
@@ -164,11 +171,7 @@ export function infoboxContent(
 		figure: leadSrc ? { src: leadSrc, alt: page.title } : undefined,
 		sections: bySection(rows, sectionOf).map(({ heading, items }) => ({
 			heading,
-			rows: items.map(({ label, text, definition, result }) => ({
-				label,
-				text,
-				kind: definition && result.ok ? { name: definition.kind.name, value: result.value, settings: definition.settings } : undefined
-			}))
+			rows: items.map(infoboxRow)
 		}))
 	};
 }

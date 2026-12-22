@@ -4,19 +4,25 @@ export {
 	type ChoiceSettings,
 	type FieldKind,
 	type FieldKinds,
+	type FieldRecord,
 	type LinkSettings,
 	type PageLink,
-	type Parsed
+	type Parsed,
+	type RecordSettings,
+	type SettingsContext
 } from './kinds.js';
 export {
 	bySection,
 	definedBy,
+	isPageOfType,
+	pageCategories,
 	pageProblems,
 	pageTypeOf,
 	readFields,
 	readPageTypes,
 	sectionOf,
 	typesFolder,
+	withRecords,
 	type FieldDefinition,
 	type FieldValue,
 	type PageSource,
