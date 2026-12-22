@@ -3,7 +3,9 @@ import { createVaultView, type Index, type IndexEntry, type ResolvedSiteConfig }
 import { composeThemes } from '@svartz/theme-minimal/runtime';
 import type { ThemePageProps } from '@svartz/ui';
 import { createRawSnippet, type Component } from 'svelte';
-import { page } from 'vitest/browser';
+import PageLists from './components/PageLists.svelte';
+import type { ArticleList } from './wiki.js';
+import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import { expect, it } from 'vitest';
 import { extensions } from './runtime.js';
@@ -42,15 +44,15 @@ const TYPE = entry('types/Artwork.md', 'Artwork', {
 
 function show(
 	shown: IndexEntry,
-	{ type = TYPE, metadataFields, assets = [], tags = [] }: { type?: IndexEntry; metadataFields?: string[]; assets?: Index['assets']; tags?: Index['tags'] } = {}
+	{ type = TYPE, metadataFields, assets = [], tags = [], others = [] }: { type?: IndexEntry; metadataFields?: string[]; assets?: Index['assets']; tags?: Index['tags']; others?: IndexEntry[] } = {}
 ) {
-	const entries = [type, ...(shown === type ? [] : [shown])];
+	const entries = [type, ...(shown === type ? [] : [shown]), ...others];
 	const hrefs = entries.map(({ href }) => href);
 	const index: Index = {
 		version: '1.0.0',
 		entries,
 		graph: {},
-		backlinks: {},
+		backlinks: { [shown.slug]: others.filter(({ links }) => links.some(({ href }) => href === shown.href)).map(({ slug }) => slug) },
 		search: [],
 		tags,
 		folders: [],
@@ -229,4 +231,50 @@ it('links the categories that have a page, and shows one only protected pages ar
 		['Griefed artworks', true],
 		['staff-artworks', false]
 	]);
+});
+
+/** Pages of the type that link to Tide, whose own `navboxes` lists them. */
+const remakes = (count: number) =>
+	Array.from({ length: count }, (_, index) =>
+		entry(`art/Remake ${index}.md`, `Remake ${index}`, { type: 'artwork', artists: ['[[Tide]]'], status: index % 2 ? 'griefed' : undefined }, [{ raw: '[[Tide]]', href: '/art/tide/' }])
+	);
+const tide = (over = {}) => entry('art/Tide.md', 'Tide', { navboxes: [{ title: 'Remakes', from: 'artwork', via: 'artists', groupBy: 'status', ...over }] });
+
+it("lists the pages that link here at the article's foot, in groups that close by keyboard", async () => {
+	const essay = entry('Essay.md', 'Essay', {}, [{ raw: '[[Tide]]', href: '/art/tide/' }]);
+	show(tide(), { others: [...remakes(3), essay] });
+	const link = page.getByRole('link', { name: 'Remake 1' });
+	await expect.element(link).toHaveAttribute('href', '/art/remake 1/');
+	expect([...document.querySelectorAll('.lists :is(h2, h3, a)')].map((element) => element.textContent)).toEqual(['Remakes', 'Griefed', 'Remake 1', 'Status not set', 'Remake 0', 'Remake 2']);
+	// What a list shows isn't repeated below it.
+	expect([...document.querySelectorAll('.links-here a')].map((element) => element.textContent)).toEqual(['Essay']);
+	document.querySelector<HTMLElement>('.lists summary')!.focus();
+	await userEvent.keyboard('{Enter}');
+	await expect.poll(() => document.querySelector<HTMLDetailsElement>('.lists details')!.open).toBe(false);
+	await userEvent.keyboard('{Enter}{Tab}{Tab}');
+	expect(document.activeElement?.textContent).toBe('Remake 1');
+});
+
+it('starts a long list closed, down to its groups', async () => {
+	show(tide(), { others: remakes(51) });
+	await expect.element(page.getByText('51 pages')).toBeVisible();
+	expect([...document.querySelectorAll<HTMLDetailsElement>('.lists details')].map(({ open }) => open)).toEqual([false, false, false]);
+	document.querySelector<HTMLElement>('.lists summary')!.focus();
+	await userEvent.keyboard('{Enter}{Tab}{Tab}');
+	expect(document.activeElement?.textContent?.trim()).toMatch(/^Status not set/);
+});
+
+it('shows nothing for an empty list', async () => {
+	show(tide(), { others: [] });
+	await expect.element(page.getByText('Body.')).toBeVisible();
+	expect(document.querySelector('.lists')).toBeNull();
+});
+
+it('opens and closes a list for one page at a time', async () => {
+	const lists: ArticleList[] = [{ title: 'Remakes', count: 1, groups: [{ pages: remakes(1) }] }];
+	const { rerender } = await render(PageLists, { lists, current: '/a/' });
+	const details = () => document.querySelector<HTMLDetailsElement>('.lists details')!;
+	details().open = false;
+	await rerender({ lists, current: '/b/' });
+	expect(details().open).toBe(true);
 });

@@ -1,5 +1,6 @@
 /** The build's side of page types: warnings for what is wrong, backlinks from link fields, and categories. */
 import { attachmentPath, type PluginContext, type ProcessedFile, type RawLink, type SvartzPlugin } from '@svartz/core';
+import { listProblems } from './lists.js';
 import {
 	definedBy,
 	pageCategories,
@@ -55,6 +56,7 @@ function readNotes(ctx: PluginContext) {
 	const attachments = ctx.files.map(({ path }) => path).filter((path) => !NOTE.test(path) && (!published || published.has(path)));
 	for (const file of notes) {
 		const page = sourceOf(file);
+		listProblems(page, types).forEach(warn);
 		const type = pageTypeOf(page, types);
 		if (!type) {
 			const named = page.properties.type;

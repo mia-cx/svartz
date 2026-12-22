@@ -14,6 +14,9 @@ fields:
   mentor: { kind: link, to: character }
   chapter: { kind: number, label: First appears in chapter, section: Story }
   allies: { kind: links, to: character, section: Story }
+navboxes:
+  - { title: Sells, from: item, via: sold by, sortBy: cost }
+  - { title: Apprentices, from: character, via: mentor }
 ---
 
 Use this type for a named person in Lanternfall. Give crowds and unnamed guild members a line on their guild's page instead.

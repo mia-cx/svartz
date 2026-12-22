@@ -66,6 +66,8 @@ export interface PageType {
 	readonly parent?: PageType;
 	/** In the order the infobox shows them. */
 	readonly fields: readonly FieldDefinition[];
+	/** The lists its pages have, as written: those of the types it extends, then its own. `lists.ts` reads them. */
+	readonly navboxes: readonly unknown[];
 	/** Frontmatter that is page metadata in this vault, so never a field. */
 	readonly metadata: ReadonlySet<string>;
 }
@@ -98,7 +100,7 @@ const RESERVED = new Set([
 	...['title', 'description', 'tags', 'aliases', 'alias', 'permalink', 'slug', 'order', 'theme'],
 	...['created_at', 'updated_at', 'published_at', 'draft', 'private', 'hidden', 'encrypted', 'password_group', 'hide_locked', 'versions'],
 	...['toc', 'enableToc', 'comments', 'cssclass', 'cssclasses', 'publish'],
-	...['type', 'defines', 'extends', 'notices', 'infobox', 'hatnote', 'featured'],
+	...['type', 'defines', 'extends', 'notices', 'navboxes', 'infobox', 'hatnote', 'featured'],
 	SECTION_NOTICES
 ]);
 
@@ -108,12 +110,13 @@ const SHARED = new Set(['image', 'cover', 'socialImage', 'source']);
 /** `part of` and `part-of` read "Part of" unless the definition says otherwise, whatever the reader's locale. */
 const labelFrom = (name: string) => upperFirst(name.replace(/[-_]+/g, ' ').trim());
 
-const upperFirst = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
+export const upperFirst = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 
 /** Stands for what a page sets in a field's `category`. */
 const VALUE = '{value}';
 
-const string = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
+/** A non-blank string, trimmed. */
+export const string = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
 
 /** The vault folder page types live in: `theme.typesFolder`, or `types`. */
 export const typesFolder = (themeConfig?: Properties) => string(themeConfig?.typesFolder)?.replace(/^\/+|\/+$/g, '') || 'types';
@@ -229,7 +232,8 @@ export function readPageTypes(
 		}
 		const usable = Object.fromEntries(own.filter(([field]) => !metadata.has(field)));
 		const fields = readDefinitions(usable, parent?.fields ?? [], kinds, (field, message) => problems.push({ path, field, message }));
-		const type: PageType = { name, label: string(properties.label) ?? string(properties.title) ?? labelFrom(name), path, parent, fields, metadata };
+		const navboxes = [...(parent?.navboxes ?? []), ...(Array.isArray(properties.navboxes) ? properties.navboxes : [])];
+		const type: PageType = { name, label: string(properties.label) ?? string(properties.title) ?? labelFrom(name), path, parent, fields, navboxes, metadata };
 		types.set(name, type);
 		return type;
 	}
@@ -270,8 +274,11 @@ export const definedBy = (path: string, types: PageTypes): PageType | undefined 
  * Whether `page` counts as the page type `name`: it is a page of that type, or of one that extends it, however far
  * down. Everything that lists or selects pages by type asks this, so a Conflict shows wherever Community events do.
  */
-export function isPageOfType(page: PageSource, name: string, types: PageTypes): boolean {
-	for (let type = pageTypeOf(page, types); type; type = type.parent) if (type.name === name) return true;
+export const isPageOfType = (page: PageSource, name: string, types: PageTypes): boolean => countsAs(pageTypeOf(page, types), name);
+
+/** Whether `type` is the page type `name`, or extends it. */
+export function countsAs(type: PageType | undefined, name: string): boolean {
+	for (let current = type; current; current = current.parent) if (current.name === name) return true;
 	return false;
 }
 
@@ -305,18 +312,29 @@ const recordsOf = ({ definition, result }: FieldValue) => (definition && result.
 export const withRecords = (values: readonly FieldValue[]): FieldValue[] =>
 	values.flatMap((value) => [value, ...recordsOf(value).flatMap(({ values }) => withRecords(values))]);
 
+/** The title of the page a link leads to, or undefined to call it by the name the link has. */
+export type TitleOf = (link: PageLink) => string | undefined;
+
+/** What a value reads as on its own: each page it links to, or the value as text. */
+export function valueNames({ kind }: FieldDefinition, value: unknown, titleOf: TitleOf = () => undefined): string[] {
+	const pages = (kind.links?.(value) ?? []).map((link) => titleOf(link) ?? link.target.split('/').at(-1)!);
+	return pages.length > 0 ? pages : [plainText(value)];
+}
+
 /**
  * The categories a page's fields file it under, by title: `status: griefed` with `{value} artworks` gives "Griefed
  * artworks". A link stands for the page it leads to, by the title `titleOf` gives, so every spelling of a link files
  * into one category; without a title it is the name as written. A value its kind can't read files the page nowhere.
  */
-export function pageCategories(type: PageType, properties: Properties, titleOf: (link: PageLink) => string | undefined = () => undefined): string[] {
-	const titles = withRecords(readFields(type, properties)).flatMap(({ definition, result }) => {
+export function pageCategories(type: PageType, properties: Properties, titleOf?: TitleOf): string[] {
+	const titles = withRecords(readFields(type, properties)).flatMap((value) => {
+		const { definition, result } = value;
 		if (!definition?.category || !result.ok) return [];
-		const { category, kind } = definition;
-		const pages = (kind.links?.(result.value) ?? []).map((link) => titleOf(link) ?? link.target.split('/').at(-1)!);
+		// Entries that are no records show as text, but only a record sets the field.
+		if (definition.kind.records && !recordsOf(value).some(({ values }) => values[0]?.name)) return [];
+		const { category } = definition;
 		// A slash in a category starts one within another, which only the pattern should do.
-		return (pages.length > 0 ? pages : [plainText(result.value)]).map((name) => upperFirst(category.replaceAll(VALUE, () => name.replaceAll('/', '-'))));
+		return valueNames(definition, result.value, titleOf).map((name) => upperFirst(category.replaceAll(VALUE, () => name.replaceAll('/', '-'))));
 	});
 	return [...new Set(titles)];
 }

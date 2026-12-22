@@ -19,7 +19,7 @@ vaults: [{ id: "wiki", path: "vault", target: { type: "static" }, theme: { base:
 
 The rail also has a Random page button. Page actions (Copy page, View as Markdown, and a plugin's Edit) sit beside the article title like Wikipedia's tabs, and a plugin's site actions (New page) follow Random page in the rail. On narrow screens the rail becomes a menu drawer and the infobox leads the article.
 
-The wiki extends `@svartz/theme-minimal`, which supplies search, the drawer, contents, and the footer. A note with a page type, an `infobox`, a `hatnote` or `notices` renders as a wiki article in any site that composes the wiki, and `theme: wiki` in a note's frontmatter picks it explicitly.
+The wiki extends `@svartz/theme-minimal`, which supplies search, the drawer, contents, and the footer. A note with a page type, an `infobox`, a `hatnote`, `notices` or `navboxes` renders as a wiki article in any site that composes the wiki, and `theme: wiki` in a note's frontmatter picks it explicitly.
 
 ## Section bar
 
@@ -100,6 +100,14 @@ extends: item
 fields:
   rarity: { options: [rare] }
   upgrades: { kind: records, fields: { name: { kind: text, required: true }, cost: { kind: number } } }
+```
+
+`navboxes` lists pages at the article's foot: the pages of a type that link here through a field, or every page of the type. A page type gives them to all its pages, and any page can have its own:
+
+```yaml
+# types/Character.md
+navboxes:
+  - { title: Sells, from: item, via: sold by, groupBy: rarity, sortBy: cost }
 ```
 
 A mistake shows as plain text and prints a build warning. Only types that extend each other in a circle fail the build. The type's own page lists its fields below its body. The [wiki theme docs](https://svartz.dev/themes/wiki/) cover each kind and rule.

@@ -1,15 +1,21 @@
+import type { IndexEntry, VaultView } from '@svartz/core';
 import type { RendererSite } from '@svartz/theme-minimal/runtime';
 import { noticeAt, pageNotices, siteNotices, type Notice } from './notices/notices.js';
 import { isRecord, newestFirst, noteDate, type ExplorerNode } from '@svartz/ui';
 import {
 	bySection,
 	definedBy,
+	fillList,
+	isEmpty,
+	pageLists,
 	pageTypeOf,
 	readFields,
 	readPageTypes,
 	sectionOf,
 	typesFolder,
 	type FieldValue,
+	type ListGroup,
+	type PageList,
 	type PageSource,
 	type PageType,
 	type PageTypes
@@ -81,6 +87,9 @@ export function readInfobox(properties: Properties): Infobox | undefined {
 export const readHatnote = (properties: Properties) =>
 	typeof properties.hatnote === 'string' ? properties.hatnote : undefined;
 
+/** The renderer that claims a wiki's articles, and shows their infoboxes and lists. */
+export const ARTICLE_RENDERER = 'infobox';
+
 /** A note's part in the vault's page types and notices: the ones it is a page of or carries, and the one it defines. */
 export interface PageRole {
 	readonly type?: PageType;
@@ -108,17 +117,33 @@ export function readArticle(properties: Properties, { type, defines, notices, de
 	const hatnote = readHatnote(properties);
 	if (type) return { hatnote, fields: readFields(type, properties), notices, definesNotice };
 	const infobox = readInfobox(properties);
-	return infobox || hatnote || defines || notices?.length || definesNotice ? { infobox, hatnote, defines, notices, definesNotice } : undefined;
+	// Its own lists make a page an article, so the wiki shows them in any composed site.
+	const own = notices?.length || definesNotice || !isEmpty(properties.navboxes);
+	return infobox || hatnote || defines || own ? { infobox, hatnote, defines, notices, definesNotice } : undefined;
 }
 
-/** Each site's page types, read once: every page of the site asks for them. */
-const typesBySite = new WeakMap<RendererSite['entries'], PageTypes>();
+interface SiteIndex {
+	readonly types: PageTypes;
+	/** Each page's title, by its address. A locked page's stays out of other pages. */
+	readonly titles: ReadonlyMap<string, string>;
+}
+
+/** What each site's pages ask of all the others, read once. */
+const siteIndexes = new WeakMap<RendererSite['entries'], SiteIndex>();
+
+function siteIndex({ entries, themeConfig, metadataFields }: RendererSite): SiteIndex {
+	let index = siteIndexes.get(entries);
+	if (!index) {
+		const { types } = readPageTypes(entries, { folder: typesFolder(themeConfig), metadataFields });
+		siteIndexes.set(entries, (index = { types, titles: new Map(entries.filter(({ locked }) => !locked).map(({ href, title }) => [href, title])) }));
+	}
+	return index;
+}
 
 /** The note's part in the page types and notices its site defines. */
 export function pageRole(page: PageSource, site: RendererSite | undefined): PageRole {
 	if (!site) return {};
-	let types = typesBySite.get(site.entries);
-	if (!types) typesBySite.set(site.entries, (types = readPageTypes(site.entries, { folder: typesFolder(site.themeConfig), metadataFields: site.metadataFields }).types));
+	const { types } = siteIndex(site);
 	const notices = siteNotices(site.entries);
 	return {
 		type: pageTypeOf(page, types),
@@ -126,6 +151,40 @@ export function pageRole(page: PageSource, site: RendererSite | undefined): Page
 		notices: pageNotices(page, notices, site.metadataFields).notices,
 		definesNotice: noticeAt(page.path, notices)
 	};
+}
+
+/** A list at an article's foot, with the pages that fill it. */
+export interface ArticleList {
+	readonly title: string;
+	readonly groups: readonly ListGroup<IndexEntry>[];
+	readonly count: number;
+}
+
+const listsByEntry = new WeakMap<IndexEntry, readonly ArticleList[]>();
+/** A list of every page of a type holds the same pages wherever it shows. */
+const wholeLists = new WeakMap<PageList, ListGroup<IndexEntry>[]>();
+
+/**
+ * The lists that show at the foot of `entry`, less the empty ones. They come from the entries every page already has,
+ * when the page renders: a list through a field looks only at the pages that link here. The view decides who sees what,
+ * so a protected page is in one once the reader unlocks it, as it is in search and "What links here".
+ */
+export function articleLists(entry: IndexEntry, vault: VaultView, themeConfig: Properties = {}): readonly ArticleList[] {
+	const known = listsByEntry.get(entry);
+	if (known) return known;
+	const { types, titles } = siteIndex({ entries: vault.entries, metadataFields: vault.metadataFields, themeConfig });
+	const context = { href: entry.href, types, titleAt: (href: string) => titles.get(href) };
+	// A notice's own page documents the notice, whatever its `type`, so it has only the lists it gives itself.
+	const isNotice = noticeAt(entry.path, siteNotices(vault.entries)) !== undefined;
+	const page = isNotice ? { path: entry.path, properties: { ...entry.properties, type: undefined } } : entry;
+	const lists = pageLists(page, types).flatMap((list): ArticleList[] => {
+		let groups = list.via.length > 0 ? fillList(list, vault.note(entry.slug)?.backlinks ?? [], context) : wholeLists.get(list);
+		if (!groups) wholeLists.set(list, (groups = fillList(list, vault.entries, context)));
+		const count = groups.reduce((total, { pages }) => total + pages.length, 0);
+		return count > 0 ? [{ title: list.title, groups, count }] : [];
+	});
+	listsByEntry.set(entry, lists);
+	return lists;
 }
 
 /** One line of an infobox. */

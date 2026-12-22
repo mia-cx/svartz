@@ -5,6 +5,8 @@ tags: [mechanics, items]
 notices: [stub]
 created_at: 2026-08-04
 updated_at: 2026-12-22
+navboxes:
+  - { title: Items by rarity, from: item, groupBy: rarity, sortBy: cost }
 ---
 
 Lantern oil is the only resource in Lanternfall. The river guilds sell it at posts along Guild Row in [[Vessa]].

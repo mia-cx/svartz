@@ -37,7 +37,7 @@ infobox:
         Height: 32 cm
 ```
 
-`featured` picks a home-page feature; `type`, `notices`, `hatnote` or `infobox` selects the article renderer in a composed vault. Use top-level `image` for a vault attachment; `infobox.image` does not publish a local attachment on its own. Use `order` to put pages or sections first.
+`featured` picks a home-page feature; `type`, `notices`, `hatnote`, `infobox` or `navboxes` selects the article renderer in a composed vault. Use top-level `image` for a vault attachment; `infobox.image` does not publish a local attachment on its own. Use `order` to put pages or sections first.
 
 ## Page types
 
@@ -87,7 +87,7 @@ The type's own page shows its body, as documentation for editors, above a table 
 - `options` colours are `blue`, `cyan`, `teal`, `green`, `amber`, `orange`, `red`, `violet` and `neutral`.
 - `link` and `links` fields count as links from the page: they join the graph and the other page's "What links here". They find a page by its file name or alias, as links in the body do.
 - A value its kind can't read, or a field the type doesn't have, shows as plain text, and the build prints a warning naming the page and the field. The build still succeeds.
-- A field can't use the name of page metadata, such as `title`, `tags`, `aliases`, `order`, `notices` or `type`, or a name the vault's [[reference/configuration|frontmatter settings]] give it. The build warns and skips it.
+- A field can't use the name of page metadata, such as `title`, `tags`, `aliases`, `order`, `notices`, `navboxes` or `type`, or a name the vault's [[reference/configuration|frontmatter settings]] give it. The build warns and skips it.
 - A password-protected note can't define a type, since public pages depend on it.
 - A `media` value is a web address. An attachment's file name works in `image`, or wherever another part of the vault already publishes the file.
 
@@ -128,7 +128,7 @@ fields:
   rarity: { kind: choice, options: [common, rare], category: "{value} items" }
 ```
 
-A page with `rarity: rare` joins "Rare items". The category is the tag `rare-items`, so a page with `tags: [rare-items]` or `tags: [Rare items]` is on the same category page. In a wiki whose page types give categories, every tag with a space in it is read as a title like this. A tag without spaces keeps its spelling, so `c++` and `c#` stay apart. In a `link` or `links` field, `{value}` is the title of each page it links to. A `records` field takes a `category` without `{value}`; the fields in it can use either.
+A page with `rarity: rare` joins "Rare items". The category is the tag `rare-items`, so a page with `tags: [rare-items]` or `tags: [Rare items]` is on the same category page. In a wiki whose page types give categories, every tag with a space in it is read as a title like this. So the first time one of your types uses `category`, the tags with spaces your wiki already has get new addresses: `/tags/old maps/` becomes `/tags/old-maps/`. A tag without spaces keeps its spelling, so `c++` and `c#` stay apart. Titles that differ only in punctuation, such as "C++ guides" and "C# guides", share one address and one page, and the build warns about them. In a `link` or `links` field, `{value}` is the title of each page it links to. A `records` field takes a `category` without `{value}`; the fields in it can use either.
 
 ### Extending a page type
 
@@ -150,6 +150,42 @@ A lantern has every field of an item, then `burn time`. Its pages count as items
 - A type can narrow the options it inherits, but it can't add options or change a field's kind. The build warns and keeps the inherited setting.
 - A type can extend one that extends another.
 - Types that extend each other in a circle fail the build, which names them.
+
+### Lists that fill themselves
+
+A page type's `navboxes` give each of its pages lists of other pages, below the article:
+
+```yaml
+# types/Character.md
+defines: character
+navboxes:
+  - { title: Sells, from: item, via: sold by, groupBy: rarity, sortBy: cost }
+```
+
+Every character then lists the items whose `sold by` links to them. A page of any kind can have lists of its own in the same way:
+
+```yaml
+# items/Rare items.md
+navboxes:
+  - { title: Rare items, from: item, where: { rarity: rare } }
+```
+
+| Key | Use |
+| --- | --- |
+| `title` | The list's heading. |
+| `from` | The page type to list. Pages of types that extend it are in the list too. |
+| `via` | The field that links to this page, or a list of fields. A `records` field counts when any link in it does. Without `via`, the list holds every page of the type. |
+| `where` | The value a field must have, or a list of values: `{ rarity: [uncommon, rare] }`. With several fields, a page needs all of them. |
+| `groupBy` | Groups pages by a field. A choice's groups follow the order of its options, and pages without a value come last. |
+| `sortBy` | Orders pages by a field, lowest or earliest first. Without it, they go by title. |
+| `order` | `descending` puts the highest or latest `sortBy` first, as for releases. The default is `ascending`. Pages without a value come last either way. |
+
+- A page is in a list once, however many of its links lead here. An empty list doesn't show.
+- A list opens and closes. One with more than 50 pages starts closed, as do its groups.
+- A page in a list isn't repeated under "What links here".
+- A type inherits the lists of the type it extends. A list with the same `title` replaces the inherited one, and a page's own list replaces its type's.
+- Unpublished pages are never listed. A password-protected page is listed only for a reader who has unlocked it.
+- A mistake prints a build warning. One in `title`, `from`, `via` or `where`, or a key that isn't in the table, leaves the list out, and one in `groupBy`, `sortBy` or `order` only leaves that out.
 
 Set `theme.typesFolder` to keep page types in another folder. The nested `infobox:` block above still suits a one-off page. A page with both uses its type and prints a warning.
 

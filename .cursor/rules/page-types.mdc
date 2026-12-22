@@ -14,6 +14,7 @@ Say "page type", never "template": in Wplace a template is the overlay image peo
 - Definitions and values never throw. A bad definition falls back to text, a bad value to plain text, and both become a `Problem` the build prints. The one `fatal` problem, types that extend each other in a circle, throws in `plugin.ts` only, because the editor reads half-written definitions too.
 - A child type's field is read from its parent's `raw` definition with the child's keys on top, so a kind gets the whole definition and needs `context.inherited` only to compare the two.
 - Walk values with `withRecords` when you collect links, files or categories, or those inside records go missing.
+- `lists.ts` reads and fills `navboxes`. The theme fills a list when the page renders, from the entries every page already loads: a list with `via` looks only at the page's backlinks. Never publish filled lists in the index, or every page downloads them all.
 - A category is a title on `file.categories`. `core:index` turns it into a tag, so nothing else spells one. The plugin sets it in `indexContent`, before `core:index`, because a link's category is named by the page the link resolved to.
 - The build check and `assetHref` both find a file with core's `attachmentPath`. Change the rule there, so a file the build accepts always renders.
 - Link fields reach backlinks by joining `file.rawLinks` before `core:resolve-links`. The renderer reads the resolved URL from the entry's `links` by the raw text, so the infobox and the graph can't disagree.
