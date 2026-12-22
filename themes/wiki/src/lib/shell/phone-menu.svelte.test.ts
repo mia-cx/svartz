@@ -33,7 +33,7 @@ beforeEach(async () => {
 		vault: createVaultView(index, 'wiki'), entry, site: { title: 'Lanternfall' } as ResolvedSiteConfig, theme,
 		match: { route: { id: 'note', pattern: '/:slug' }, pathname: '/guild/', params: { slug: 'guild' } },
 		children: createRawSnippet(() => ({
-			render: () => `<div>${headings.map((text) => `<h2 id="${text.toLowerCase()}">${text}</h2><p style="height: 1200px">About <a href="/elsewhere/">${text}'s link</a></p>`).join('')}</div>`
+			render: () => `<div>${headings.map((text) => `<h2 id="${text.toLowerCase()}">${text}</h2><p style="height: 1200px">About <a href="/elsewhere/">${text}'s link</a></p>`).join('')}<a id="note-1" href="#members">Note 1</a></div>`
 		}))
 	});
 });
@@ -69,6 +69,21 @@ it('closes when somebody goes back to where they were on the page', async () => 
 	await expect.poll(() => document.activeElement?.id).toBe('members');
 	await userEvent.keyboard('{Tab}');
 	expect(document.activeElement?.textContent).toBe("Members's link");
+});
+
+it('goes back to a link, such as a footnote\'s, and leaves it where Tab finds it', async () => {
+	history.pushState(history.state, '', '#note-1');
+	await menu().click();
+	await pick('Members').click();
+	await expect.poll(isOpen).toBe('false');
+	await menu().click();
+	history.back();
+	await expect.poll(isOpen).toBe('false');
+	await expect.poll(() => document.activeElement?.id).toBe('note-1');
+	await userEvent.keyboard('{Shift>}{Tab}{/Shift}');
+	expect(document.activeElement?.textContent).toBe("Members's link");
+	await userEvent.keyboard('{Tab}');
+	expect(document.activeElement?.id).toBe('note-1');
 });
 
 it.each([['with Ctrl', { ctrlKey: true }, ''], ['by its target', {}, '_blank']])('stays open for a heading opened in another tab %s', async (_how, keys, target) => {

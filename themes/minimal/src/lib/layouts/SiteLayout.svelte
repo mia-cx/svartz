@@ -113,15 +113,16 @@
 		document.querySelector<HTMLElement>(MENU)?.focus();
 	}
 
-	/** Closes the drawer and takes the focus to the heading `hash` names, or else to the page. */
+	/** Closes the drawer and takes the focus to what `hash` names, such as a heading, or else to the page. */
 	async function closeOnto(hash: string) {
 		drawer = false;
 		// The page can't take focus until the drawer is gone.
 		await tick();
-		const heading = document.getElementById(decodeURIComponent(hash.slice(1)));
-		heading?.setAttribute('tabindex', '-1');
+		const target = document.getElementById(decodeURIComponent(hash.slice(1)));
+		// A heading can't take focus by itself. A link, such as a footnote's, can, and has to stay where Tab finds it.
+		if (target && target.tabIndex < 0) target.setAttribute('tabindex', '-1');
 		// `#top` is no element's.
-		(heading ?? document.getElementById('content'))?.focus({ preventScroll: true });
+		(target ?? document.getElementById('content'))?.focus({ preventScroll: true });
 	}
 
 	/** A link to a heading of this page is no navigation, so nothing else closes the drawer. */
