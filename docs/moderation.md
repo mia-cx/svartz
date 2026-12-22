@@ -60,6 +60,12 @@ Hiding, closing, reverting and suspending leave the report open, to resolve once
 
 The panel reads what its reports are about in the same few D1 queries however many it lists, so a full page of reports stays inside a free Worker's 50 queries a request. When one plugin's data can't be read, its reports say so and the rest still show.
 
+## The Page notices panel
+
+`/-/dashboard/moderation/notices/` links the list of each notice pages can carry, such as the wiki theme's stub and disputed, with how many public pages carried it when the site was built. The lists are pages of the site that anyone can read; the panel gathers them for whoever holds `moderation:reports:read`. It shows only when the theme has notices, as [theme-wiki](../vaults/docs/themes/wiki.md#notices) does.
+
+A theme offers its lists by setting `ctx.meta`'s `svartz:noticeLists` to `{ title, href, count }[]` by the end of `indexContent`, with each `href` below the deployment base.
+
 ## Suspensions
 
 A suspended account is a guest until its suspension ends: on every plugin it keeps what guests may do and loses everything else, from its next request on. It stays signed in, and its account page says why and until when, without naming the moderator. Once the suspension's time passes it has its rights back, with nothing to do. [Auth](auth.md#suspensions) keeps and enforces suspensions; this plugin offers the forms.
@@ -84,7 +90,7 @@ Each suspension and lift commits with its audit entry, `auth:account:suspend` (w
 | Permission | Lets someone | Default |
 | --- | --- | --- |
 | `moderation:reports:write` | Report. | Every signed-in reader. |
-| `moderation:reports:read` | Open the Reports panel, and resolve or dismiss reports. | Nobody but admins. |
+| `moderation:reports:read` | Open the Reports and Page notices panels, and resolve or dismiss reports. | Nobody but admins. |
 | `moderation:accounts:write` | Open the Suspensions panel, and suspend and unsuspend accounts. | Nobody but admins. |
 | `moderation:audit:read` | Open the Audit log panel. | Nobody but admins. |
 

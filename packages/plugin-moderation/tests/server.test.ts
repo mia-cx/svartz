@@ -576,3 +576,26 @@ describe("the Reports panel", () => {
     expect(queue).toContain("Resolve");
   });
 });
+
+describe("the Page notices panel", () => {
+  const NOTICES = [{ title: "Stub", href: "/notes/notices/stub/", count: 2 }, { title: "<Raid>", href: "/notes/notices/raid/", count: 1 }];
+  const LISTS = "/notes/-/dashboard/moderation/notices/";
+
+  // Proves a moderator reaches each notice's list from the dashboard, and that a reader is not shown the panel.
+  it("links each notice's list for whoever handles reports, and nobody else", async () => {
+    const { site, ada, alan } = await moderated({ notices: NOTICES });
+
+    expect(await site.page("/notes/-/dashboard/", alan)).toMatchObject({ html: expect.stringContaining(`<a href="${LISTS}">Page notices</a>`) });
+    const { html } = await site.page(LISTS, alan) as { html: string };
+    expect(html).toContain('<a href="/notes/notices/stub/">Stub <span class="sv-account-muted">2 pages</span></a>');
+    expect(html).toContain('<a href="/notes/notices/raid/">&#60;Raid&#62; <span class="sv-account-muted">1 page</span></a>');
+    expect(await site.page(LISTS, ada)).toBeUndefined();
+  });
+
+  // Proves a site whose theme has no notices gets no empty panel.
+  it("is absent without notices", async () => {
+    const { site, alan } = await moderated();
+
+    expect(await site.page(LISTS, alan)).toBeUndefined();
+  });
+});

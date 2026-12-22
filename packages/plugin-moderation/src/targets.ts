@@ -9,6 +9,7 @@ import { findProfile } from "@svartz/auth/server";
 import type { ServerContext } from "@svartz/core";
 import { findComment } from "@svartz/plugin-annotations/server";
 import { TARGET_KINDS, type TargetKind } from "./api";
+import type { NoticeList } from "./notices-panel";
 import type { Target } from "./store";
 
 /** What the build tells the server about the vault. */
@@ -28,6 +29,8 @@ export interface BuildData {
    * reported commit's Revert can reach.
    */
   readonly history?: { readonly paths: Readonly<Record<string, string>> };
+  /** The lists of pages that carry each of the theme's notices, when it has any. */
+  readonly notices?: readonly NoticeList[];
 }
 
 /** Why a target can't be reported, as the route answers it. */
