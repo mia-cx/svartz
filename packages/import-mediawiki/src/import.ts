@@ -16,7 +16,7 @@ import { LastGate } from "./gate";
 import { linkChecker, recogniseHeld } from "./held";
 import { importHistory } from "./history";
 import { EMPTY_MAPPING, readMapping, resolveMapping } from "./mapping";
-import { changeWords, findImported, isNoteFile, noteTitle, tagsOf, wordsOf, writeNote } from "./notes";
+import { findImported, isNoteFile, noteTitle, tagsOf, wordsOf, writeNote } from "./notes";
 import { FILE_NOTE, LICENCE_NOTE, planVault, REPORT_NOTE, type Note, type Plan } from "./plan";
 import { writeLicence, writeReport, type HistoryCounts, type ReportInput } from "./report";
 import { findRepository, isTracked, overlook, requireClean } from "./repository";
@@ -238,7 +238,7 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
       });
       if (!(yield* accept(plan, undefined, move.offer))) return undefined;
       for (const each of converted) {
-        const { fields, body: markdown } = yield* changeWords({ fields: each.article.fields, body: each.article.markdown }, (text) => move!.fill(text, each.note.page.id, Infinity));
+        const { fields, body: markdown } = yield* move.fill({ fields: each.article.fields, body: each.article.markdown }, each.note.page.id, Infinity);
         each.article = { ...each.article, fields, markdown };
       }
     }
@@ -269,8 +269,9 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
     const placed = move?.allPlaced() ?? [];
     if (placed.length > 0) {
       const own = imported.own.get(FILE_NOTE)?.[0];
-      const shownIn = ({ reference }: { readonly reference: string }) => arrived.filter(({ article }) => wordsOf({ fields: article.fields, body: article.markdown }).includes(reference.replace(/#.*$/, ""))).map(({ note }) => ({ path: note.path, title: noteTitle(note) }));
-      const credits = writeFileCredits(wiki, placed, shownIn, new Map(present).get(own ?? ""));
+      const credits = writeFileCredits(wiki, placed.map((file) => ({
+        file, notes: arrived.filter(({ note }) => move!.shows(file, note.page.id)).map(({ note }) => ({ path: note.path, title: noteTitle(note) })),
+      })), new Map(present).get(own ?? ""));
       yield* writeOwnNote(options.vault, FILE_NOTE, own, gate.content(credits, own ?? `${FILE_NOTE}.md`));
     }
     const noteOf = (page: number) => [...arrived.map(({ note }) => note), ...existing].find((note) => note.page.id === page);
@@ -278,7 +279,7 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
       plan, existing, nameTaken, failed,
       files: move && {
         brought: move.brought.count, bytes: move.brought.bytes,
-        staying: move.problems(move.staying, noteOf), missing: move.problems(move.missing, noteOf),
+        staying: move.problems(move.staying, noteOf), missing: move.problems(move.missing, noteOf), unclear: move.problems(move.unclear, noteOf),
       },
       written: arrived.map(({ note }) => note), caught: gate.caught,
       findings: converted.flatMap(({ note, article }) => article.findings.map((finding) => ({ note, finding }))),

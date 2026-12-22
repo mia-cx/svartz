@@ -83,6 +83,7 @@ The type's own page shows its body, as documentation for editors, above a table 
 - Fields show in the order the type lists them: those without a `section` first, then each section. Blank fields are left out.
 - A field's `label` defaults to its name. The type's own `label` defaults to its page's title.
 - `required: true` makes the build warn about each page that leaves the field blank. The type's own page says the field is required.
+- `hint` tells whoever fills the page in what to enter: `hint: "Weigh it empty"`. The [[plugins/submissions#Page types|on-site editor]] shows it below the input, for a field of a record too, in place of the one some kinds bring. Readers of the page never see it. Keep the quotes, since a comma or a colon in it means something to YAML.
 - `to` names the page type a link should point at, or a list of them. It shows in the field table; links to other pages still work.
 - `options` colours are `blue`, `cyan`, `teal`, `green`, `amber`, `orange`, `red`, `violet` and `neutral`.
 - `link` and `links` fields count as links from the page: they join the graph and the other page's "What links here". They find a page by its file name or alias, as links in the body do.
@@ -149,6 +150,8 @@ fields:
 A lantern has every field of an item, then `burn time`. Its pages count as items wherever pages are picked by type.
 
 - To change an inherited field, write only what differs. The field keeps its place, and the options keep their badge colours.
+- To leave an inherited field out, set it to `false`, such as `cost: false`. It is gone from the form and the infobox, and a page that still sets it shows it like any field its type doesn't have. The build warns when the field isn't inherited.
+- A list that reads a field through the parent type skips it on pages of a type that leaves it out. If the type says the same in a field of its own, name both in `via`.
 - A type can narrow the options it inherits, but it can't add options or change a field's kind. The build warns and keeps the inherited setting.
 - A type can extend one that extends another.
 - When types extend each other in a circle, the build names them in a warning, and the one that closes the circle extends nothing.

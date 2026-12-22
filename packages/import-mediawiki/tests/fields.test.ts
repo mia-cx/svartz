@@ -206,6 +206,16 @@ describe("values", () => {
     expect(await convert({ friends: `${link("Paris")}${between}${link("La Commune")}` })).toMatchObject({ properties: { allies: ["[[Paris]]", "[[La Commune]]"] }, body: "" });
   });
 
+  it("take a name for one between commas, though it's also a word for and", async () => {
+    expect(await convert({ friends: `${link("Paris")}, Y, ${link("La Commune")}` })).toMatchObject({ properties: { allies: ["[[Paris]]", "[[Y]]", "[[La Commune]]"] }, body: "" });
+    // No name is all small letters, so this one stays for a person to look at.
+    expect((await convert({ friends: `${link("Paris")}, and, ${link("La Commune")}` })).body).toContain("| Friends | [[Paris]], and, [[La Commune]] |");
+  });
+
+  it("keep both of two links with nothing between them", async () => {
+    expect(await convert({ motto: `${link("Paris")}${link("La Commune")} forever` })).toMatchObject({ properties: { motto: "[[Paris]][[La Commune]] forever" }, body: "" });
+  });
+
   it("make no name of words beside a link", async () => {
     const { properties, body } = await convert({ friends: `Greater ${link("Paris")} Area, Ymir` });
     expect(properties).toEqual({ type: "team", allies: ["[[Paris]]", "[[Ymir]]"] });
@@ -222,6 +232,11 @@ describe("values", () => {
     // A word that's only in a link's target isn't shown.
     expect((await convert({ friends: `Former ${link("Former Alliance", "Alliance")}` })).body).toContain("| Friends | Former [[Former Alliance");
     expect((await convert({ site: out("https://one.example/calendar/event", "Event Calendar") })).body).toContain("| Site | [Event Calendar](");
+    // A label may leave out the scheme and the last slash. One that gives another scheme says something else.
+    expect(await convert({ site: out("https://one.example/", "one.example") })).toMatchObject({ properties: { url: "https://one.example/" }, body: "" });
+    expect((await convert({ site: out("http://one.example/", "https://one.example/") })).body).toContain("| Site | [https://one.example/](http://one.example/) |");
+    // Only the link's own label is the address it leads to.
+    expect((await convert({ site: `${out("https://one.example/api", "https://one.example/api")} http://one.example/api/` })).body).toContain("one.example/api> http\\://one.example/api/ |");
     // Web addresses tell capitals apart.
     expect((await convert({ site: `${out("https://one.example/Map", "https://one.example/Map")} (${out("https://one.example/map", "https://one.example/map")})` })).body).toContain("https://one.example/map");
     // Each word of the row is covered once.
