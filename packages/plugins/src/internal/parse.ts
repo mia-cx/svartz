@@ -87,7 +87,7 @@ export const stripMarkdownToText = (markdown: string): string =>
 /** A generated description stops at the last whole sentence that fits; a longer first sentence stays whole. */
 const DESCRIPTION_LENGTH = 300;
 const sentenceSegmenter = new Intl.Segmenter("en", { granularity: "sentence" });
-/** `![[diagram.png]]`: an embed shows a file, so it gives a description no words. */
+/** `![[diagram.png]]`: an embed shows a file, so it gives a description or a heading no words. */
 const WIKI_EMBED = /!\[\[[^\]]*\]\]/g;
 
 /** The first paragraph's text: top-level prose first, else one in a list or callout, else a table's cells. */
@@ -146,11 +146,12 @@ function headingEntries(markdown: string): (TocEntry & { line: number })[] {
   const slugger = new GithubSlugger();
   const headings: (TocEntry & { line: number })[] = [];
   visit(markdownParser.parse(markdown), "heading", (node) => {
-    const text = toString(node)
-      .replace(/!?\[\[([^\]|]*?)(?:\|([^\]]*))?\]\]/g, (_m, target, label) => label ?? target)
-      .trim();
-    if (!text || !node.position) return;
-    headings.push({ depth: node.depth, text, slug: slugger.slug(text), line: node.position.start.line - 1 });
+    // Only the words, as `rehype-slug` reads them for the heading's id: links are HTML by the time the contents list is made.
+    const text = toString(node, { includeHtml: false, includeImageAlt: false })
+      .replace(WIKI_EMBED, "")
+      .replace(/\[\[([^\]|]*?)(?:\|([^\]]*))?\]\]/g, (_m, target, label) => label ?? target);
+    if (!text.trim() || !node.position) return;
+    headings.push({ depth: node.depth, text: text.trim(), slug: slugger.slug(text), line: node.position.start.line - 1 });
   });
   return headings;
 }
