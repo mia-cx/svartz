@@ -62,6 +62,15 @@ describe("note embeds", () => {
     });
   });
 
+  it("links notes from a transcluded HTML table, seen from the page that shows it", () => {
+    const source = note("deep/down/home.md", "![[places/guide]]");
+    const files = [source, note("places/guide.md", '<table><tr><td><a href="Paris.md#Early life">P</a> <a href="./Paris.md">Q</a></td></tr></table>'),
+      note("Paris.md", "Root"), note("places/Paris.md", "Beside")];
+    transformEmbeds().transformEmbeds!.run(context(files));
+
+    expect(source.content).toContain('<a href="../../../Paris/#early-life">P</a> <a href="../../../places/Paris/">Q</a>');
+  });
+
   it("transcludes a section as Markdown, with links resolved and callouts marked", () => {
     const source = note("guide/setup.md", "Before.\n\n![[sensors#Humidity]]\n\nAfter.");
     const target = note(

@@ -62,6 +62,8 @@ async function prepare(file: Blob, limits: KindLimits, only?: MediaKind): Promis
   try {
     const bytes = clean(await read(file));
     check(bytes.byteLength);
+    // The server takes no image whose size it can't read.
+    if (kind === "image" && !identify(bytes)?.size) throw new UploadError(UNSUPPORTED, false);
     return bytes;
   } catch (error) {
     if (!(error instanceof UncleanError)) throw error;

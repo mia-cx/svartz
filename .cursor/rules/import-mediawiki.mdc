@@ -22,7 +22,7 @@ alwaysApply: false
 - `imported-from` in a note's frontmatter is the address of the revision it holds, with the page's number, which survives a rename on the wiki. It's how a later import knows the note. An article in the vault keeps its path, and articles that stay behind get one too, so no import moves another article's file.
 - Don't use `action=parse`: Miraheze answers Node with a Cloudflare challenge there. A `cf-mitigated: challenge` answer is a refusal. Never change headers or clients to get past one.
 - Cloudflare appends its own `<script>` to Parsoid responses. Drop scripts before reading any text.
-- Svartz leaves wikilinks inside raw HTML alone, so HTML that stays HTML needs addresses. Build them from `pathRoute` in `@svartz/plugins/routes`, relative to the note.
+- Svartz leaves wikilinks inside raw HTML alone. In HTML that stays HTML, link a note by its file, `<a href="cities/Paris.md">`: that resolves wherever either note moves.
 - A blank line ends an HTML block in Markdown. Keep HTML on consecutive lines.
 - Link a tag's page only when an imported note that's published carries the tag: a link to a missing page fails the static build. Notes that aren't imported don't count, since the site's settings may leave them out, nor do another wiki's, since its imports don't repair this one's links.
 - Page and revision numbers belong to one wiki. Whatever is read back from commits has to check the wiki first: a vault can hold several. `wikiOrigin` is the wiki's name there, and never its article address, which changes with short URLs.

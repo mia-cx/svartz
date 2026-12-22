@@ -374,6 +374,46 @@ describe("canonical route allocation", () => {
     expect(ctx.files[0]!.content).toContain("```md\n[[missing]]\n```");
   });
 
+  it("resolves a link to a note's file in raw HTML from wherever the note is, without making it a graph edge", () => {
+    const link = (href: string) => `<a href="${href}">x</a>`;
+    const ctx = context([
+      note("cities/R&D's.md", "Target"),
+      note("sorted/links.md", `<table><tr><td>${["R&amp;D's.md#Early life", "cities/R&amp;D's.md", "Missing.md", "https://a.example/b.md", "/cities/r-and-d's.md"].map(link).join("")}</td></tr></table>\n\n\`${link("cities/R&D's.md")}\``),
+    ]);
+    parseFrontmatter().parseFrontmatter!.run(ctx);
+    allocateRoutesPlugin().allocateRoutes!.run(ctx);
+    resolveLinks().resolveLinks!.run(ctx);
+    const links = ctx.files.find((file) => file.path === "sorted/links.md")!;
+    const page = "../../cities/r-and-d&#39;s/";
+    expect(links.content).toBe(
+      `<table><tr><td>${[`${page}#early-life`, page, "Missing.md", "https://a.example/b.md", "/cities/r-and-d's.md"].map(link).join("")}</td></tr></table>\n\n\`${link("cities/R&D's.md")}\``,
+    );
+    expect(links.links).toEqual([]);
+  });
+
+  it.each([
+    ["the note at that path, though one beside the link has the same name", "Paris.md", "../../paris/"],
+    ["the note beside it when the address says so", "./Paris.md", "../paris/"],
+    ["a note that moved, by its name", "old/Lyon.md", "../../cities/lyon/"],
+    ["a file name with a percent sign", "100% map.md", "../../100-percent-map/"],
+    ["a file name that reads as encoded, as it is written", "50%25 rule.md", "../../50-percent25-rule/"],
+    ["an encoded address", "My%20Note.md", "../../my-note/"],
+    ["a file in an encoded folder, though another note has the file's name", "My%20Trips/Paris.md", "../../my-trips/paris/"],
+    ["a file name that reads as encoded beside the note, as it is written", "./50%25 rule.md", "../50-percent25-rule/"],
+    ["an encoded address beside the note", "./My%20Trip.md", "../my-trip/"],
+  ])("resolves a link in raw HTML to %s", (_what, href, expected) => {
+    const ctx = context([
+      note("Paris.md", "Root"), note("places/Paris.md", "Beside"), note("cities/Lyon.md", "L"), note("My Note.md", "N"),
+      note("100% map.md", "M"), note("50%25 rule.md", "R"), note("50% rule.md", "Another"),
+      note("My Trips/Paris.md", "T"), note("places/50%25 rule.md", "R"), note("places/50% rule.md", "Another"), note("places/My Trip.md", "T"),
+      note("places/table.md", `<table><tr><td><a href="${href}">x</a></td></tr></table>`),
+    ]);
+    parseFrontmatter().parseFrontmatter!.run(ctx);
+    allocateRoutesPlugin().allocateRoutes!.run(ctx);
+    resolveLinks().resolveLinks!.run(ctx);
+    expect(ctx.files.at(-1)!.content).toContain(`<a href="${expected}">`);
+  });
+
   it("rewrites only authored Markdown links and keeps code out of the graph", () => {
     const ctx = context([
       note("target.md", "Target"),

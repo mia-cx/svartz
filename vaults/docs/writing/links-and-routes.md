@@ -6,6 +6,8 @@ description: "Link to notes by filename and control their public URLs."
 
 Use `[[writing/frontmatter|frontmatter]]` syntax to link by vault path with a custom label. A local Markdown link such as `[Wiring](./Wiring.md)` first resolves from the source note's folder. With a leading slash, it tries the vault root. An unresolved wikilink has no destination and does not enter the graph.
 
+In an HTML table, link a note by its file: `<a href="Wiring.md">Wiring</a>`. It finds the note as a wikilink does, so it keeps working when either note moves, but it doesn't enter the graph. Start with `./` for a note in the same folder.
+
 | `linkResolution` | How Svartz breaks a basename tie |
 | --- | --- |
 | `closest` (default) | Most shared parent folders, then shallowest path, then slug order. |

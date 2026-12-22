@@ -74,7 +74,7 @@ const CASES: Record<string, { html: string; markdown: string }> = {
   },
   "a table with merged cells stays HTML, with its links and footnotes working": {
     html: `<table class="wikitable" style="text-align:center"><tbody>\n\n<tr><th colspan="2">Both ==x==</th></tr>\n<tr><td>${link("./Target", "T")}</td><td>9${reference("1")}</td></tr></tbody></table>${references(["1", "Why"])}`,
-    markdown: '<table style="text-align:center"><tbody>\n<tr><th colspan="2">Both &#61;&#61;x&#61;&#61;</th></tr>\n<tr><td><a href="../target/">T</a></td><td>9<sup><a href="#user-content-fn-1">[1]</a></sup></td></tr></tbody>\n</table>\n\nNotes: [^1]\n\n[^1]: Why\n',
+    markdown: '<table style="text-align:center"><tbody>\n<tr><th colspan="2">Both &#61;&#61;x&#61;&#61;</th></tr>\n<tr><td><a href="Target.md">T</a></td><td>9<sup><a href="#user-content-fn-1">[1]</a></sup></td></tr></tbody>\n</table>\n\nNotes: [^1]\n\n[^1]: Why\n',
   },
   "a folded table can still be folded": {
     html: '<table class="wikitable mw-collapsible mw-collapsed"><caption>All of them</caption><tbody><tr><th>A</th></tr></tbody></table>',
@@ -84,9 +84,13 @@ const CASES: Record<string, { html: string; markdown: string }> = {
     html: `<figure typeof="mw:File/Thumb"><a href="./File:Map.png" class="mw-file-description"><img src="//files.example/thumb/a/ab/Map.png/250px-Map.png" width="250"></a><figcaption>The ${link("./Target", "map")}</figcaption></figure><p>See <span typeof="mw:File"><a href="./File:I.png" class="mw-file-description"><img src="//files.example/thumb/a/ab/I.png/20px-I.png" width="20" alt="icon"></a></span></p>`,
     markdown: "![](https://files.example/a/ab/Map.png)\\\n*The [[Target|map]]*\n\nSee ![icon](https://files.example/thumb/a/ab/I.png/20px-I.png)\n",
   },
+  "a file name with a percent sign, linked from a table that stays HTML": {
+    html: `<table><tbody><tr><td colspan="2">${link("./100%25_map", "M")}</td></tr></tbody></table>${link("./100%25_map", "M")}`,
+    markdown: '<table><tbody>\n<tr><td colspan="2"><a href="100% map.md">M</a></td></tr></tbody>\n</table>\n\n[[100% map|M]]\n',
+  },
   "an image that links to an article still does": {
     html: '<p><a href="./Target"><img src="//files.example/a.png" width="20" alt="A"></a></p>',
-    markdown: '<a href="../target/"><img src="https://files.example/a.png" alt="A" width="20"></a>\n',
+    markdown: '<a href="Target.md"><img src="https://files.example/a.png" alt="A" width="20"></a>\n',
   },
   "a gallery, whose captions are its images' alt text": {
     html: `<ul class="gallery" typeof="mw:Extension/gallery"><li class="gallerycaption">Views</li><li class="gallerybox"><div class="thumb"><span typeof="mw:File">${file("a.png", 120)}</span></div><div class="gallerytext"><b>One</b><br>first</div></li></ul>`,
@@ -110,7 +114,7 @@ const CASES: Record<string, { html: string; markdown: string }> = {
   },
   "an infobox inside a table that stays HTML gets its values and links": {
     html: `<table><tbody><tr><td colspan="2">${infobox({ place: "Paris" })}</td></tr><tr><td><aside class="portable-infobox"><div class="pi-data"><div class="pi-data-value">${link("./Target", "T")}</div></div></aside></td></tr></tbody></table>`,
-    markdown: '<table><tbody>\n<tr><td colspan="2"><p></p><div> <div> Small box </div> <div> Where </div> <div> <div> Place </div> <div> Paris </div> </div> <div> <div> Size </div> <div> unknown </div> </div> </div></td></tr>\n<tr><td><aside><div><div><a href="../target/">T</a></div></div></aside></td></tr></tbody>\n</table>\n',
+    markdown: '<table><tbody>\n<tr><td colspan="2"><p></p><div> <div> Small box </div> <div> Where </div> <div> <div> Place </div> <div> Paris </div> </div> <div> <div> Size </div> <div> unknown </div> </div> </div></td></tr>\n<tr><td><aside><div><div><a href="Target.md">T</a></div></div></aside></td></tr></tbody>\n</table>\n',
   },
   "terms, inline HTML, and formatting with blanks inside it": {
     html: "<dl><dt>Term</dt><dd>Meaning</dd></dl><p>H<sub>2</sub>O is<b> wet </b>and <s>dry</s><script>track()</script></p>",
@@ -121,7 +125,7 @@ const CASES: Record<string, { html: string; markdown: string }> = {
 let vault: string;
 beforeAll(async () => {
   const wiki = await smallWiki({
-    articles: { Target: "<p>T</p>", ...Object.fromEntries(Object.values(CASES).map(({ html }, index) => [`Case ${index}`, html])) },
+    articles: { Target: "<p>T</p>", "100% map": "<p>M</p>", ...Object.fromEntries(Object.values(CASES).map(({ html }, index) => [`Case ${index}`, html])) },
     redirects: { "Old name": "Older name", "Older name": "Target" },
     pages: {
       "Template:Box": `<p typeof="mw:Extension/infobox" data-mw='${JSON.stringify({ name: "infobox", body: { extsrc:

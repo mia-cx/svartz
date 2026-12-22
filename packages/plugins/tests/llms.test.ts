@@ -533,3 +533,94 @@ describe("Markdown copies for LLM agents", () => {
     expect(ctx.index!.entries.some((entry) => entry.markdownHref)).toBe(false);
   });
 });
+
+// Proves a video or PDF that labels a link leaves one link, with the same words, whatever its description holds: read
+// back with a Markdown parser, as an agent does.
+it("keeps a link whole when an upload labels it", async () => {
+  const video = `media:${"b".repeat(64)}.mp4`;
+  const asset = await emit(build([file("films.md", [
+    `[![Trailer&#92;](${video})](https://film.test/a)`,
+    `| Film |\n| - |\n| [![Part 1 &#124; \\*Dawn\\* \\[HD\\]](${video})](https://film.test/b) |`,
+  ].join("\n\n"))]));
+  const copy = asset("films.md")!.split("\n# ")[1]!;
+  const links: [string, string][] = [];
+  visit(unified().use(remarkParse).use(remarkGfm).parse(copy), "link", (link) => void links.push([toString(link), link.url]));
+
+  expect(links).toEqual([["Trailer\\", "https://film.test/a"], ["Part 1 | *Dawn* [HD]", "https://film.test/b"]]);
+});
+
+// Proves a pipe in an attribute doesn't split the table cell its image is in.
+it("keeps an image in its table cell when an address beside an upload holds a pipe", async () => {
+  const asset = await emit(build([file("art.md", `| Art |\n| - |\n| <img srcset="media:${"a".repeat(64)}.png 1x, https://cdn.test/a&#124;b.png 2x"> |`)]));
+  const cells: string[] = [];
+  visit(unified().use(remarkParse).use(remarkGfm).parse(asset("art.md")!), "tableCell", (cell) => void cells.push(cell.children.map((child) => ("value" in child ? child.value : "")).join("")));
+
+  expect(cells).toHaveLength(2);
+  expect(cells[1]).toMatch(/^<img srcset="[^"]*\/a{64}\.png\/ 1x, https:\/\/cdn\.test\/a&#124;b\.png 2x">$/);
+});
+
+// Proves a tab in a list, which Markdown turns into spaces, costs no line of its HTML block an address.
+it("rewrites addresses on every line of an HTML block with a tab in a list", async () => {
+  const asset = await emit(build([file("guides/art.md", [
+    `- <div><img src="media:${"a".repeat(64)}.png">`,
+    '  <a href="../before/">Before</a>',
+    '\t<a href="../tabbed/">Tabbed</a>',
+    '  <a href="../after/">After</a></div>',
+  ].join("\n"))]));
+
+  expect(asset("guides/art.md")).toMatch(/<img src="[^"]*_svartz\/media\/a{64}\.png\/">/);
+  const full = asset("llms-full.txt")!;
+  expect([...full.matchAll(/(?:src|href)="([^"]*)"/g)].map(([, url]) => url)).toEqual([
+    `/docs/_svartz/media/${"a".repeat(64)}.png/`, "/docs/before/", "/docs/tabbed/", "/docs/after/",
+  ]);
+  expect(full).toContain('\n\t<a href="/docs/tabbed/">');
+});
+
+// Proves each address in quoted HTML is rewritten in its own place. The `> ` that Markdown drops from every line puts a
+// later address where an identical earlier one sits in the source.
+it.each([
+  {
+    name: "a link repeated further down",
+    lines: ["<div>", ...Array.from({ length: 9 }, () => "<p>Item</p>"), '<a href="../">A</a>', '<a href="../">A</a>', "</div>"],
+    expected: ['<a href="/docs/">A</a>', '<a href="/docs/">A</a>'],
+  },
+  {
+    name: "an image whose data-src holds the same address",
+    lines: ["<div>", "<p>1</p>", "<p>2</p>", "<p>3</p>", "<p>4</p>", "<img data-src=a.png src=a.png>", "</div>"],
+    expected: ['<img data-src=a.png src="/docs/guides/a.png">'],
+  },
+  {
+    name: "a table's second line",
+    lines: ["<table>", '<tr><td><a href="../paris/">Paris</a></td></tr>', "</table>"],
+    expected: ['<tr><td><a href="/docs/paris/">Paris</a></td></tr>'],
+  },
+])("rebases quoted HTML in llms-full.txt without site.url: $name", async ({ lines, expected }) => {
+  const asset = await emit(build([file("guides/quote.md", lines.map((line) => `> ${line}`).join("\n"))]));
+
+  const rebased = asset("llms-full.txt")!.split("\n").filter((line) => /<(?:a|img) /.test(line));
+  expect(rebased).toEqual(expected.map((line) => `> ${line}`));
+});
+
+// Proves a rewritten attribute stays inside its quote when it was written over several lines, each with its own marker.
+it("keeps an image whole when its srcset runs over several quoted lines", async () => {
+  const upload = `${"a".repeat(64)}.png`;
+  const asset = await emit(build([file("guides/art.md", [
+    "> <div>",
+    `>\t<img srcset="media:${upload} 640w`,
+    '>\t480h, ../b.png 320w" alt="Art">',
+    "> </div>",
+  ].join("\n"))]));
+
+  const quotedImages = (markdown: string) => {
+    const images: string[][] = [];
+    visit(unified().use(remarkParse).use(remarkGfm).parse(markdown), "blockquote", (quote) => visit(quote, "html", (node) => {
+      const [div] = parseFragment(node.value).childNodes;
+      for (const child of div && "childNodes" in div ? div.childNodes : []) {
+        if ("attrs" in child) images.push(child.attrs.map(({ value }) => value.replace(/\s+/g, " ")));
+      }
+    }));
+    return images;
+  };
+  expect(quotedImages(asset("guides/art.md")!)).toEqual([[expect.stringMatching(new RegExp(`/media/${upload}/ 640w 480h, ../b\\.png 320w$`)), "Art"]]);
+  expect(quotedImages(asset("llms-full.txt")!)).toEqual([[`/docs/_svartz/media/${upload}/ 640w 480h, /docs/b.png 320w`, "Art"]]);
+});

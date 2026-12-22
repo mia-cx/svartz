@@ -55,6 +55,18 @@ describe("renderPreview", () => {
     expect(html).toContain('<a href="/docs/wiki/people/ada-lovelace/">her</a>');
   });
 
+  it("links a note's file in raw HTML by its vault path first, as the build does", async () => {
+    const notes = [["Rain.md", "rain"], ["people/Rain.md", "people/rain"], ["100% map.md", "100-percent-map"]]
+      .map(([path, slug]) => ({ path: path!, slug: slug!, href: `/wiki/${slug}/`, title: slug! }));
+    const html = await render('<table><tr><td><a href="Rain.md">a</a><a href="./Rain.md">b</a><a href="100% map.md">c</a></td></tr></table>', { path: "people/New.md", notes });
+    expect(html.match(/href="[^"]*"/g)).toEqual(['href="/docs/wiki/rain/"', 'href="/docs/wiki/people/rain/"', 'href="/docs/wiki/100-percent-map/"']);
+  });
+
+  it("links a note's file in raw HTML, as the build does", async () => {
+    expect(await render('<table><tr><td><a href="Ada Lovelace.md#Early life">her</a></td></tr></table>', { path: "Guide.md" }))
+      .toContain('<a href="/docs/wiki/people/ada-lovelace/#early-life">her</a>');
+  });
+
   it("links and embeds with an alias inside a table, where Obsidian escapes the pipe", async () => {
     const html = await render("| Who | Chart |\n| - | - |\n| [[Ada\\|the countess]] | ![[chart.png\\|A chart]] |\n");
 
@@ -231,6 +243,27 @@ describe("uploads", () => {
     expect(html).toContain(`<img src="/docs/wiki/_svartz/media/${image}.png/" alt="A mural" width="640" height="480">`);
     expect(html).toContain(`<video src="/docs/wiki/_svartz/media/${video}.mp4/" controls playsinline preload="metadata" aria-label="The making of"></video>`);
     expect(html).toContain(`<a href="/docs/wiki/_svartz/media/${pdf}.pdf/" download>Report</a>`);
+  });
+
+  it("label another link without breaking it: a PDF there is its name, not a link of its own", async () => {
+    const html = await render(`[![Report](media:${pdf}.pdf)](https://example.test/overview) [![A mural](media:${image}.png)](https://example.test/art)`);
+
+    expect(html).toContain(`<a href="https://example.test/overview"><span>Report</span></a>`);
+    expect(html).toContain(`<a href="https://example.test/art"><img src="/docs/wiki/_svartz/media/${image}.png/" alt="A mural"></a>`);
+  });
+
+  it("resolve in a srcset as whole images only, never inside another site's address", async () => {
+    const cdn = `https://cdn.test/render?layers=base,media:${image}.png`;
+    const html = await render(`<img srcset="media:${image}.png 1x, ${cdn} 2x" src="a.png">`);
+
+    expect(html).toContain(`srcset="/docs/wiki/_svartz/media/${image}.png/ 1x, ${cdn} 2x"`);
+  });
+
+  it("leave another image's unreadable descriptor as written, so a browser still skips that image", async () => {
+    const html = await render(`<img srcset="other.png 1x&nbsp;, media:${image}.png 1x">`);
+
+    // Trimmed to `1x`, the first image would take the upload's place.
+    expect(html).toMatch(new RegExp(`srcset="[^"]*other\\.png 1x(?:\u00a0|&nbsp;|&#xA0;), /docs/wiki/_svartz/media/${image}\\.png/ 1x"`));
   });
 
   it("keep the size an author gave an image", async () => {

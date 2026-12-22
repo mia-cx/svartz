@@ -11,6 +11,7 @@ import GithubSlugger from "github-slugger";
 import { posix } from "node:path";
 import { definePlugin, type PluginContext } from "@svartz/core";
 import { createAssetResolver, referenceDefinitionSpans, roamMediaReferences } from "./internal/asset-references";
+import { replaceHtmlNoteLinks } from "./internal/link-spans";
 import { findRawLinkSpans } from "./internal/parse";
 import { resolveLink, buildSlugMap } from "./internal/resolve";
 import { alternateNames, routeHref } from "./internal/routes";
@@ -164,6 +165,11 @@ export const resolveLinks = definePlugin(() => ({
               : raw;
           },
         );
+
+        rewrittenContent = replaceHtmlNoteLinks(rewrittenContent, ({ target, section }) => {
+          const slug = resolveLink({ raw: "", target, type: "html" }, slugMap, allSlugs, strategy, file.slug, noteFiles);
+          return slug === null ? undefined : toRelativeNoteHref(file.slug, slug, section);
+        });
 
         for (const rawLink of file.rawLinks ?? []) {
           const assetPath = resolveAsset(file, rawLink.target);

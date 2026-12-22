@@ -121,10 +121,10 @@ const originalFile = (url: string): string => url.replace(/\/thumb\/(.+)\/[^/]+$
 
 const encodeRoute = (route: string): string => route.split("/").map(encodeURIComponent).join("/");
 
-/** The way from one page's address to another path of the same site, wherever the site is mounted. */
+/** The way from a note's address to another path of the same site, wherever the site is mounted. */
 function relativeAddress(from: Note, to: string): string {
   const up = from.route === "index" ? "" : "../".repeat(from.route.split("/").length);
-  return `${up}${to === "index" ? "" : `${encodeRoute(to)}/`}` || "./";
+  return `${up}${encodeRoute(to)}/`;
 }
 
 /**
@@ -410,8 +410,8 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
         const target = destination(child);
         if (target.kind === "none" && showsRefused(child)) return [text(LEFT_OUT)];
         if (target.kind === "none" || target.kind === "unwritten") return inside(child);
-        const slug = target.kind === "note" && target.section ? `#${new GithubSlugger().slug(target.section)}` : "";
-        const href = target.kind === "note" ? relativeAddress(note, target.note.route) + slug
+        // Svartz finds a note by its file in HTML too, wherever either note moves.
+        const href = target.kind === "note" ? target.note.file + (target.section ? `#${target.section}` : "")
           : target.kind === "section" ? `#${target.slug}` : target.url;
         return [element("a", { href }, inside(child))];
       }

@@ -6,7 +6,7 @@ alwaysApply: false
 
 # Content transformers
 
-- Extract and rewrite authored links from parsed Markdown nodes. Code, escaped prose, raw HTML, and `![[embeds]]` must not become graph edges or rewritten links. Missing wikilinks become disabled markup.
+- Extract and rewrite authored links from parsed Markdown nodes. Code, escaped prose, raw HTML, and `![[embeds]]` must not become graph edges or rewritten links, except for an `<a href>` in raw HTML that names a note's file. `findHtmlNoteLinks` finds those and `resolveLink` places them as type `html`. Whatever renders a note from its source has to do both: the page, an embed, the preview and the Markdown copy. Missing wikilinks become disabled markup.
 - Parse GFM with `packages/plugins/src/internal/gfm.ts`, never `remark-gfm` directly. It ends bare URLs at full-width punctuation, and every parser (build, preview, link spans, Markdown copies) must agree on where a URL ends.
 - Derive TOC headings and section embeds from one Markdown parser. Setext headings and duplicate IDs must agree with rendered heading anchors.
 - Parse inline tags from Markdown prose, skipping authored links and code. Expand published embeds with the same tag handling and record their tags on the host file. Normalize frontmatter tags before merging, so case variants share one route.

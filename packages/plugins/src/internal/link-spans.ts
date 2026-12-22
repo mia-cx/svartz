@@ -80,6 +80,49 @@ export function mediaNames(markdown: string): Set<string> {
   return names;
 }
 
+const HTML_LINK = /(<a\b[^>]*?\shref\s*=\s*)(["'])(.*?)\2/gi;
+const NOTE_FILE = /\.(?:md|mdx|svx)$/i;
+const ENTITIES: Readonly<Record<string, string>> = { "&amp;": "&", "&quot;": '"', "&#39;": "'", "&apos;": "'" };
+
+/** An `<a href>` in raw HTML that names a note's file, and where its address stands in the source. */
+export interface HtmlNoteLink {
+  readonly start: number;
+  readonly end: number;
+  readonly target: string;
+  readonly section?: string;
+}
+
+/**
+ * The links to notes in raw HTML, which is where a table goes that Markdown can't write. Leaves out code, links to
+ * other sites, and addresses from the site's root, such as a Markdown copy's `/paris.md`.
+ */
+export function findHtmlNoteLinks(markdown: string): HtmlNoteLink[] {
+  if (!/<a\s[^>]*\.(?:md|mdx|svx)\b/i.test(markdown)) return [];
+  const links: HtmlNoteLink[] = [];
+  visit(markdownParser.parse(markdown), "html", (node) => {
+    const from = node.position?.start.offset;
+    if (from === undefined) return;
+    for (const match of markdown.slice(from, node.position!.end.offset).matchAll(HTML_LINK)) {
+      const [target = "", section] = match[3]!.replace(/&(?:amp|quot|apos|#39);/g, (entity) => ENTITIES[entity]!).split("#");
+      if (!NOTE_FILE.test(target) || target.startsWith("/") || /^[a-z][\w+.-]*:/i.test(target)) continue;
+      const start = from + match.index + match[1]!.length + 1;
+      links.push({ start, end: start + match[3]!.length, target, section: section || undefined });
+    }
+  });
+  return links;
+}
+
+/** An address as an HTML attribute holds it, in either kind of quotes. */
+export const htmlAddress = (href: string): string =>
+  href.replace(/[&"']/g, (char) => ({ "&": "&amp;", '"': "&quot;", "'": "&#39;" })[char]!);
+
+/** Points each link to a note in raw HTML at the address `hrefOf` gives, and leaves those it can't place. */
+export const replaceHtmlNoteLinks = (markdown: string, hrefOf: (link: HtmlNoteLink) => string | undefined): string =>
+  findHtmlNoteLinks(markdown).reduceRight((content, link) => {
+    const href = hrefOf(link);
+    return href === undefined ? content : content.slice(0, link.start) + htmlAddress(href) + content.slice(link.end);
+  }, markdown);
+
 function isEscaped(source: string, offset: number): boolean {
   let slashes = 0;
   for (let index = offset - 1; source[index] === "\\"; index -= 1) slashes += 1;
