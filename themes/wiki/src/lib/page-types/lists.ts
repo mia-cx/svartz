@@ -103,13 +103,17 @@ function readList(raw: unknown, types: PageTypes, report: (problem: string) => v
 	}
 
 	const where = new Map<string, ReadonlyMap<FieldDefinition, ReadonlySet<string>>>();
+	const isBlank = isEmpty(raw.where) && !(isRecord(raw.where) && Object.keys(raw.where).length > 0);
+	if (Object.hasOwn(raw, 'where') && isBlank) return drop('`where` is blank; leave it out to list every page');
 	if (!isRecord(raw.where) && !isEmpty(raw.where)) return drop('`where` must map a field to the value it asks for, such as { kind: frame }');
 	for (const [field, wanted] of Object.entries(isRecord(raw.where) ? raw.where : {})) {
 		const definitions = definitionsOf(field);
 		if (definitions.length === 0) return drop(`\`where\` ${missing(field)}`);
-		if (definitions.some((definition) => holdsLinks(definition.kind, definition.settings) || holdsSeveral(definition))) return drop(`\`where\` names "${field}", which holds links or records; a list finds pages by their links through \`via\``);
+		// Types that extend `from` may each define the field in their own way: a page is found through a plain value alone.
+		const plain = definitions.filter((definition) => !holdsLinks(definition.kind, definition.settings) && !holdsSeveral(definition));
+		if (plain.length === 0) return drop(`\`where\` names "${field}", which holds links or records; a list finds pages by their links through \`via\``);
 		if (isEmpty(wanted)) return drop(`\`where\` needs a value for "${field}"`);
-		const accepted = new Map(definitions.map((definition) => [definition, new Set<string>()]));
+		const accepted = new Map(plain.map((definition) => [definition, new Set<string>()]));
 		for (const value of [wanted].flat()) {
 			const problems: string[] = [];
 			for (const [definition, names] of accepted) {
@@ -236,7 +240,7 @@ export function fillList<Page extends ListedPage>(list: PageList, candidates: re
 			if (!definition || !result?.ok) return undefined;
 			const [name] = valueNames(definition.kind, result.value, text, titleOf(page));
 			const [link] = definition.kind.links?.(result.value) ?? [];
-			return { value: link || typeof result.value !== 'number' ? name : result.value, name: name!, key: (link && hrefOf(page, link.raw)) ?? name! };
+			return { value: link || definition.kind.text || typeof result.value !== 'number' ? name : result.value, name: name!, key: (link && hrefOf(page, link.raw)) ?? name! };
 		};
 		return [{ page, group: valueOf(groupBy), order: valueOf(sortBy) }];
 	});

@@ -46,6 +46,11 @@ it('counts link fields as backlinks, resolved as links in the body are, and neve
 	expect(warnings).toEqual([]);
 });
 
+it("warns about a list from a type nobody defines, though the vault has no types", async () => {
+	const { warnings } = await build([note('Atlas.md', 'type: anything\nnavboxes: [{ title: Atlas, from: place }]')]);
+	expect(warnings).toEqual([expect.stringMatching(/Atlas\.md: field "navboxes" has a mistake in "Atlas": `from` names the page type "place", which no page/)]);
+});
+
 it('warns with the page and field for each mistake, and still builds', async () => {
 	const { index, warnings } = await build([
 		placeType(),
@@ -436,6 +441,9 @@ describe('kinds from plugins', () => {
 				groups: [['South', ['fort']], ['North', ['dam', 'eye']]]
 			});
 			expect((await shownBy(inWords, 'sortBy: where, order: descending')).groups).toEqual([[undefined, ['fort', 'dam', 'eye']]]);
+			// A number that has words is ordered by them, as it's grouped and found.
+			const latitude = { name: 'place', describe: () => 'A latitude', parse: (raw: unknown) => ({ ok: true, value: Number.parseFloat(String(raw)) }), text: (value: number) => (value > 50 ? 'North' : 'South') };
+			expect((await shownBy(latitude, 'sortBy: where')).groups).toEqual([[undefined, ['dam', 'eye', 'fort']]]);
 			expect((await shownBy(inWords, 'where: { where: "60, 1" }')).groups).toEqual([[undefined, ['dam', 'eye']]]);
 		});
 

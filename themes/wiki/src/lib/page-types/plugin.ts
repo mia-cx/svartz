@@ -50,8 +50,6 @@ function readNotes(ctx: PluginContext) {
 	ctx.meta.set('svartz:categoryTitles', [...types.values()].some(({ fields }) => fields.some(givesCategories)));
 	const typedNotes = new Map<string, PageType>();
 	ctx.meta.set(TYPED_NOTES, typedNotes);
-	// `type:` may mean anything to a vault that defines no page types.
-	if (types.size === 0) return;
 
 	// Files only protected pages publish stay encrypted, so no field can show them.
 	const published = ctx.meta.get('svartz:publicAssetPaths') as ReadonlySet<string> | undefined;
@@ -59,6 +57,8 @@ function readNotes(ctx: PluginContext) {
 	for (const file of notes) {
 		const page = sourceOf(file);
 		listProblems(page, types).forEach(warn);
+		// `type:` may mean anything to a vault that defines no page types.
+		if (types.size === 0) continue;
 		const type = pageTypeOf(page, types);
 		if (!type) {
 			const named = page.properties.type;
