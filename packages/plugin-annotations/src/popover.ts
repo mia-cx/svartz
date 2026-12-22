@@ -45,9 +45,14 @@ export function popoverOn(node: HTMLElement, { opener, onToggle, signal }: Popov
   }
 
   let listening: AbortController | undefined;
+  /** It closed, or its page went: nothing here is about it any more. */
+  const forget = () => {
+    listening?.abort();
+    if (hideOpen === hide) hideOpen = undefined;
+  };
   const hide = () => {
     if (!isOpen()) return;
-    listening?.abort();
+    forget();
     const focused = node.contains(document.activeElement);
     node.removeAttribute(OPEN);
     opener?.setAttribute("aria-expanded", "false");
@@ -67,7 +72,7 @@ export function popoverOn(node: HTMLElement, { opener, onToggle, signal }: Popov
   };
   opener?.setAttribute("aria-expanded", "false");
   opener?.addEventListener("click", () => (isOpen() ? hide() : show()), { signal });
-  signal.addEventListener("abort", () => listening?.abort());
+  signal.addEventListener("abort", forget);
   return { isOpen, show, hide };
 }
 
