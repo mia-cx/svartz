@@ -185,22 +185,51 @@ describe("extractRawLinks", () => {
   });
 });
 
+describe("wikilinks with formatting in their label", () => {
+  it.each([
+    ["Before [[Dawn|the *raid*]] and after", "[[Dawn|the *raid*]]", "the raid"],
+    ["[[Dawn#Losses|the `raid`]]", "[[Dawn#Losses|the `raid`]]", "the raid"],
+    ["[[Dawn|**The** ~~first~~ _raid **ever**_]]", "[[Dawn|**The** ~~first~~ _raid **ever**_]]", "The first raid ever"],
+    // A bracket in code closes nothing.
+    ["[[Dawn|the `raids[0]` entry]]", "[[Dawn|the `raids[0]` entry]]", "the raids[0] entry"],
+    ["| Raid |\n| - |\n| [[Dawn\\|the *raid*]] |", "[[Dawn\\|the *raid*]]", "the raid"],
+    ["*Told in [[Dawn|the **raid**]]*", "[[Dawn|the **raid**]]", "the raid"],
+    ["An [[ open bracket, *then* [[Dawn|the *raid*]]", "[[Dawn|the *raid*]]", "the raid"],
+  ])("reads the one in %s", (markdown, raw, label) => {
+    expect(extractRawLinks(markdown)).toEqual([{ raw, target: "Dawn", section: raw.includes("#") ? "Losses" : undefined, label, type: "wikilink" }]);
+  });
+
+  it("reads them in the order they are written, among plain ones", () => {
+    expect(extractRawLinks("[[A|*a*]], *[[B|b]]*, [c](C.md) and [[D|`d`]] [[E]]").map(({ target }) => target)).toEqual(["A", "B", "C.md", "D", "E"]);
+  });
+
+  it.each([
+    "`[[Dawn|the *raid*]]`", "\\[[Dawn|the *raid*]]", "![[Dawn|the *raid*]]", "<p>[[Dawn|the *raid*]]</p>",
+    // Neither a link nor a picture fits in a link's label.
+    "[[Dawn|see [the *raid*](https://example.com)]]", "[[Dawn|![a](b.png) raid]]",
+    // Emphasis that starts inside and ends outside belongs to neither.
+    "[[Dawn|the *raid]] ends*",
+  ])("finds none in %s", (markdown) => {
+    expect(extractRawLinks(markdown)).toEqual([]);
+  });
+});
+
 describe("heading extraction", () => {
   it("uses Setext headings and stable duplicate IDs while ignoring code", () => {
     const markdown = ["# Hello *world*", "Hello world", "===========", "```md", "# Fake", "```", "## Hello world"].join("\n");
-    expect(extractHeadings(markdown)).toEqual([
+    expect(extractHeadings(markdown, () => "![]()")).toEqual([
       { depth: 1, text: "Hello world", slug: "hello-world" },
       { depth: 1, text: "Hello world", slug: "hello-world-1" },
       { depth: 2, text: "Hello world", slug: "hello-world-2" },
     ]);
-    expect(extractSectionMarkdown(markdown, "hello-world-1")).toBe("Hello world\n===========\n```md\n# Fake\n```\n## Hello world");
+    expect(extractSectionMarkdown(markdown, "hello-world-1")?.markdown).toBe("Hello world\n===========\n```md\n# Fake\n```\n## Hello world");
   });
 
   it("ends a section at a heading that holds only an image, which the contents list leaves out", () => {
     for (const image of ["![Timeline](timeline.svg)", "![[timeline.svg]]"]) {
       const markdown = `## Summary\n\nShort.\n\n## ${image}\n\nLong.\n\n## Costs`;
-      expect(extractSectionMarkdown(markdown, "summary")).toBe("## Summary\n\nShort.");
-      expect(extractHeadings(markdown).map(({ text }) => text)).toEqual(["Summary", "Costs"]);
+      expect(extractSectionMarkdown(markdown, "summary")?.markdown).toBe("## Summary\n\nShort.");
+      expect(extractHeadings(markdown, () => "![]()").map(({ text }) => text)).toEqual(["Summary", "Costs"]);
     }
     // Nothing names a heading without any text, so no section starts there.
     expect(extractSectionMarkdown("## ![](timeline.svg)\n\nLong.", "")).toBeUndefined();
@@ -215,7 +244,7 @@ describe("heading extraction", () => {
     ["<em>Costs</em> in full", "costs-in-full"],
     ["<em>Costs</em> in full", "emcostsem-in-full"],
   ])("finds the section under %s", (heading, slug) => {
-    expect(extractSectionMarkdown(`Before.\n\n## ${heading}\n\nIts text.\n\n## Next`, slug)).toBe(`## ${heading}\n\nIts text.`);
+    expect(extractSectionMarkdown(`Before.\n\n## ${heading}\n\nIts text.\n\n## Next`, slug)?.markdown).toBe(`## ${heading}\n\nIts text.`);
   });
 });
 

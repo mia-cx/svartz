@@ -82,6 +82,12 @@ describe("renderPreview", () => {
     expect(html).toContain("<td>kept</td>");
   });
 
+  it("formats a wikilink's label, and shows what looks like HTML in it as text", async () => {
+    const ada = "/docs/wiki/people/ada-lovelace/";
+    expect(await render("[[Ada|the *first* `<b>programmer</b>` & more]]")).toBe(`<p><a href="${ada}">the <em>first</em> <code>&#x3C;b>programmer&#x3C;/b></code> &#x26; more</a></p>`);
+    expect(await render("[[Nobody|the *raid*]]")).toBe('<p><span class="svartz-unresolved-link" role="link" aria-disabled="true">the <em>raid</em></span></p>');
+  });
+
   it("shows a wikilink to no published note unresolved, as the site does", async () => {
     expect(await render("See [[Charles Babbage]].")).toContain(
       '<span class="svartz-unresolved-link" role="link" aria-disabled="true">Charles Babbage</span>',

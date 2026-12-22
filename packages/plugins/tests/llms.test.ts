@@ -372,6 +372,11 @@ describe("Markdown copies for LLM agents", () => {
     expect(asset("llms-full.txt")).toContain("See the API.");
   });
 
+  it("keeps a wikilink's formatting in the page's copy", async () => {
+    const asset = await emit(build([file("setup.md", "---\ntitle: Setup\n---\nSee [[next|the *next* `steps[0]`]] and [[gone|the *old* one]]."), file("next.md", "---\ntitle: Next\n---\nMore.")]));
+    expect(asset("setup.md")).toMatch(/See \[the \*next\* `steps\[0\]`\]\([^)]*next\.md\) and the \*old\* one\./);
+  });
+
   it("keeps each page's references and fences to itself in llms-full.txt", async () => {
     const full = (await emit(build([
       file("a.md", "---\ntitle: A\n---\nRead [doc] and [more][doc].[^1]\n\n[doc]: https://a.example\n[^1]: A's note.\n\n```js\nconst open = true;"),

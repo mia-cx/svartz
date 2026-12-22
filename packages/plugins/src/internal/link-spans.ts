@@ -4,7 +4,7 @@
  */
 
 import type { RawLink } from "@svartz/core";
-import type { Link } from "mdast";
+import type { Link, Nodes } from "mdast";
 import { toString } from "mdast-util-to-string";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -178,44 +178,109 @@ function isRoamMarker(markdown: string, start: number, end: number, target: stri
     (/^(?:audio|video|pdf)$/i.test(target) && /^:\s*[^}\r\n]+\}\}/.test(suffix));
 }
 
+/** What may stand in a wikilink's label beside plain text. */
+const LABEL_MARKUP: ReadonlySet<string> = new Set(["emphasis", "strong", "delete", "inlineCode"]);
+
+/** Whether `node` is formatting that a wikilink's label may hold: nothing in it is a link, a picture or HTML. */
+const isLabelMarkup = (node: Nodes): boolean =>
+  LABEL_MARKUP.has(node.type) && (!("children" in node) || node.children.every((child) => child.type === "text" || isLabelMarkup(child)));
+
+/** Stands for formatting in an {@link InlineRun}. */
+const MARKUP = "\0";
+/** Stands for what no wikilink reaches across: a link, a picture, HTML. */
+const WALL = "\x01";
+/** `[[target]]` or `[[target|label]]`, with formatting in the label only, whose own `[[` would start another link. */
+const WIKILINK = /(?<!!)\[\[([^\]\0\x01]+|[^\]\0\x01|]+\|(?:(?!\[\[)[^\]\x01])+)\]\]/g;
+
+/** A stretch of a note's text, and the formatting in it. */
+interface InlineRun {
+  /** The source from `start`, character for character, with {@link MARKUP} and {@link WALL} for what isn't text. */
+  readonly text: string;
+  readonly start: number;
+  readonly markup: readonly { readonly start: number; readonly end: number; readonly words: string }[];
+}
+
+/** What `parent` holds as one run, since the parser splits a wikilink where its label is formatted. */
+function inlineRun(markdown: string, parent: Nodes, skipped: (offset: number) => boolean): InlineRun | undefined {
+  if (!("children" in parent) || !parent.children.some(({ type }) => type === "text")) return undefined;
+  // What the parser made up, such as a bare address's link, has no place in the source.
+  const placed = parent.children.filter(({ position }) => position);
+  const start = placed[0]?.position!.start.offset;
+  if (start === undefined) return undefined;
+  const markup: { start: number; end: number; words: string }[] = [];
+  let text = "";
+  for (const child of placed) {
+    const [from, to] = [child.position!.start.offset!, child.position!.end.offset!];
+    const source = markdown.slice(from, to);
+    const formatted = isLabelMarkup(child) && !source.includes("[[");
+    if (formatted) markup.push({ start: from, end: to, words: toString(child) });
+    text = text.padEnd(from - start, WALL) + (child.type === "text" && !skipped(from) ? source : (formatted ? MARKUP : WALL).repeat(source.length));
+  }
+  return { text, start, markup };
+}
+
+/** `raw`, a wikilink's source from `start`, as its parts. Its label is the plain words the page shows. */
+function wikilinkParts(raw: string, start: number, { markup }: InlineRun): { targetWithSection: string; label: string | undefined } {
+  const [targetWithSection, label] = splitAlias(raw.slice(2, -2));
+  if (label === undefined) return { targetWithSection, label };
+  const from = start + raw.length - 2 - label.length;
+  const words = markup.filter((span) => from <= span.start && span.end <= from + label.length)
+    .reduceRight((plain, span) => plain.slice(0, span.start - from) + span.words + plain.slice(span.end - from), label);
+  return { targetWithSection, label: words };
+}
+
 function collectLinkSpans(markdown: string, roamReserved = false): PositionedLink[] {
   const links: PositionedLink[] = [];
   const htmlRanges = htmlElementRanges(markdown);
-  const wikilinkRegex = /(?<!!)\[\[([^\]]+)\]\]/g;
   visit(markdownParser.parse(markdown), (node) => {
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
-    if (start === undefined || end === undefined || inRange(start, htmlRanges)) return;
-
-    if (node.type === "text") {
-      for (const match of markdown.slice(start, end).matchAll(wikilinkRegex)) {
-        const offset = start + match.index!;
-        if (markdown[offset - 1] === "!" || isEscaped(markdown, offset)) continue;
-        const [targetWithSection, label] = splitAlias(match[1]!);
-        const [target, section] = targetWithSection.split("#");
-        if (roamReserved && isRoamMarker(markdown, offset, offset + match[0].length, target ?? "")) continue;
-        if (target?.startsWith("http://") || target?.startsWith("https://")) continue;
-        links.push({
-          raw: match[0], target: target ?? "", section: section || undefined,
-          label, type: "wikilink",
-          start: offset, end: offset + match[0].length,
-        });
-      }
-      return;
-    }
+    if (start === undefined || end === undefined) return;
 
     if (node.type === "linkReference") return SKIP;
-    if (node.type !== "link") return;
-    if (/^[a-z][\w+.-]*:/i.test(node.url) || node.url.startsWith("//")) return SKIP;
-    const [target, section] = node.url.split("#");
-    links.push({
-      raw: markdown.slice(start, end), target: target ?? "", section: section || undefined,
-      label: toString(node), type: "markdown", start, end,
-      destination: linkDestination(markdown, node),
-    });
-    return SKIP;
+    if (node.type === "link" && !inRange(start, htmlRanges)) {
+      if (/^[a-z][\w+.-]*:/i.test(node.url) || node.url.startsWith("//")) return SKIP;
+      const [target, section] = node.url.split("#");
+      links.push({
+        raw: markdown.slice(start, end), target: target ?? "", section: section || undefined,
+        label: toString(node), type: "markdown", start, end,
+        destination: linkDestination(markdown, node),
+      });
+      return SKIP;
+    }
+
+    const run = inlineRun(markdown, node, (offset) => inRange(offset, htmlRanges));
+    for (const match of run?.text.matchAll(WIKILINK) ?? []) {
+      const offset = run!.start + match.index;
+      const raw = markdown.slice(offset, offset + match[0].length);
+      if (markdown[offset - 1] === "!" || isEscaped(markdown, offset)) continue;
+      const { targetWithSection, label } = wikilinkParts(raw, offset, run!);
+      const [target, section] = targetWithSection.split("#");
+      if (roamReserved && isRoamMarker(markdown, offset, offset + raw.length, target ?? "")) continue;
+      if (target?.startsWith("http://") || target?.startsWith("https://")) continue;
+      links.push({ raw, target: target ?? "", section: section || undefined, label, type: "wikilink", start: offset, end: offset + raw.length });
+    }
   });
-  return links;
+  // A paragraph's own come before those inside its formatting.
+  return links.sort((left, right) => left.start - right.start);
+}
+
+const CODE_SPAN = /(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/.source;
+
+/** Applies `escape` to `label` outside its inline code, which shows every character as it is. */
+export const escapeOutsideCode = (label: string, special: RegExp, escape: (character: string) => string): string =>
+  label.replace(new RegExp(`${CODE_SPAN}|${special.source}`, "g"), (match) => (match.length > 1 ? match : escape(match)));
+
+const HTML_ENTITIES: Readonly<Record<string, string>> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+
+/** A wikilink's label as it is written, formatting included: its target when it has none. */
+export const wikilinkLabel = ({ raw, target }: Pick<RawLink, "raw" | "target">): string => splitAlias(raw.slice(2, -2))[1] ?? target;
+
+/** What a link shows, to stand between HTML tags in the note's Markdown, which still formats a wikilink's label. */
+export function linkLabelHtml(link: Pick<RawLink, "raw" | "target" | "label" | "type">): string {
+  const escape = (character: string) => HTML_ENTITIES[character]!;
+  if (link.type === "wikilink") return escapeOutsideCode(wikilinkLabel(link), /[&<>"']/, escape);
+  return (link.label ?? link.target).replace(/[&<>"']/g, escape);
 }
 
 /** Authored wikilinks and Markdown links with source spans; excludes code, embeds, escaped text, and raw HTML. */

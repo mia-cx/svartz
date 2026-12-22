@@ -6,12 +6,13 @@
 import GithubSlugger, { slug } from "github-slugger";
 import yaml from "js-yaml";
 import type { TocEntry } from "@svartz/core";
+import type { Heading } from "mdast";
 import { toString } from "mdast-util-to-string";
 import remarkParse from "remark-parse";
 import { parse as parseToml } from "smol-toml";
 import { unified } from "unified";
 import { SKIP, visit } from "unist-util-visit";
-import { splitAlias } from "./attachments";
+import { maskHiddenComments } from "./asset-references";
 import { hasImpossibleDay } from "./calendar";
 import remarkGfm from "./gfm";
 import { replaceEmbeds } from "./link-spans";
@@ -168,55 +169,60 @@ export const countWords = (markdown: string): number => {
   return stripped.split(/\s+/).filter((w) => w.length > 0).length;
 };
 
-/** An embed's target that is a file, by its extension, rather than a note. */
-const FILE = /\.(?!(?:md|mdx|svx)$)[a-z]\w*$/i;
-
 /**
- * The headings of a note whose links are resolved, for its contents list: the words each shows, and the id `rehype-slug`
- * gives it from those words. A heading that shows only a picture has none, and is left out.
+ * The headings on the page of a note whose links are resolved: the words each shows, and the id `rehype-slug` gives it
+ * from those words. A heading that shows only a picture has neither. Links are HTML already, while embeds are still to
+ * be filled in: `embed` gives the start of what the page shows for one, on one line.
  */
-export const extractHeadings = (markdown: string): TocEntry[] => {
+export const pageHeadings = (markdown: string, embed: (inner: string) => string): TocEntry[] => {
   const slugger = new GithubSlugger();
   const headings: TocEntry[] = [];
-  // Links are HTML already, so whatever else has brackets shows them. Embeds are still to be filled in: an empty image,
-  // which has no words either, keeps the space around a file's, and a line that starts with one can still be a heading.
-  // A note's is a block, as a line that starts with a comment is.
-  const placeholder = (_raw: string, inner: string) => (FILE.test(splitAlias(inner)[0].trim()) ? "![]()" : "<!---->");
-  visit(markdownParser.parse(replaceEmbeds(markdown, placeholder)), "heading", (node) => {
+  visit(markdownParser.parse(replaceEmbeds(markdown, (_raw, inner) => embed(inner))), "heading", (node) => {
     const text = toString(node, { includeHtml: false, includeImageAlt: false });
-    const slug = slugger.slug(text);
-    if (text.trim()) headings.push({ depth: node.depth, text: text.trim(), slug });
+    headings.push({ depth: node.depth, text: text.trim(), slug: slugger.slug(text) });
   });
   return headings;
 };
 
+/** The headings of {@link pageHeadings} that show words, for a contents list. */
+export const extractHeadings = (markdown: string, embed: (inner: string) => string): TocEntry[] =>
+  pageHeadings(markdown, embed).filter(({ text }) => text);
+
 /**
- * The section of a note's source under the heading that `headingSlug` names, up to the next heading as high or higher.
- * An embed names a heading by what its source says, an image's alt text and a link's label included, or else by its id
- * on the page, or else by the words it shows.
+ * The section of a note's source under the heading that `headingSlug` names, up to the next heading as high or higher,
+ * and that heading's id on the page. An embed names a heading by what its source says, an image's alt text and a link's
+ * label included, or else by its id on the page, or else by the words it shows. `page` has the note's headings as the
+ * page shows them. An `executable` note is `.svx`, whose HTML may hold what is a comment elsewhere.
  */
 export const extractSectionMarkdown = (
   markdown: string,
   headingSlug: string,
-): string | undefined => {
+  page: readonly TocEntry[] = [],
+  executable = false,
+): { readonly markdown: string; readonly id: string | undefined } | undefined => {
+  const nodes: Heading[] = [];
+  // The page shows no comment, nor a heading in one.
+  visit(markdownParser.parse(maskHiddenComments(markdown, executable)), "heading", (node) => void nodes.push(node));
   const [sources, ids] = [new GithubSlugger(), new GithubSlugger()];
   const labelled = (text: string) => text.replace(/!?\[\[([^\]|]*?)(?:\|([^\]]*))?\]\]/g, (_m, target, label) => label ?? target);
   // One without a name still ends the section before it.
-  const headings: { depth: number; line: number; names: readonly (string | undefined)[] }[] = [];
-  visit(markdownParser.parse(markdown), "heading", (node) => {
-    if (!node.position) return;
+  const headings = nodes.map((node, index) => {
     const source = labelled(toString(node)).trim();
     const shown = labelled(toString(node, { includeHtml: false, includeImageAlt: false }));
-    const id = ids.slug(shown);
-    headings.push({
+    const slugged = ids.slug(shown);
+    // Where the source and the page don't have the same headings, the source is the best there is.
+    const { text, slug: id } = page.length === nodes.length ? page[index]! : { text: shown.trim(), slug: slugged };
+    return {
       depth: node.depth,
-      line: node.position.start.line - 1,
-      names: [source ? sources.slug(source) : undefined, ...(shown.trim() ? [id, slug(shown.trim())] : [])],
-    });
+      line: node.position!.start.line - 1,
+      id: text ? id : undefined,
+      names: [source ? sources.slug(source) : undefined, ...(text ? [id, slug(text)] : [])],
+    };
   });
   const lines = markdown.split("\n");
   const start = [0, 1, 2].map((rank) => headings.findIndex(({ names }) => names[rank] === headingSlug)).find((index) => index >= 0);
   if (start === undefined) return undefined;
-  const end = headings.slice(start + 1).find(({ depth }) => depth <= headings[start]!.depth)?.line ?? lines.length;
-  return lines.slice(headings[start]!.line, end).join("\n").trim();
+  const { depth, line, id } = headings[start]!;
+  const end = headings.slice(start + 1).find((next) => next.depth <= depth)?.line ?? lines.length;
+  return { markdown: lines.slice(line, end).join("\n").trim(), id };
 };
