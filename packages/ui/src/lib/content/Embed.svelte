@@ -13,7 +13,7 @@
 	const around = getContentPage();
 	setContentPage(() => {
 		const page = around();
-		return page && target ? { vault: page.vault, title: page.vault.note(target)?.entry.title } : page;
+		return page && target ? { ...page, title: page.titleOf(target) } : page;
 	});
 
 	const className = $derived([attributes.class, 'sv-embed'].filter(Boolean).join(' '));

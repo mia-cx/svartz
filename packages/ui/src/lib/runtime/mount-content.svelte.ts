@@ -26,7 +26,7 @@ export function mountContent(target: HTMLElement, components: ContentComponents,
 		target,
 		context: contentPageContext(() => {
 			const site = vault?.();
-			return site && { vault: site, title };
+			return site && { vault: site, title, titleOf: (slug) => site.note(slug)?.entry.title };
 		}),
 		props: {
 			get nodes() {

@@ -46,7 +46,11 @@ export class VaultPageState {
 	constructor(input: () => VaultPageInput) {
 		this.#input = input;
 		setDeploymentBase(() => this.artifacts.deploymentBasePath);
-		setContentPage(() => ({ vault: this.vault, title: this.entry?.title }));
+		setContentPage(() => ({
+			vault: this.vault,
+			title: this.entry?.title,
+			titleOf: (slug) => this.vault.note(slug)?.entry.title ?? this.#unlockedHidden(slug)?.title
+		}));
 	}
 
 	unlockedGroups = $state<ReadonlyMap<string, ProtectedGroupPayload>>(new Map());
@@ -115,14 +119,17 @@ export class VaultPageState {
 			: match;
 	});
 
+	/** An unlocked group's note that no list names, so the vault doesn't have it. */
+	#unlockedHidden(slug: string) {
+		return [...this.unlockedGroups.values()].flatMap((group) => group.entries).find((candidate) => candidate.slug === slug);
+	}
+
 	entry = $derived.by(() => {
 		const slug = artifactKeyToSlug(this.runtimeRoute?.artifactKey);
 		if (!slug) return undefined;
 		const listed = this.vault.entries.find((candidate) => candidate.slug === slug);
 		if (listed) return listed;
-		const hidden = [...this.unlockedGroups.values()]
-			.flatMap((group) => group.entries)
-			.find((candidate) => candidate.slug === slug);
+		const hidden = this.#unlockedHidden(slug);
 		return hidden ? createVaultEntryView(hidden, this.artifacts.deploymentBasePath) : undefined;
 	});
 

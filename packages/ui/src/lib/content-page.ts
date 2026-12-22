@@ -8,6 +8,8 @@ export interface ContentPage {
 	readonly vault: VaultView;
 	/** The page's title, in an embed the embedded note's; absent on a page that isn't a published note. */
 	readonly title?: string;
+	/** The title of the note at `slug`, a hidden one's too once its group is unlocked. */
+	readonly titleOf: (slug: string) => string | undefined;
 }
 
 type ReadPage = () => ContentPage | undefined;
