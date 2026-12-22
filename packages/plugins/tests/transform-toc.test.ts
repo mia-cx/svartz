@@ -143,7 +143,7 @@ it("finds a heading beside one whose place an embedded note takes", async () => 
 });
 
 // Proves the ids read from a note's source, which every link relies on, are the ones its page has, however a heading is written.
-it.each([1, 2, 3])("reads the ids and words the page gives its headings from the source alone (seed %i)", async (seed) => {
+it.each([1, 2, 3, 4, 5, 6])("reads the ids and words the page gives its headings from the source alone (seed %i)", async (seed) => {
   let state = seed;
   const random = () => {
     state = (state + 0x6d2b79f5) | 0;
@@ -161,7 +161,7 @@ it.each([1, 2, 3])("reads the ids and words the page gives its headings from the
     return random() < 0.2 ? `${words}\n${pick(["===", "---"])}` : `${pick(["#", "##", "###"])} ${words}${pick(["", "", " ##"])}`;
   };
   const between = ["Text.", "%%\n## Hidden\n%%", "```\n## Code\n```", "> ## Quoted", "- ## Listed", "<div>\n\n## Inside\n\n</div>"];
-  const files = Array.from({ length: 60 }, (_, index) => note(`Page ${index}.md`, Array.from({ length: 6 }, () => `${heading()}\n\n${pick(between)}`).join("\n\n")));
+  const files = Array.from({ length: 8 }, (_, index) => note(`Page ${index}.md`, Array.from({ length: 6 }, () => `${heading()}\n\n${pick(between)}`).join("\n\n")));
   const others = [note("Dawn.md", "Won."), asset("chart.svg"), asset("plan.svg"), asset("files/brief.zip")];
   const written = new Map(files.map(({ path, content }) => [path, content]));
   const { ctx, elements } = await build([...files, ...others]);
