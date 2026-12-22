@@ -23,6 +23,7 @@ const KNOWN_THEME_KEYS = new Set<string>([
   "pluginPreset",
   "socialImage",
   "structuredData",
+  "pageForms",
   "faviconSvg",
   "defaults",
   "hooks",

@@ -63,7 +63,8 @@
     "@svartz/auth": "workspace:*",
     "@svartz/core": "workspace:*",
     "@svartz/plugins": "workspace:*",
-    "hast-util-from-html": "^2.0.3"
+    "hast-util-from-html": "^2.0.3",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.1",

@@ -51,7 +51,8 @@
 		artifacts: runtimeArtifacts,
 		pathname,
 		noteHref: state.entry?.href,
-		contentComponents: state.contentComponents
+		contentComponents: state.contentComponents,
+		pageForms: state.pageForms
 	}));
 
 	const theme = $derived(state.theme);

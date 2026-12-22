@@ -35,6 +35,7 @@ const ServerModuleSchema = Schema.Struct({
 const FieldKindFilesSchema = Schema.Struct({
   kind: Schema.String.pipe(Schema.minLength(1)),
   component: Schema.String.pipe(Schema.minLength(1)),
+  input: Schema.optional(Schema.String.pipe(Schema.minLength(1))),
 });
 
 const PluginSchema = Schema.Struct({
@@ -165,7 +166,7 @@ function validatePluginShape(
   if (raw.fieldKinds !== undefined && Either.isLeft(Schema.decodeUnknownEither(Schema.Array(FieldKindFilesSchema))(raw.fieldKinds))) {
     throw new PluginValidationError({
       pluginId,
-      message: `"fieldKinds" must list { kind: string, component: string }, the paths of each kind's files`,
+      message: `"fieldKinds" must list { kind: string, component: string, input?: string }, the paths of each kind's files`,
     });
   }
 

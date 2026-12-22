@@ -1,3 +1,5 @@
+import type { PageForms } from "../page-forms";
+
 /** Where the site is served, for scripts that build URLs, such as a server plugin's `<base>/_svartz/<id>/`. */
 export interface BrowserScriptContext {
   /** SvelteKit's deployment base path (`paths.base`), without a trailing slash; `""` at the domain root. */
@@ -14,6 +16,8 @@ export interface BrowserScriptContext {
    * no vault content.
    */
   readonly mountContent?: (target: HTMLElement) => Promise<ContentView>;
+  /** The forms the page's theme has for its types' frontmatter, loaded when asked for. Absent when it has none. */
+  readonly pageForms?: () => Promise<PageForms>;
 }
 
 /** HTML shown through a page's content components, from {@link BrowserScriptContext.mountContent}. */

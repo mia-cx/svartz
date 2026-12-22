@@ -118,7 +118,7 @@ interface PermissionDeclaration {
 
 /**
  * A kind of field a plugin adds to the wiki's page types: the files that hold its parts, each an absolute path or a
- * `file:` URL, such as `new URL("./location.ts", import.meta.url).href`. Both run in the browser, so neither may import
+ * `file:` URL, such as `new URL("./location.ts", import.meta.url).href`. They run in the browser, so none may import
  * the plugin's server or build code.
  */
 interface FieldKindFiles {
@@ -126,6 +126,11 @@ interface FieldKindFiles {
   readonly kind: string;
   /** The Svelte component that shows a value; its props are `FieldKindProps` from `@svartz/theme-wiki/page-types`. */
   readonly component: string;
+  /**
+   * A Svelte component an editor fills the field in with; its props are `FieldInputProps` from
+   * `@svartz/theme-wiki/page-types`. Loaded in the editor only. A kind without one gets a text input.
+   */
+  readonly input?: string;
 }
 
 /** A plugin's field kind once its files are loaded, before the theme checks it. */
@@ -136,6 +141,8 @@ interface RegisteredFieldKind {
   readonly kind: unknown;
   /** What the `component` file default-exports. Absent in the build, which renders nothing. */
   readonly component?: unknown;
+  /** Loads what the `input` file exports, for an editor. */
+  readonly input?: () => Promise<{ readonly default: unknown }>;
 }
 
 // --- Plugin interface (author-facing) ---

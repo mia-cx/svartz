@@ -62,7 +62,8 @@ export function composeRuntimeTheme(
 		{ ...modules, notFoundPage: notFound ? { default: notFound } : modules.notFoundPage, components: { ...modules.components, ...components } },
 		config
 	);
-	return { ...base, ...identityOf(ordered, identity), routes: routesOf(base, ordered), hooks: { [COMPOSITION]: composition } };
+	const pageForms = ordered.find((extension) => extension.pageForms)?.pageForms;
+	return { ...base, ...identityOf(ordered, identity), routes: routesOf(base, ordered), ...(pageForms && { pageForms }), hooks: { [COMPOSITION]: composition } };
 }
 
 /** The build manifest for the same themes: minimal's routes with every theme's build plugins. */

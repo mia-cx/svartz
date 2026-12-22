@@ -191,6 +191,8 @@ navboxes:
 
 Set `theme.typesFolder` to keep page types in another folder. The nested `infobox:` block above still suits a one-off page. A page with both uses its type and prints a warning.
 
+The [[plugins/submissions#Page types|on-site editor]] shows a page's type as a form.
+
 The build and an editor can read types with [[reference/api/theme-wiki/page-types/index|@svartz/theme-wiki/page-types]].
 
 ## Notices

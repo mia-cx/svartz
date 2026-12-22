@@ -17,7 +17,7 @@
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap, placeholder } from "@codemirror/view";
-import type { BrowserScriptContext } from "@svartz/core";
+import type { BrowserScriptContext, PageForms } from "@svartz/core";
 import { openSignIn } from "@svartz/auth/browser";
 import {
   MAX_NOTE_LENGTH,
@@ -37,7 +37,9 @@ import {
 } from "./api";
 import { draftSlot, hashSource, readDraft, readSavedEdit, storeDraft, storeSavedEdit, type Draft } from "./draft";
 import { livePreview, mediaRoot } from "./live-preview";
+import type { Mistake } from "./page-form";
 import type { Preview, PreviewSource } from "./preview";
+import { ASK, siteForms } from "./site-forms";
 import { wikilinkCompletion } from "./wikilinks";
 
 /**
@@ -49,6 +51,9 @@ export type EditorTarget =
   | { readonly kind: "edit"; readonly page: string; readonly pull?: number }
   | { readonly kind: "new"; readonly folders: readonly string[]; readonly title?: string };
 
+/** The site's page types, and what the panel asks of them. */
+export type EditorForms = { readonly forms: PageForms } & Pick<typeof import("./page-form"), "newMistakes" | "showType" | "writeType">;
+
 export interface EditorInput {
   readonly target: EditorTarget;
   /** The plugin's URL path, deployment base included, without a trailing slash. */
@@ -57,6 +62,8 @@ export interface EditorInput {
   readonly base: string;
   /** Renders the Split preview through the page's content components. Without it, Split isn't offered. */
   readonly mountContent?: BrowserScriptContext["mountContent"];
+  /** The forms the site's theme has for its page types; none on a site without them. */
+  readonly forms?: EditorForms;
   /** The page the panel opened on, which a draft kept for sign-in is saved under. */
   readonly pathname: string;
   /** Focus returns here when the panel closes. */
@@ -85,13 +92,13 @@ const MODE_KEY = "svartz-submissions:mode";
 /** Wait this long after the last keystroke before saving the draft. */
 const AUTOSAVE_DELAY_MS = 400;
 
-/** The mode the reader last chose in this browser, among the `offered` ones; Live Preview until they choose. */
-function preferredMode(offered: readonly Mode[]): Mode {
+/** The mode the reader last chose in this browser, among the `offered` ones; `otherwise` until they choose. */
+function preferredMode(offered: readonly Mode[], otherwise: Mode): Mode {
   try {
     const mode = localStorage.getItem(MODE_KEY);
-    return offered.includes(mode as Mode) ? mode as Mode : "live";
+    return offered.includes(mode as Mode) ? mode as Mode : otherwise;
   } catch {
-    return "live";
+    return otherwise;
   }
 }
 
@@ -186,8 +193,8 @@ const CLOSE_ICON =
 /** The section a new page goes in, as the picker names it. */
 const sectionName = (folder: string) => folder || "Top level";
 
-/** Title and section, above the source, for a new page. */
-const NEW_PAGE_FIELDS = `
+/** Title and section, and the page's type on a site that has types, above the source, for a new page. */
+const newPageFields = (typed: boolean) => `
     <div class="svartz-submissions-fields">
       <div class="svartz-submissions-field">
         <label class="sv-label" for="svartz-submissions-page-title">Title</label>
@@ -196,7 +203,11 @@ const NEW_PAGE_FIELDS = `
       <div class="svartz-submissions-field">
         <label class="sv-label" for="svartz-submissions-section">Section</label>
         <select id="svartz-submissions-section" name="folder"></select>
-      </div>
+      </div>${typed ? `
+      <div class="svartz-submissions-field">
+        <label class="sv-label" for="svartz-submissions-page-type">Page type</label>
+        <select id="svartz-submissions-page-type" name="type"></select>
+      </div>` : ""}
     </div>`;
 
 const modeSwitch = (offered: readonly Mode[]) => `
@@ -205,14 +216,14 @@ const modeSwitch = (offered: readonly Mode[]) => `
       <label><input type="radio" name="svartz-submissions-mode" value="${mode}">${MODES[mode].label}</label>`).join("")}
     </fieldset>`;
 
-const panel = (target: EditorTarget, offered: readonly Mode[]) => `
+const panel = (target: EditorTarget, offered: readonly Mode[], typed: boolean) => `
 <div class="svartz-submissions-panel">
   <header class="svartz-submissions-header">
     <h2 id="svartz-submissions-title">${target.kind === "new" ? "New page" : target.pull === undefined ? "Edit page" : "Edit submission"}</h2>${modeSwitch(offered)}
     <button type="button" class="sv-icon-button" data-close aria-label="Close editor">${CLOSE_ICON}</button>
   </header>
   <form class="svartz-submissions-form" data-kind="${target.kind}" novalidate>
-    <div class="svartz-submissions-followed" role="status" hidden></div>${target.kind === "new" ? NEW_PAGE_FIELDS : ""}
+    <div class="svartz-submissions-followed" role="status" hidden></div>${target.kind === "new" ? newPageFields(typed) : ""}
     <div class="svartz-submissions-editor">
       <div class="svartz-submissions-tabs" role="tablist" aria-label="Split view" hidden>
         <button type="button" role="tab" id="svartz-submissions-write-tab" aria-controls="svartz-submissions-source">Write</button>
@@ -286,12 +297,12 @@ function query<E extends Element>(root: ParentNode, selector: string): E {
 }
 
 /** Open the panel on `target`. Returns a function that closes it without asking, for navigation cleanup. */
-export function openEditor({ target, endpoint, base, mountContent, pathname, opener, turnstileSiteKey, tracked }: EditorInput): () => void {
+export function openEditor({ target, endpoint, base, mountContent, forms, pathname, opener, turnstileSiteKey, tracked }: EditorInput): () => void {
   const offered = (Object.keys(MODES) as Mode[]).filter((mode) => mode !== "split" || mountContent);
   const dialog = document.createElement("dialog");
   dialog.className = "svartz-submissions";
   dialog.setAttribute("aria-labelledby", "svartz-submissions-title");
-  dialog.innerHTML = panel(target, offered);
+  dialog.innerHTML = panel(target, offered, forms !== undefined);
   const form = query<HTMLFormElement>(dialog, "form");
   const source = query<HTMLElement>(dialog, ".svartz-submissions-source");
   const note = query<HTMLTextAreaElement>(dialog, "textarea");
@@ -359,6 +370,15 @@ export function openEditor({ target, endpoint, base, mountContent, pathname, ope
   const closers = dialog.querySelectorAll<HTMLButtonElement>("[data-close]");
   const title = dialog.querySelector<HTMLInputElement>('input[name="title"]');
   const folder = dialog.querySelector<HTMLSelectElement>('select[name="folder"]');
+  /** The type of a new page. An edited page's is in its properties. */
+  const type = dialog.querySelector<HTMLSelectElement>('select[name="type"]');
+  type?.addEventListener("change", () => {
+    if (!view) return;
+    // Frontmatter that can't be read takes no type: the picker goes back to what the page has.
+    if (!forms!.writeType(view, type.value)) return forms!.showType(type, view.state.sliceDoc(), forms!.forms);
+    // The form is what a type is picked for.
+    if (type.value && mode !== "rich") showMode("rich");
+  });
   /** Whether the title is given, and the reader writes only the page. */
   const fixedTitle = target.kind === "new" && target.title !== undefined;
   if (target.kind === "new") {
@@ -383,16 +403,22 @@ export function openEditor({ target, endpoint, base, mountContent, pathname, ope
    */
   let ownSave = draft?.savedAt;
 
-  let mode = preferredMode(offered);
+  // Rich text has the form, so a site with page types starts there.
+  let mode = preferredMode(offered, forms ? "rich" : "live");
   const presentation = new Compartment();
   for (const radio of dialog.querySelectorAll<HTMLInputElement>('input[name="svartz-submissions-mode"]')) {
     radio.checked = radio.value === mode;
     radio.addEventListener("change", () => {
-      mode = radio.value as Mode;
-      rememberMode(mode);
-      present();
-      arrange();
+      rememberMode(radio.value as Mode);
+      showMode(radio.value as Mode);
     });
+  }
+
+  function showMode(next: Mode) {
+    mode = next;
+    for (const radio of dialog.querySelectorAll<HTMLInputElement>('input[name="svartz-submissions-mode"]')) radio.checked = radio.value === mode;
+    present();
+    arrange();
   }
 
   /** Install the mode's presentation, once it has loaded; a mode chosen meanwhile wins. */
@@ -556,10 +582,36 @@ export function openEditor({ target, endpoint, base, mountContent, pathname, ope
     note.readOnly = locked;
     if (title) title.readOnly = locked || fixedTitle;
     if (folder) folder.disabled = locked;
+    if (type) type.disabled = locked;
   }
 
   function holdOpen(held: boolean) {
     for (const button of closers) button.disabled = held;
+  }
+
+  /**
+   * What the reader wrote that its field can't read, and what a date or number input holds but can't give the page. A
+   * mistake the page already had when it opened isn't theirs, so it holds nothing up.
+   */
+  function mistakes(): Pick<Mistake, "label" | "message" | "path">[] {
+    if (!view || !forms) return [];
+    const partial = [...source.querySelectorAll<HTMLInputElement>("[data-field] input")].filter(({ validity }) => validity.badInput).map((input) => {
+      const row = input.closest<HTMLElement>("[data-field]")!;
+      return { path: JSON.parse(row.dataset.field!), label: row.querySelector("label")!.textContent!, message: row.querySelector(".svartz-submissions-mistake")!.textContent! };
+    });
+    const typedInto = new Set(partial.map(({ path }) => JSON.stringify(path)));
+    return [...partial, ...forms.newMistakes(view.state.sliceDoc(), original, forms.forms).filter(({ path }) => !typedInto.has(JSON.stringify(path)))];
+  }
+
+  /** Whether the error says what the reader got wrong in the form. */
+  let mistaken = false;
+  /** Say what is wrong with each field, and go to the first when the form shows. */
+  function showMistakes(wrong: ReturnType<typeof mistakes>) {
+    showError({ message: wrong.map(({ label, message }) => `${label}: ${message}`).join(" ") });
+    mistaken = true;
+    const rows = wrong.map(({ path }) => [...source.querySelectorAll<HTMLElement>("[data-field]")].find((row) => row.dataset.field === JSON.stringify(path)));
+    for (const row of rows) row?.dispatchEvent(new Event(ASK));
+    rows[0]?.querySelector<HTMLElement>("input, select, textarea, button")?.focus();
   }
 
   function showError({ message, code, existing }: { message: string; code?: string; existing?: string }) {
@@ -731,6 +783,8 @@ export function openEditor({ target, endpoint, base, mountContent, pathname, ope
     if (!view || phase !== "editing" || !ready()) return;
     const turnstileToken = turnstile?.api.getResponse(turnstile.id);
     if (turnstileSiteKey && !turnstileToken) return showError({ message: UNVERIFIED });
+    const wrong = mistakes();
+    if (wrong.length > 0) return showMistakes(wrong);
     // Sending what's on screen answers the offer: the kept draft gives way to it.
     if (offer) dropOffer();
     phase = "sending";
@@ -845,17 +899,24 @@ export function openEditor({ target, endpoint, base, mountContent, pathname, ope
           presentation.of([]),
           mediaRoot.of(endpoint.slice(0, -`/_svartz/${PLUGIN_ID}`.length)),
           wikilinkCompletion(endpoint),
+          ...(forms ? [siteForms.of({ forms: forms.forms, endpoint, picksType: target.kind === "edit" })] : []),
           ...(target.kind === "new" ? [placeholder("Write the page in Markdown.")] : []),
           EditorView.updateListener.of((update) => {
             if (!update.docChanged) return;
             refreshPreview();
+            if (type) forms!.showType(type, update.state.sliceDoc(), forms!.forms);
             if (phase !== "editing") return;
+            if (mistaken) {
+              mistaken = false;
+              error.hidden = true;
+            }
             submit.disabled = !ready();
             saveSoon();
           }),
         ],
       }),
     });
+    if (type) forms!.showType(type, markdown, forms!.forms);
     present();
     refreshPreview();
   }

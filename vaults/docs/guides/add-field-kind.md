@@ -5,7 +5,7 @@ description: "Give the wiki's page types a kind of field of your own, from a plu
 
 The wiki theme's [[themes/wiki#Page types|page types]] have kinds for text, dates, links and more. A plugin can add another, such as a place that shows on a map. The plugin can live in your site's own repository or in a package.
 
-A kind is two files: the kind itself, which reads a value, and the Svelte component that shows it. The plugin says where they are.
+A kind is two files: the kind itself, which reads a value, and the Svelte component that shows it. A third, optional one gives the [[plugins/submissions#Page types|on-site editor]] an input for it. The plugin says where they are.
 
 ```ts
 // plugins/atlas/index.ts
@@ -17,6 +17,7 @@ export const atlas = definePlugin(() => ({
     {
       kind: new URL("./place.ts", import.meta.url).href,
       component: new URL("./Place.svelte", import.meta.url).href,
+      input: new URL("./PlaceInput.svelte", import.meta.url).href,
     },
   ],
 }));
@@ -144,6 +145,49 @@ Anyone who can edit a page writes its frontmatter, so the component never gets t
 
 The component renders in the build and again in the browser. Svartz supplies `svelte`, so a standalone site doesn't install it.
 
+## The input
+
+Without an `input`, people fill the field in as text, with the kind's `describe` below it. An input of your own can make that easier. This one takes any link copied from the map and keeps only the place:
+
+```svelte
+<!-- plugins/atlas/PlaceInput.svelte -->
+<script lang="ts">
+  import type { FieldInputProps } from "@svartz/theme-wiki/page-types";
+
+  let { id, value, describedBy, invalid, disabled, onchange }: FieldInputProps = $props();
+
+  /** The place in a link copied from the map, without the markers and layers that come with it. */
+  function clean(text: string) {
+    const place = /#map=[\d./-]+/.exec(text)?.[0];
+    return place ? `https://www.openstreetmap.org/${place}` : text.trim();
+  }
+</script>
+
+<input
+  {id}
+  type="text"
+  inputmode="url"
+  value={String(value ?? "")}
+  aria-describedby={describedBy}
+  aria-invalid={invalid}
+  {disabled}
+  oninput={(event) => onchange(clean(event.currentTarget.value) || undefined)}
+/>
+<a href="https://www.openstreetmap.org/" target="_blank" rel="noopener">Find it on the map</a>
+```
+
+| Prop | Value |
+| --- | --- |
+| `id` | The id your control must have, so the field's label names it. |
+| `value` | The value as the page has it, even one `parse` refuses. `undefined` when blank. |
+| `settings`, `label` | As in the component. |
+| `describedBy` | The id for `aria-describedby`: the editor shows what to enter and what is wrong there. |
+| `invalid` | Whether `parse` refuses the value. |
+| `disabled` | Whether the editor takes no writing, as while it saves. |
+| `onchange(value)` | Call it with what `parse` reads: text, a number, a list or a map. `undefined` clears the field. The editor writes it to the page. |
+
+The editor checks the value with `parse` and says what is wrong, so the input doesn't have to. Only the editor loads the file. Readers never download it.
+
 ## Use it in a page type
 
 ```yaml
@@ -164,6 +208,6 @@ opened: 1885-07-13
 
 ## Keep server code out of the browser
 
-Readers download the kind, the component and everything those two files import. They never download the plugin's own file, its build hooks or its [[plugins/server-plugins|server module]]. If browser code imports the server module, the build fails and names the plugin. Put code that both sides need in a file of its own.
+Readers download the kind, the component and everything those two files import. The input and its imports load in the editor. Readers never download the plugin's own file, its build hooks or its [[plugins/server-plugins|server module]]. If browser code imports the server module, the build fails and names the plugin. Put code that both sides need in a file of its own.
 
-To publish the plugin as a package, keep both files in it as they are and point at them the same way. Ship the component as `.svelte`, and the kind compiled to a JavaScript ES module.
+To publish the plugin as a package, keep the files in it as they are and point at them the same way. Ship the components as `.svelte`, and the kind compiled to a JavaScript ES module.

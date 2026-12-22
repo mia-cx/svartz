@@ -8,6 +8,7 @@ export const atlas = definePlugin(() => ({
     {
       kind: new URL("./place.ts", import.meta.url).href,
       component: new URL("./Place.svelte", import.meta.url).href,
+      input: new URL("./PlaceInput.svelte", import.meta.url).href,
     },
   ],
   buildEnd() {

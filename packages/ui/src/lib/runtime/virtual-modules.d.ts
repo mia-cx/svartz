@@ -28,6 +28,8 @@ declare module 'virtual:svartz/theme' {
 		readonly components?: Record<string, ThemeComponentLoader | undefined>;
 		readonly routes: readonly RuntimeRouteMatch['route'][];
 		readonly structuredData?: import('@svartz/core').SvartzTheme['structuredData'];
+		/** The theme's forms for its pages' frontmatter, for an editor. */
+		readonly pageForms?: import('@svartz/core').SvartzTheme['pageForms'];
 	};
 
 	export const routes: readonly RuntimeRouteMatch['route'][];
@@ -88,12 +90,13 @@ declare module 'virtual:svartz/artifacts' {
 	export const browserResources: Readonly<Record<string, string>>;
 	/**
 	 * Mount the vault's browser scripts for `pathname`; `note` is the host-rendered note body they belong to, and
-	 * `mountContent` renders HTML through the page's content components.
+	 * `mountContent` renders HTML through the page's content components, and `pageForms` loads the theme's forms.
 	 */
 	export function mountBrowserResources(
 		pathname: string,
 		note?: HTMLElement,
 		mountContent?: import("@svartz/core").BrowserScriptContext["mountContent"],
+		pageForms?: import("@svartz/core").BrowserScriptContext["pageForms"],
 	): Promise<() => void>;
 	export function loadProtectedBridgeUrls(ids: readonly string[]): Promise<Readonly<Record<string, string>>>;
 	export function hasNoteArtifact(key: string): boolean;

@@ -31,6 +31,7 @@ export type {
   TocEntry,
 } from "./types";
 export { createVaultEntryView, createVaultView, type VaultNoteView, type VaultView } from "./vault-view";
+export type { CustomInput, CustomInputState, FormField, FormInput, PageForms, PageFormsSite } from "./page-forms";
 export { SEARCH_INDEX_OPTIONS } from "./search-options";
 export { describeValue } from "./describe-value";
 export {

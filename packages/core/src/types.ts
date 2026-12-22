@@ -293,6 +293,8 @@ interface IndexEntry {
   readonly tags: readonly string[];
   readonly aliases: readonly string[];
   readonly description?: string;
+  /** Whether the build made the description from the note's text, as it does when nobody wrote one. */
+  readonly isDescriptionGenerated?: boolean;
   readonly socialImage?: string;
   /** The page's Markdown copy for LLM agents; absent when the vault disables it or the note is protected. */
   readonly markdownHref?: string;

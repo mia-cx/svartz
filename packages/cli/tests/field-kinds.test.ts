@@ -94,10 +94,18 @@ describe("a field kind from a site's own plugin", () => {
     try {
       for (let attempt = 0; attempt < 100 && !(await fetch(origin).then(() => true, () => false)); attempt++) await sleep(100);
       const page = await browser.newPage();
+      const requested: string[] = [];
+      page.on("request", (request) => requested.push(path.basename(request.url())));
       await page.route("https://www.openstreetmap.org/**", (route) => route.fulfill({ body: "A map" }));
       await page.goto(`${origin}/rijksmuseum/`, { waitUntil: "networkidle" });
       await page.getByRole("button", { name: "Show on a map" }).click();
       expect(await page.getByTitle("Map of Rijksmuseum").getAttribute("src")).toMatch(/^https:\/\/www\.openstreetmap\.org\/export\/embed\.html\?bbox=4\.88/);
+
+      // The kind's input waits for an editor, so it is in the site but not on a reader's page.
+      const inputs = await filesWith(client, "Find it on the map");
+      expect(inputs).not.toEqual([]);
+      expect(requested).not.toEqual([]);
+      expect(inputs.map((file) => path.basename(file)).filter((file) => requested.includes(file))).toEqual([]);
 
       await page.goto(`${origin}/lost/`);
       const infobox = page.getByRole("complementary", { name: "Summary of Lost" });

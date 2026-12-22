@@ -30,7 +30,7 @@
 	});
 
 	const state = new VaultPageState(() => ({ appPathname, runtimeTheme, artifacts, contentComponents: {}, pluginPage: true }));
-	useBrowserResources(() => ({ artifacts, pathname, contentComponents: state.contentComponents }));
+	useBrowserResources(() => ({ artifacts, pathname, contentComponents: state.contentComponents, pageForms: state.pageForms }));
 
 	const site = $derived(artifacts.siteConfig);
 	const tokenCss = $derived(themeTokenCss(artifacts.themeConfig?.tokens));
