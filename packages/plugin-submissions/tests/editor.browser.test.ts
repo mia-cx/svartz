@@ -703,6 +703,27 @@ describe("Live Preview", () => {
     expect(shownLine(1).textContent).toBe("Guide");
   });
 
+  it("shows uploads away from the cursor: images in the space they take, videos in a player, PDFs as downloads", async () => {
+    const [image, video, pdf] = ["a", "b", "c"].map((digit) => digit.repeat(64));
+    const url = (name: string) => `/docs/wiki/_svartz/media/${name}/`;
+    await openOn(`# Guide\n\n![A mural](media:${image}.png#640x480)\n\n![[media:${video}.mp4|The making of]]\n\n![Report](media:${pdf}.pdf)\n\n![[media:${image}.png\\|Escaped]] ![Bracketed](<media:${image}.png>)\n`, 1);
+
+    const shown = page.getByRole("img", { name: "A mural" });
+    await expect.element(shown).toHaveAttribute("src", url(`${image}.png`));
+    expect([shown.element().getAttribute("width"), shown.element().getAttribute("height")]).toEqual(["640", "480"]);
+    const player = shownLine(5).querySelector("video")!;
+    expect([player.getAttribute("src"), player.controls, player.playsInline]).toEqual([url(`${video}.mp4`), true, true]);
+    await expect.element(page.getByRole("link", { name: "Report" })).toHaveAttribute("href", url(`${pdf}.pdf`));
+
+    // An alias as a table escapes it, and a destination in Markdown's brackets.
+    await expect.element(page.getByRole("img", { name: "Escaped" })).toHaveAttribute("src", url(`${image}.png`));
+    await expect.element(page.getByRole("img", { name: "Bracketed" })).toHaveAttribute("src", url(`${image}.png`));
+
+    await cursorTo(1);
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    await expect.poll(() => shownLine(3).textContent).toBe(`![A mural](media:${image}.png#640x480)`);
+  });
+
   it("ticks a task from its checkbox", async () => {
     await openOn(NOTE, 1);
     await page.getByRole("checkbox", { name: "Done" }).click();

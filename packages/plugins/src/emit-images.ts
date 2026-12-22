@@ -5,6 +5,7 @@ import { extractLargestImageAsPng } from "@humanwhocodes/ico-to-png";
 import { definePlugin, type Artifact, type IndexEntry, type PluginContext, type SvartzTheme } from "@svartz/core";
 import sharp from "sharp";
 import { createAssetResolver } from "./internal/asset-references";
+import { mediaUrl, parseMediaReference } from "./media";
 
 const OWNED_PATH = "__svartz";
 const ICON_INPUTS = new Set([".svg", ".png", ".jpg", ".jpeg", ".webp", ".ico"]);
@@ -39,6 +40,8 @@ const CHECKED_IMAGES = "svartz:checkedImages";
 
 function noteImage(ctx: PluginContext, path: string, field: string, raw: string): string | undefined {
   if (/^https?:\/\//i.test(raw)) return raw;
+  const media = parseMediaReference(raw);
+  if (media?.kind === "image") return mediaUrl(ctx.config.mountPath, media.name);
   const assets = ctx.files.filter((file) => ![".md", ".mdx", ".svx"].includes(file.extension ?? ""));
   const note = ctx.files.find((file) => file.path === path)!;
   const asset = createAssetResolver(assets)(note, raw);

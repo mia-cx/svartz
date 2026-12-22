@@ -17,8 +17,8 @@ const themeSources = JSON.parse(env.SVARTZ_THEME_SOURCES ?? '{}');
 const cliModule = env.SVARTZ_VITE_PLUGINS_MODULE_PATH
 	? await import(env.SVARTZ_VITE_PLUGINS_MODULE_PATH)
 	: undefined;
-// `SERVER_ROUTE_SEGMENT` in @svartz/core; plugin requests live under it.
-const pluginRoot = `${basePath}/_svartz/`;
+// `SERVER_ROUTE_SEGMENT` in @svartz/core; plugin requests live under it, below the vault's mount path.
+const PLUGIN_SEGMENT = '/_svartz/';
 
 /** @param {string} target */
 function resolveAdapter(target) {
@@ -79,9 +79,9 @@ export default {
 			paths: { base: basePath },
 			prerender: {
 				handleMissingId: 'warn',
-				// Server plugins answer /_svartz/<id>/ at runtime only, so a note linking there must not fail the crawl.
+				// Server plugins answer /_svartz/<id>/ at runtime only, so a note linking there or showing an upload must not fail the crawl.
 				handleHttpError: ({ status, path, message }) => {
-					if (targetType !== 'static' && status === 404 && path.startsWith(pluginRoot)) {
+					if (targetType !== 'static' && status === 404 && path.includes(PLUGIN_SEGMENT)) {
 						console.warn(`[svartz] not prerendering plugin URL ${path}`);
 						return;
 					}

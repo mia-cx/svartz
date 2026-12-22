@@ -22,6 +22,7 @@ import { openSignIn } from "@svartz/auth/browser";
 import {
   MAX_NOTE_LENGTH,
   MAX_TITLE_LENGTH,
+  PLUGIN_ID,
   type Destination,
   type DestinationResponse,
   type EditRequest,
@@ -35,7 +36,7 @@ import {
   type StatusResponse,
 } from "./api";
 import { draftSlot, hashSource, readDraft, readSavedEdit, storeDraft, storeSavedEdit, type Draft } from "./draft";
-import { livePreview } from "./live-preview";
+import { livePreview, mediaRoot } from "./live-preview";
 import type { Preview, PreviewSource } from "./preview";
 import { wikilinkCompletion } from "./wikilinks";
 
@@ -842,6 +843,7 @@ export function openEditor({ target, endpoint, base, mountContent, pathname, ope
           EditorView.contentAttributes.of({ "aria-label": "Page source" }),
           editable.of(EditorView.editable.of(true)),
           presentation.of([]),
+          mediaRoot.of(endpoint.slice(0, -`/_svartz/${PLUGIN_ID}`.length)),
           wikilinkCompletion(endpoint),
           ...(target.kind === "new" ? [placeholder("Write the page in Markdown.")] : []),
           EditorView.updateListener.of((update) => {

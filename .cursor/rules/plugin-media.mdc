@@ -1,0 +1,16 @@
+---
+description: Uploads are served only while D1 says so, never cached beyond a revalidation, and only as types that can't run scripts
+globs: packages/plugin-media/**, packages/plugins/src/media.ts
+alwaysApply: false
+---
+
+# Uploads
+
+- Serve an upload `private, no-cache` with an `ETag`, never `immutable` or `public`. SvelteKit 2's Cloudflare adapter puts any response without `private`, `no-cache` or `no-store` into the edge cache and answers from it before the Worker's routes run, where no takedown reaches.
+- `media_files` in D1 decides whether a file is served, not R2. A takedown sets `removed_at` in one batch with its audit entry, then deletes the object; the row stays, so the address answers 410 and the hash stays refused.
+- A file has one row for the site, while host vaults may keep separate buckets. Before answering that a known file is stored, check this bucket has it; and a takedown must not count on deleting the object, which other buckets may also hold.
+- Add a type only to `MEDIA_TYPES` in `@svartz/plugins/media` and `identify.ts` together, and only one no browser runs as a script. Uploads share the site's origin, so SVG, HTML and XML stay refused.
+- The bytes in `identify.ts` are hostile: read through `DataView`, move forward on every loop, and never repeat work a file can ask for thousands of times.
+- Everything that reads a `media:` reference uses `parseMediaReference`, so the build, both previews and the routes agree. The build has no database, so an image's size travels in the reference as `#<width>x<height>`.
+- R2 takes a stream only from Workers' `FixedLengthStream`, which Node lacks (`svartz dev`, scripts), so tests run the plugin bundled in a real Worker (`tests/harness.ts`), with `tests/script.test.ts` for the Node path.
+- A prerendered page's upload URLs 404 during the crawl. The app's `handleHttpError` lets any `/_svartz/` path through, mounted or not; keep it that way.
