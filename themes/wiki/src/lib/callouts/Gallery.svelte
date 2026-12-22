@@ -15,7 +15,7 @@
 
 	let grid: HTMLElement;
 	let dialog: HTMLDialogElement;
-	/** The tiles' buttons in reading order, collected as the lightbox opens. */
+	/** The buttons of the tiles that show, in reading order, collected as the lightbox opens. */
 	let tiles = $state.raw<readonly HTMLButtonElement[]>([]);
 	let index = $state(0);
 
@@ -23,7 +23,10 @@
 	const image = $derived(tiles[index]?.querySelector('img'));
 
 	provideGallery((tile) => {
-		tiles = [...grid.querySelectorAll<HTMLButtonElement>('.wiki-gallery-item > button')];
+		// Not those in a closed spoiler or fold, nor a nested gallery's own.
+		tiles = [...grid.querySelectorAll<HTMLButtonElement>('.wiki-gallery-item > button')].filter(
+			(button) => button.checkVisibility() && button.closest('.wiki-gallery') === grid
+		);
 		index = tiles.indexOf(tile);
 		// Drawn before it opens, so focus goes to its first button.
 		flushSync();

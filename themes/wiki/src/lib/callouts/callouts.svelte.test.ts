@@ -97,6 +97,43 @@ it('opens, moves through and closes the lightbox by keyboard, and returns focus 
 	document.body.removeEventListener('keydown', listen);
 });
 
+it('leaves the images of a closed spoiler out of the lightbox until the reader opens it', async () => {
+	await show('> [!gallery]\n> ![[before.svg|Before the raid]]\n>\n> > [!spoiler]\n> > ![[plan.svg|The plan]]\n>\n> ![[after.svg|After the raid]]');
+	const lightbox = page.getByRole('dialog', { name: 'Gallery' });
+
+	await page.getByRole('button', { name: 'Before the raid' }).click();
+	await expect.element(lightbox).toHaveTextContent('1 of 2');
+	await userEvent.keyboard('{ArrowRight}');
+	await expect.element(lightbox.getByRole('img', { name: 'After the raid' })).toBeVisible();
+	await userEvent.keyboard('{Escape}');
+
+	target.querySelector('summary')!.click();
+	await page.getByRole('button', { name: 'Before the raid' }).click();
+	await userEvent.keyboard('{ArrowRight}');
+	await expect.element(lightbox.getByRole('img', { name: 'The plan' })).toBeVisible();
+	await expect.element(lightbox).toHaveTextContent('2 of 3');
+});
+
+it('keeps the links and titles of callouts inside a boxed callout', async () => {
+	await show('> [!note] Sources\n> > [!see] [[Palette]]\n>\n> > [!timeline] The siege\n> > - 2025-08-14 Walls go up');
+
+	expect(seen()).toBe('SOURCES See also: Palette The siege 2025-08-14 Walls go up');
+});
+
+it('keeps the title of a callout inside a hatnote', async () => {
+	await show('> [!see]\n> [[Palette]]\n>\n> > [!timeline] The siege\n> > - 2025-08-14 Walls go up');
+
+	expect(seen()).toBe('See also: Palette The siege 2025-08-14 Walls go up');
+});
+
+it('leaves a quote around a spoiler as a quote', async () => {
+	await show('> The book ends at sea.\n>\n> > [!spoiler] The ending\n> > Everyone drowns.');
+
+	expect(target.firstElementChild!.tagName).toBe('BLOCKQUOTE');
+	expect(seen()).toBe('The book ends at sea. THE ENDING');
+	expect(target.querySelectorAll('details')).toHaveLength(1);
+});
+
 it('hides a spoiler from readers, screen readers and in-page search until it is opened by keyboard', async () => {
 	await show('Lead.\n\n> [!spoiler] The ending\n> The harbourmaster did it.');
 	/** Whether the browser's own search finds `text`, from the top of the page. */

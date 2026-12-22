@@ -27,13 +27,13 @@
 		display: inline;
 	}
 
-	.wiki-hatnote :global(.callout-marker + strong) {
+	.wiki-hatnote > :global(p > .callout-marker + strong) {
 		color: inherit;
 		font-weight: inherit;
 	}
 
 	/* A link means the author wrote this title, even to a page named "Main". */
-	.untitled :global(.callout-marker + strong:not(:has(*))) {
+	.untitled > :global(p > .callout-marker + strong:not(:has(*))) {
 		display: none;
 	}
 </style>
