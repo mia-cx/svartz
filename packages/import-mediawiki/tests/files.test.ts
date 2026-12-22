@@ -457,12 +457,14 @@ it("adds an article that shows a credited file later to its credit, as somebody 
 });
 
 describe("a picture in an infobox field", () => {
-  const definition = '<image source="logo"/><data source="motto"><label>Motto</label></data>';
+  const definition = '<image source="logo"/><data source="motto"><label>Motto</label></data><data source="site"><label>Site</label></data>';
   const template = `<p typeof="mw:Extension/infobox" data-mw='${JSON.stringify({ name: "infobox", body: { extsrc: definition } })}'></p>`;
-  const box = (name: string) => `<p typeof="mw:Extension/infobox mw:Transclusion" about="#mwt1" data-mw='${JSON.stringify({ parts: [{ template: {
-    target: { wt: "Team", href: "./Template:Team" }, params: { logo: { wt: shown(name) }, motto: { wt: "Onward" } },
+  const boxOf = (parameters: Record<string, string>) => `<p typeof="mw:Extension/infobox mw:Transclusion" about="#mwt1" data-mw='${JSON.stringify({ parts: [{ template: {
+    target: { wt: "Team", href: "./Template:Team" }, params: Object.fromEntries(Object.entries(parameters).map(([name, wt]) => [name, { wt }])),
   } }] })}'></p><aside class="portable-infobox" about="#mwt1"><h2 class="pi-title">T</h2></aside>`;
-  const mapping = "infoboxes:\n  - template: Team\n    type: team\n    fields:\n      logo: { field: avatar, kind: media }\n      motto: { field: motto, kind: text }\n";
+  const box = (name: string) => boxOf({ logo: shown(name), motto: "Onward" });
+  const pages = { "Template:Team": template };
+  const mapping = "infoboxes:\n  - template: Team\n    type: team\n    fields:\n      logo: { field: avatar, kind: media }\n      motto: { field: motto, kind: text }\n      site: { field: url, kind: url }\n";
 
   it.each([["with history", true], ["of the current text", false]])("comes over like any other, in an import %s", async (_kind, history) => {
     const uploads = { "Logo.png": [upload(1, "first")] };
@@ -480,6 +482,87 @@ describe("a picture in an infobox field", () => {
     const empty = storage();
     await run({ files: empty.site, only: ["Paris"] });
     expect(empty.sent.sort()).toEqual(["first", "second"]);
+  });
+
+  it("stays in its row when the field needs a web address, and comes over there", async () => {
+    const pdf = [upload(1, "%PDF rules", { type: "application/pdf" })];
+    const { run, note } = await setUp({ uploads: { "Rules.pdf": pdf }, pages, edits: [
+      edit(1, "Paris", 2, boxOf({ motto: "Onward", site: `<a rel="mw:MediaLink" resource="./Media:Rules.pdf" href="//small.example/images/${uploadPath("Rules.pdf")}">the rules</a>` })),
+      edit(2, "Lyon", 2, boxOf({ motto: "Onward", site: '<a rel="mw:WikiLink" href="./File:Rules.pdf">File:Rules.pdf</a>' })),
+      edit(3, "Rome", 2, boxOf({ motto: "Onward", site: '<a rel="mw:ExtLink" href="https://team.example/">https://team.example/</a>' })),
+    ] }, mapping);
+    await run({ files: storage().site });
+    for (const [name, label] of [["Paris", "the rules"], ["Lyon", "File:Rules.pdf"]] as const) {
+      expect(await note(name)).toContain(`| Site | [${label}](${media("%PDF rules", "pdf")}) |`);
+      expect(await note(name)).not.toMatch(/^url:/m);
+    }
+    expect(await note("Rome")).toContain('\nurl: "https://team.example/"\n');
+  });
+
+  it("stays in its row when it's a document, whose first page a field can't show", async () => {
+    const { run, note } = await setUp({ uploads: { "Rules.pdf": [upload(1, "%PDF rules", { type: "application/pdf" })] }, pages, edits: [edit(1, "Paris", 2, box("Rules.pdf"))] }, mapping);
+    const result = await run({ files: storage().site });
+    expect(await note("Paris")).toContain(`![Rules.pdf](${media("%PDF rules", "pdf")})`);
+    expect(await note("Paris")).not.toMatch(/^avatar:/m);
+    expect(await readFile(result!.report, "utf8")).toContain("- avatar: Rules.pdf, in [[Paris]]");
+  });
+
+  it("gets its new version in the text, and leaves a field that needs a web address as it is", async () => {
+    const uploads: Record<string, Upload[]> = { "Map.png": [] };
+    const edits: Edit[] = [];
+    const { run: start, note, address: numbers } = await setUp({
+      uploads, pages, edits, intercept: ({ path: wanted }) => (wanted === "/elsewhere/Map.png" ? { body: uploads["Map.png"]!.at(-1)!.bytes } : undefined),
+    }, mapping);
+    // Some wikis don't say where they keep their files, so nothing tells that this address is one.
+    const address = numbers.replace("127.0.0.1", "localhost"), url = `${address}/elsewhere/Map.png`;
+    const run = (options: Partial<ImportOptions>) => start({ address: `${address}/api.php`, ...options });
+    uploads["Map.png"]!.push(upload(1, "first", { url }));
+    edits.push(edit(1, "Paris", 2, `${boxOf({ site: `<a rel="mw:ExtLink" href="${url}">${url}</a>` })}${figure("Map.png")}`));
+    const { site } = storage();
+    await run({ files: site });
+    expect(await note("Paris")).toContain(`\nurl: "${url}"\n`);
+    uploads["Map.png"]!.push(upload(5, "second", { url }));
+    await run({ files: site });
+    expect(await note("Paris")).toContain(media("second"));
+    expect(await note("Paris")).toContain(`\nurl: "${url}"\n`);
+  });
+});
+
+describe("two files with the same content", () => {
+  const twins = () => ({ "Ada's.png": [upload(1, "same", { user: "Ada" })], "Grace's.png": [upload(1, "same")] });
+  const credit = (name: string, note: string) => new RegExp(`\\n- \\[${name}\\.png\\]\\S+ by \\w+, 1 March 2026\\. Shown in \\[\\[${note}\\]\\]\\.\\n`);
+
+  it.each([["with history", true], ["of the current text", false]])("are credited each in the article that shows it, in an import %s", async (_kind, history) => {
+    const { run, note } = await setUp({ uploads: twins(), edits: [edit(1, "Paris", 2, figure("Ada's.png")), edit(2, "Lyon", 2, figure("Ada's.png")), edit(2, "Lyon", 3, figure("Grace's.png"))] });
+    const site = storage();
+    await run({ files: site.site, history });
+    expect(site.sent).toEqual(["same"]);
+    expect(await note("File credits")).toMatch(credit("Ada's", "Paris"));
+    expect(await note("File credits")).toMatch(credit("Grace's", "Lyon"));
+  });
+
+  it("are credited so when the second one comes later", async () => {
+    const edits = [edit(1, "Paris", 2, figure("Ada's.png"))];
+    const { run, note } = await setUp({ uploads: twins(), edits });
+    const { site } = storage();
+    await run({ files: site });
+    edits.push(edit(2, "Lyon", 3, figure("Grace's.png")));
+    await run({ files: site });
+    expect(await note("File credits")).toMatch(credit("Ada's", "Paris"));
+    expect(await note("File credits")).toMatch(credit("Grace's", "Lyon"));
+  });
+
+  it("leave a note for a person to look at when one of them got a new version", async () => {
+    const uploads = twins(), edits = [edit(1, "Paris", 2, figure("Ada's.png")), edit(2, "Lyon", 2, figure("Grace's.png")), edit(3, "Rome", 2, figure("Ada's.png"))];
+    const { run, note } = await setUp({ uploads, edits });
+    const { site } = storage();
+    await run({ files: site });
+    uploads["Ada's.png"].push(upload(5, "newer", { user: "Ada" }));
+    // An article with a new edit says itself which one it shows.
+    edits.push(edit(3, "Rome", 6, `<p>More</p>${figure("Ada's.png")}`));
+    const result = await run({ files: site });
+    expect([await note("Rome"), await note("Lyon")]).toEqual([expect.stringContaining(media("newer")), expect.stringContaining(media("same"))]);
+    expect(await readFile(result!.report, "utf8")).toMatch(/## Files to compare with the wiki\n\n.+\n\n- Ada's\.png: it has a newer version, and Grace's\.png had the same content, in \[\[Lyon\]\], \[\[Paris\]\]\n/);
   });
 });
 

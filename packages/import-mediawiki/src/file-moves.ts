@@ -16,6 +16,7 @@ import { originalFile } from "./file-places";
 import { downloadVersion, readFiles, type FileVersion, type HeldContent, type WikiFile, type WikiFiles } from "./file-source";
 import type { Held } from "./held";
 import type { RecordedFile } from "./ledger";
+import { changeWords, type NoteWords } from "./notes";
 
 /** Where the site keeps its files. Each call may fail, which stops the import until the next one goes on. */
 export interface FileStorage {
@@ -89,7 +90,8 @@ const UNLISTED = "the wiki doesn't have it";
 
 const versionAt = ({ versions }: WikiFile, time: number): FileVersion => versions.findLast(({ at }) => at.getTime() <= time) ?? versions[0]!;
 const versionKey = (name: string, at: Date) => `${at.toISOString()} ${name}`;
-const mediaName = (reference: string): string => parseMediaReference(reference)?.name ?? reference;
+/** `<sha-256>.<extension>`, which is the same whatever size a note gives an image. */
+export const mediaName = (reference: string): string => parseMediaReference(reference)?.name ?? reference;
 const withoutScheme = (url: string) => url.replace(/^https?:/i, "").replace(/[?#].*$/s, "");
 
 /** A reference to an image that's shown `width` pixels wide. */
@@ -124,6 +126,10 @@ export class FileMove {
   readonly staying = new Map<string, { readonly reason: string; readonly pages: Set<number> }>();
   /** Files that notes name and the site doesn't show, by name. */
   readonly missing: Map<string, { readonly reason: string; readonly pages: Set<number> }>;
+  /** Files whose new version may belong in a note, which only says that it shows this content. */
+  readonly unclear: Map<string, { readonly reason: string; readonly pages: Set<number> }>;
+  /** The files each article shows that this import wrote, by its page. */
+  private readonly shown = new Map<number, Set<string>>();
   /** What came over in this run. */
   readonly brought = { count: 0, bytes: 0 };
   private readonly known: Map<string, string>;
@@ -136,7 +142,9 @@ export class FileMove {
     recorded: readonly RecordedFile[], private readonly wanted: readonly { readonly file: WikiFile; readonly version: FileVersion }[],
     readonly updates: readonly FileUpdate[], unlisted: readonly string[],
     lost: ReadonlyMap<string, { readonly reason: string; readonly pages: ReadonlySet<number> }>,
+    unclear: ReadonlyMap<string, { readonly reason: string; readonly pages: ReadonlySet<number> }>,
   ) {
+    this.unclear = new Map([...unclear].map(([name, { reason, pages }]) => [name, { reason, pages: new Set(pages) }]));
     this.missing = new Map([...lost].map(([name, { reason, pages }]) => [name, { reason, pages: new Set(pages) }]));
     this.known = new Map(recorded.map(({ name, at, reference }) => [versionKey(name, at), reference]));
     const coming = new Map<string, FileVersion>();
@@ -238,8 +246,13 @@ export class FileMove {
     });
   }
 
-  /** A text of the article `page` as it was at `time`, with every place filled in. */
-  fill(text: string, page: number, time: number) {
+  /** An article's words as they were at `time`, with every place filled in. */
+  fill(words: NoteWords, page: number, time: number) {
+    this.shown.delete(page);
+    return changeWords(words, (text) => this.fillText(text, page, time));
+  }
+
+  private fillText(text: string, page: number, time: number) {
     const { job } = this;
     return Effect.gen(this, function* () {
       const references = new Map<FileUse, string>();
@@ -251,10 +264,18 @@ export class FileMove {
           continue;
         }
         const reference = yield* this.reference(file, versionAt(file, time), page);
+        const shown = this.shown.get(page) ?? new Set();
+        this.shown.set(page, shown.add(file.name));
         if (reference !== undefined) references.set(use, sized(reference, use.width));
       }
       return job.places.fill(text, (use) => references.get(use) ?? job.clean(use.address));
     });
+  }
+
+  /** Whether an article may show a file, given that its note has the file's content: another file may have the same. */
+  mayShow({ file }: PlacedFile, page: number, earlier: readonly RecordedFile[] = []): boolean {
+    // A note this import didn't write can only show what was here before.
+    return this.shown.get(page)?.has(file.name) ?? earlier.some(({ name }) => (this.files.find(name)?.name ?? name) === file.name);
   }
 
   /** The text of a note from an earlier import, with a new version of a file in place of the one it shows. */
@@ -362,6 +383,7 @@ export const planFiles = (job: FileJob, { texts, notes, recorded: written, withi
     }
     const touched = within && new Set(within.flatMap((text) => [...text.matchAll(MEDIA_NAMES)].map(([, name]) => name!)));
     const lost = new Map<string, { reason: string; pages: Set<number> }>();
+    const unclear = new Map<string, { reason: string; pages: Set<number> }>();
     const lose = (name: string, reason: string, pages: Iterable<number> = []) =>
       lost.set(name, { reason, pages: new Set([...lost.get(name)?.pages ?? [], ...pages]) });
     for (const [name, pages] of showing) {
@@ -379,20 +401,26 @@ export const planFiles = (job: FileJob, { texts, notes, recorded: written, withi
       want(file, version);
       const newer = file.versions.filter((candidate) => candidate.at > at);
       // The same picture may be here under another name, which didn't change.
-      const hasTwin = recorded.some((other) => other.name !== name && mediaName(other.reference) === mediaName(reference));
-      if (newer.length === 0 || hasTwin) continue;
+      const twins = [...new Set(recorded.filter((other) => other.name !== name && mediaName(other.reference) === mediaName(reference)).map((other) => other.name))];
+      if (newer.length === 0) continue;
       // Notes can be behind one another: an import of some articles leaves the rest.
       const later = recorded.filter((other) => other.name === name && other.at > at).map((other) => mediaName(other.reference));
       for (const note of notes) {
         if (!note.text.includes(mediaName(reference)) || later.some((other) => note.text.includes(other))) continue;
         // It stays as it is until the article's first new edit.
         const until = nextOf.get(note.page) ?? Infinity;
+        if (twins.length > 0) {
+          if (until < Infinity) continue;
+          const { pages } = unclear.get(name) ?? { pages: new Set<number>() };
+          unclear.set(name, { reason: `it has a newer version, and ${twins.map(job.clean).join(" and ")} had the same content`, pages: pages.add(note.page) });
+          continue;
+        }
         for (const each of newer) if (each.at.getTime() < until) update(file, each, note.page);
       }
     }
     const move = new FileMove(job, files, settled, recorded, [...wanted.values()],
       [...updates.values()].sort((a, b) => a.version.at.getTime() - b.version.at.getTime()),
-      [...new Set(uses.flat().filter(({ name, byAddress }) => !byAddress && !files.find(name)).map(({ name }) => name))], lost);
+      [...new Set(uses.flat().filter(({ name, byAddress }) => !byAddress && !files.find(name)).map(({ name }) => name))], lost, unclear);
     const unfit = move.coming.find((name) => job.withoutKnown(name) !== name);
     if (unfit !== undefined) {
       return yield* new RepositoryUnfit({

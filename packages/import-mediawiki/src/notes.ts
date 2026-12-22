@@ -25,12 +25,12 @@ export interface NoteContent extends NoteWords {
 /** All of it as one text, to look for something in. */
 export const wordsOf = ({ fields, body }: NoteWords): string => [...Object.values(fields).flat().map(String), body].join("\n");
 
-/** Puts the text and each value of a field through `change`. */
-export const changeWords = <E>({ fields, body }: NoteWords, change: (text: string) => Effect.Effect<string, E>): Effect.Effect<NoteWords, E> =>
+/** Puts the text and each value of a field through `change`, which also gets the field's name. */
+export const changeWords = <E>({ fields, body }: NoteWords, change: (text: string, field?: string) => Effect.Effect<string, E>): Effect.Effect<NoteWords, E> =>
   Effect.gen(function* () {
     const changed: Record<string, Fields[string]> = {};
     for (const [name, value] of Object.entries(fields)) {
-      changed[name] = typeof value === "string" ? yield* change(value) : typeof value === "number" ? value : yield* Effect.forEach(value, change);
+      changed[name] = typeof value === "string" ? yield* change(value, name) : typeof value === "number" ? value : yield* Effect.forEach(value, (each) => change(each, name));
     }
     return { fields: changed, body: yield* change(body) };
   });

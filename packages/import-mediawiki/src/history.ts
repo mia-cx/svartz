@@ -12,7 +12,7 @@ import { RepositoryUnfit, WikiRequestFailed } from "./errors";
 import { LastGate, type Caught } from "./gate";
 import { linkChecker, type Held } from "./held";
 import { writeFileCredits } from "./file-credits";
-import { planFiles, type FileJob, type FileMove, type FileOffer, type FileUpdate } from "./file-moves";
+import { mediaName, planFiles, type FileJob, type FileMove, type FileOffer, type FileUpdate } from "./file-moves";
 import { commitMessage } from "./ledger";
 import type { ResolvedMapping } from "./mapping";
 import { asFiles, merged, NoteBook, type NoteChange } from "./notebook";
@@ -236,7 +236,11 @@ export const importHistory = (job: HistoryJob) =>
     };
     /** The text each article has by now, with places for its files. */
     const texts = new Map<number, NoteWords>();
-    const fill = (words: NoteWords, page: number, time: number) => (move ? changeWords(words, (text) => move!.fill(text, page, time)) : Effect.succeed(words));
+    const fill = (words: NoteWords, page: number, time: number) => (move ? move.fill(words, page, time) : Effect.succeed(words));
+
+    /** Whether a field shows a picture. Any other needs a web address or words, and no reference to a file. */
+    const holdsPicture = ({ fields }: NoteWords, field: string) => mapping.infoboxes.some((rule) =>
+      rule.type === fields["type"] && Object.values(rule.fields).flat().some((own) => own.field === field && own.kind === "media"));
 
     /** Shows a file's new version in the notes that show the file. */
     const updateFile = (update: FileUpdate) =>
@@ -245,7 +249,7 @@ export const importHistory = (job: HistoryJob) =>
         for (const page of update.pages) {
           const last = book.notes.get(page), words = texts.get(page);
           if (!last) continue;
-          const now = words === undefined ? yield* changeWords(last.content, (text) => move!.replace(text, page, update)) : yield* fill(words, page, update.version.at.getTime());
+          const now = words === undefined ? yield* changeWords(last.content, (text, field) => (field === undefined || holdsPicture(last.content, field) ? move!.replace(text, page, update) : Effect.succeed(text))) : yield* fill(words, page, update.version.at.getTime());
           if (wordsOf(now) !== wordsOf(last.content)) changes.push(...book.update(page, { ...last.content, ...now }));
         }
         // It may be the same picture again, or one that can't come over either.
@@ -304,8 +308,8 @@ export const importHistory = (job: HistoryJob) =>
         const file = vault.imported.own.get(FILE_NOTE)?.[0] ?? now.plan.freeFile(FILE_NOTE, isTaken);
         const last = vault.texts.get(file);
         // The branch as it was says which notes a finished import has credited. After that, a credit is whoever's who edits it.
-        const shownIn = ({ reference, isCredited }: (typeof placed)[number]) => [...book.notes.values()]
-          .filter(({ file: note, content }) => wordsOf(content).includes(reference.replace(/#.*$/, "")) && !(isCredited && before.texts.get(note)?.includes(reference.replace(/#.*$/, ""))))
+        const shownIn = (file: (typeof placed)[number]) => [...book.notes].filter(([page]) => move!.mayShow(file, page, before.ledger.files)).map(([, note]) => note)
+          .filter(({ file: note, content }) => wordsOf(content).includes(mediaName(file.reference)) && !(file.isCredited && before.texts.get(note)?.includes(mediaName(file.reference))))
           .map(({ file: note, content }) => ({ path: note.replace(/\.[^./]+$/, ""), title: content.title }));
         const content = writeFileCredits(wiki, placed, shownIn, last);
         if (content !== last) yield* commit("Credit the files' uploaders", undefined, [], [{ file, content }]);
@@ -333,7 +337,7 @@ export const importHistory = (job: HistoryJob) =>
       },
       files: move && {
         brought: move.brought.count, bytes: move.brought.bytes,
-        staying: move.problems(move.staying, (page) => known.get(page)), missing: move.problems(move.missing, (page) => known.get(page)),
+        staying: move.problems(move.staying, (page) => known.get(page)), missing: move.problems(move.missing, (page) => known.get(page)), unclear: move.problems(move.unclear, (page) => known.get(page)),
       },
       written: arrived.filter(isNew),
       updated: arrived.filter((note) => !isNew(note)),

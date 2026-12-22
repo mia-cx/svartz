@@ -74,7 +74,10 @@ export const readLedger = (repository: Repository, wiki: Wiki, commit: string | 
         if (file === undefined) continue;
         const blob = blobs.get(repository.prefix + file);
         if (!notes.has(Number(page))) notes.set(Number(page), blob);
-        if (blob !== undefined) texts.set(Number(page), [...texts.get(Number(page)) ?? [], blob]);
+        if (blob === undefined) continue;
+        const own = texts.get(Number(page));
+        if (own) own.push(blob);
+        else texts.set(Number(page), [blob]);
       }
       for (const line of shown) {
         const [, reference, at, name] = /^(\S+) (\S+) (.+)$/.exec(line) ?? [];

@@ -841,8 +841,11 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
       if (child.tagName === "br") return [gap];
       if (isReference(child) || child.tagName === "table") return [{ kind: "other", text: isReference(child) ? "" : plainText(child) }];
       if (isMedia(child)) {
-        const src = mediaSource(child);
-        return src ? [child.tagName === "img" ? { kind: "image", text: "", url: fileAddress(originalFile(src), resourceFile(child)) } : { kind: "other", text: "" }] : [];
+        const src = mediaSource(child), file = resourceFile(child);
+        if (!src) return [];
+        // The wiki shows a document as a picture of its first page. A field would get the document, and can't show that.
+        const name = file ?? uploadedFile(wiki, src) ?? "";
+        return [child.tagName === "img" && !/\.pdf$/i.test(name) ? { kind: "image", text: "", url: fileAddress(originalFile(src), file) } : { kind: "other", text: name }];
       }
       if (isFile(child) && !findElement(child, isMedia)) return [{ kind: "text", text: plainText(child).replace(/^[^:]+:/, "") }];
       if (child.tagName === "a" && !findElement(child, isMedia)) {
@@ -856,7 +859,9 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
         // Somebody's user page goes with the old wiki, and it's them that the link names.
         if (user !== undefined && plan.find(user).kind === "unwritten") return link({ kind: "title", title: user });
         // Only a web address is one that a field may hold.
-        return link(target.kind === "url" && /^https?:/i.test(target.url) ? { kind: "url", url: target.url } : { kind: "nowhere" });
+        // When files come over, one of the wiki's own has another address here, and only the article can link to that.
+        const isFileOf = target.kind === "url" && files !== undefined && (target.file ?? uploadedFile(wiki, target.url)) !== undefined;
+        return link(target.kind === "url" && !isFileOf && /^https?:/i.test(target.url) ? { kind: "url", url: target.url } : { kind: "nowhere" });
       }
       const inside = piecesOf(child);
       return ["p", "div", "li", "dd", "dt", "h1", "h2", "h3", "h4", "h5", "h6"].includes(child.tagName) ? [gap, ...inside, gap] : inside;
