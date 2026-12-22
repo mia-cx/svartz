@@ -245,9 +245,9 @@ class Tray {
   #land(item: Item, media: Media): Held | undefined {
     const focused = item.upload.element.contains(document.activeElement);
     const { name } = item.upload.file;
-    // Only a picture goes in a field for one.
-    if (item.field && parseMediaReference(media.reference)?.kind !== "image") item.field = undefined;
-    const { field } = item;
+    // Only a picture goes in the field the file waited in, which hears of it either way.
+    const waited = item.field;
+    const field = parseMediaReference(media.reference)?.kind === "image" ? waited : undefined;
     const held = field?.path() && field.value();
     if (field?.path() && JSON.stringify(held) !== item.replaces) {
       return {
@@ -289,8 +289,8 @@ class Tray {
     }
     if (field) this.#drop(item);
     else this.#insert(item, media.reference);
-    field?.settled?.();
-    if (focused && !field?.shown) this.view.focus();
+    waited?.settled?.();
+    if (focused && !waited?.shown) this.view.focus();
     this.#draw();
     return undefined;
   }
