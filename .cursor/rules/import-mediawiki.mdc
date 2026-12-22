@@ -22,6 +22,8 @@ alwaysApply: false
 - Cloudflare appends its own `<script>` to Parsoid responses. Drop scripts before reading any text.
 - Svartz leaves wikilinks inside raw HTML alone, so HTML that stays HTML needs addresses. Build them from `pathRoute` in `@svartz/plugins/routes`, relative to the note.
 - A blank line ends an HTML block in Markdown. Keep HTML on consecutive lines.
-- Link a tag's page only when an imported note carries the tag: a link to a missing page fails the static build.
+- Link a tag's page only when an imported note that's published carries the tag: a link to a missing page fails the static build. Notes that aren't imported don't count, since the site's settings may leave them out.
+- Page and revision numbers belong to one wiki. Whatever is read back from commits has to check the wiki first: a vault can hold several.
+- Change links in a finished note through its parsed Markdown (`replaceLinks`), never by pattern: code and prose can look like a link.
 - Escape `#tag`, `==`, `%%` and `$` in prose, since Svartz reads them as Obsidian syntax and MediaWiki doesn't.
 - Test against `tests/wiki.ts`. Never commit fixtures with IP addresses, and credit recorded article text in `tests/fixtures/README.md`.

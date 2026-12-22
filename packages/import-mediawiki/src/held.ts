@@ -77,6 +77,9 @@ export function recogniseHeld(names: readonly HeldName[]): Held {
 
 /** What the report calls a page that a link gives only a number for. */
 const BY_NUMBER = "A page linked only by its number";
+/** The parts of a query that hold the number of a page, and of a revision. */
+const PAGE_NUMBERS = new Set(["curid", "pageid", "pageids", "fromid", "toid"]);
+const REVISION_NUMBERS = new Set(["oldid", "diff", "revid", "revids", "fromrev", "torev"]);
 
 export interface AddressContext {
   readonly wiki: Wiki;
@@ -96,29 +99,42 @@ export function heldAddresses({ wiki, held, heldTitle, pages, revisions }: Addre
   const withoutScheme = (url: string) => url.replace(/^https?:/, "");
   const [articles, index] = [withoutScheme(wiki.articleUrl.replace("$1", "")), withoutScheme(wiki.indexUrl)];
   const titleEnd = articles.includes("?") ? /[&#]/ : /[?#]/;
+  const host = /^\/\/[^/]+\//.exec(index)?.[0] ?? index;
+  /** What else gives out pages: MediaWiki's scripts, and the REST API that Wikipedia and some others have beside them. */
+  const service = new RegExp(`(?:${escaped(index.replace(/[^/]*$/, ""))}(?:index|api|rest)\\.php|${escaped(host)}api/rest_v1)(?=[/?#]|$)`);
+  const specialPages = ["Special", ...wiki.namespaces.filter(({ id }) => id === -1).map(({ name }) => name)].map((name) => inAnyCase(`${name}:`));
 
   /** A number nobody knows may be a held page's, so it only passes beside a title that isn't held. */
-  const byNumber = (value: string | null | undefined, known: ReadonlyMap<number, string | undefined>, hasTitle: boolean) => {
-    if (!value || !/^\d+$/.test(value)) return undefined;
+  const byNumber = (value: string, known: ReadonlyMap<number, string | undefined>, hasTitle: boolean) => {
+    if (!/^\d+$/.test(value)) return undefined;
     return known.has(Number(value)) ? known.get(Number(value)) : hasTitle ? undefined : BY_NUMBER;
   };
 
   const inWikiAddress = (url: string): string | undefined => {
+    const script = service.exec(url);
     const at = url.indexOf(articles);
-    const title = at < 0 ? "" : decode(url.slice(at + articles.length).split(titleEnd, 1)[0]!);
-    if (at < 0 && !url.includes(index)) return undefined;
-    // `Special:PermanentLink/123` and its like, whose names differ from wiki to wiki.
-    const special = title.startsWith(`${specialName}:`) ? /\/(\d+)$/.exec(title)?.[1] : undefined;
-    const named = heldTitle(title) ?? byNumber(special, revisions, false);
-    const start = url.indexOf("?", at < 0 ? url.indexOf(index) : at);
-    if (named !== undefined || start < 0) return named;
+    if (at < 0 && !script) return undefined;
+    // Where articles live at the root, or in a script's own query or path, both match: the longer one says what it is.
+    const isArticle = at >= 0 && !(script && script.index + script[0].length > at + articles.length);
+    const start = isArticle ? at + articles.length : script!.index + script![0].length;
+    const path = decode(url.slice(start).split(isArticle ? titleEnd : /[?#]/, 1)[0]!).replace(/^\//, "");
+    const isTitle = isArticle && !specialPages.some((name) => inAnyCase(path).startsWith(name));
 
-    const query = new URLSearchParams(url.slice(start + 1).replace(/#.*$/, ""));
-    const hasTitle = query.has("title") || (title !== "" && special === undefined);
-    return [...query.values()].map(heldTitle).find((name) => name !== undefined) ??
-      byNumber(query.get("curid"), pages, false) ?? byNumber(query.get("oldid"), revisions, hasTitle) ?? byNumber(query.get("diff"), revisions, hasTitle);
+    // `Special:WhatLinksHere/Paris` and `rest.php/v1/page/Paris/html` have the title somewhere in them, slashes and all.
+    const parts = isTitle ? [path] : path.split("/");
+    const titles = parts.flatMap((_, from) => parts.slice(from).map((_part, count) => parts.slice(from, from + count + 1).join("/")));
+    const hasPage = !isArticle && parts.includes("page");
+    const query = new URLSearchParams(/\?([^#]*)/.exec(url.slice(isArticle ? at : start))?.[1]);
+    // The API takes several titles or numbers at once.
+    const asked = [...query].flatMap(([key, value]) => value.split("|").map((part) => ({ key, part })));
+    const hasTitle = (isTitle && path !== "") || ["title", "titles", "page"].some((key) => query.has(key));
+    const names = [
+      ...[...titles, ...asked.map(({ part }) => part)].map(heldTitle),
+      ...(isTitle ? [] : parts.map((part, index) => (isArticle && parts[index - 1] === "page" ? byNumber(part, pages, false) : byNumber(part, revisions, hasPage)))),
+      ...asked.map(({ key, part }) => (PAGE_NUMBERS.has(key) ? byNumber(part, pages, false) : REVISION_NUMBERS.has(key) ? byNumber(part, revisions, hasTitle) : undefined)),
+    ];
+    return names.find((name) => name !== undefined);
   };
-  const specialName = wiki.namespaces.find(({ id }) => id === -1)?.name ?? "Special";
 
   return (url) => {
     if (held.isEmpty) return undefined;

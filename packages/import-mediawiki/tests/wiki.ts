@@ -104,6 +104,8 @@ export interface SmallWiki {
   /** File pages the wiki has, without `File:`. */
   files?: string[];
   rights?: { text: string; url: string };
+  /** The host its pages name, `small.example` by default. */
+  host?: string;
   hiddenCategories?: string[];
   /** The API address its pages name, its own by default. */
   namesApi?: string;
@@ -126,7 +128,7 @@ const normalise = (title: string) => {
 };
 
 /** A wiki laid out as wiki.gg's are, with its API at the root. It lists two pages at a time, so listings continue. */
-export const smallWiki = ({ articles = {}, redirects: fixedRedirects = {}, edits, files = [], rights, hiddenCategories = [], articlePath = "/wiki/$1", namesApi, pages = {}, elsewhere = [], intercept }: SmallWiki): Promise<TestWiki> => {
+export const smallWiki = ({ articles = {}, redirects: fixedRedirects = {}, edits, files = [], rights, hiddenCategories = [], articlePath = "/wiki/$1", namesApi, host = "small.example", pages = {}, elsewhere = [], intercept }: SmallWiki): Promise<TestWiki> => {
   const document = (body: string): Answer => ({ body: `<!DOCTYPE html><html><head></head><body>${body}</body></html>` });
   const namespaceOf = (title: string) => (title.startsWith("Guide:") ? 110 : title.startsWith("File:") ? 6 : title.startsWith("User:") ? 2 : 0);
   /** The wiki as it is now. A revision's id is its place in the list of edits. */
@@ -161,7 +163,7 @@ export const smallWiki = ({ articles = {}, redirects: fixedRedirects = {}, edits
     if (query.get("meta") === "siteinfo") {
       return json({ query: {
         general: {
-          sitename: "Small Wiki", server: "https://small.example", script: "/index.php", articlepath: articlePath, mainpage: "Home", case: "first-letter",
+          sitename: "Small Wiki", server: `https://${host}`, script: "/index.php", articlepath: articlePath, mainpage: "Home", case: "first-letter",
         },
         rightsinfo: rights ?? { text: "", url: "" },
         namespaces: Object.fromEntries([

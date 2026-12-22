@@ -1,6 +1,7 @@
 /**
  * What earlier imports did, read from their commits: the only record there is. Each commit's last lines name the
- * revision it holds, the vault it went to, and every note it wrote:
+ * revision it holds, the vault it went to, and every note it wrote. A commit of the importer's own names the wiki in
+ * place of a revision, since page numbers only mean something on their own wiki:
  *
  *     Imported-from: https://wiki.example/index.php?curid=45&oldid=123
  *     Imported-into: vault
@@ -10,6 +11,7 @@
  */
 import { Effect } from "effect";
 import { readRevisionAddress, type Wiki } from "./client";
+import { wikiOrigin } from "./report";
 import { listCommits, type Repository } from "./repository";
 
 const FROM = "Imported-from", INTO = "Imported-into", NOTE = "Imported-note";
@@ -22,11 +24,11 @@ export interface WrittenNote {
 
 const vaultName = (repository: Repository) => repository.prefix.replace(/\/$/, "") || ".";
 
-/** A commit's message. `from` is the revision it holds; the importer's own commits have none. */
-export const commitMessage = (repository: Repository, summary: string, from: string | undefined, notes: readonly WrittenNote[]): string =>
+/** A commit's message. `from` is the address of the revision it holds, or of the wiki for the importer's own commits. */
+export const commitMessage = (repository: Repository, summary: string, from: string, notes: readonly WrittenNote[]): string =>
   [
     summary, "",
-    ...(from === undefined ? [] : [`${FROM}: ${from}`]),
+    `${FROM}: ${from}`,
     `${INTO}: ${vaultName(repository)}`,
     ...notes.map(({ page, file }) => `${NOTE}: ${page} ${file}`), "",
   ].join("\n");
@@ -46,7 +48,8 @@ export const readLedger = (repository: Repository, wiki: Wiki, commit: string | 
     // Newest first, so the first write to a note is the last one.
     for (const { trailers: [from = [], into = [], written = []], blobs } of commits) {
       if (into[0] !== vaultName(repository)) continue;
-      const revision = from[0] === undefined ? undefined : readRevisionAddress(wiki, from[0]);
+      const revision = readRevisionAddress(wiki, from[0] ?? "");
+      if (!revision && from[0] !== wikiOrigin(wiki)) continue;
       if (revision) revisions.set(revision.revision, revision.page);
       for (const line of written) {
         const [, page, file] = /^(\d+) (.+)$/.exec(line) ?? [];

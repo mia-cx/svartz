@@ -5,6 +5,9 @@
 import type { Element, ElementContent, Properties } from "hast";
 import { toHtml } from "hast-util-to-html";
 import GithubSlugger from "github-slugger";
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 import { visit } from "unist-util-visit";
 import { articleAddress, type Wiki } from "./client";
 import {
@@ -149,16 +152,33 @@ const isHidden = (node: Element) =>
   /(?:^|;)\s*display\s*:\s*none/i.test(attribute(node, "style") ?? "") || hasClass(node, "mw-editsection") || hasClass(node, "toc");
 const isImageLink = (node: Element) => node.tagName === "a" && (hasClass(node, "mw-file-description") || hasClass(node, "image"));
 
-/** A link to a tag's page, wherever its note is, as {@link linkCategories} writes it in Markdown and in HTML. */
-const TAG_LINK = /(\]\(|href=")(?:\.\.\/)*tags\/([^/)"\s]+)\/(?=[)"])/g;
+const markdownParser = unified().use(remarkParse).use(remarkGfm);
+
+/** Changes where links lead, in Markdown and in the HTML in it. Code and text that only look like a link stay as they are. */
+function replaceLinks(markdown: string, replacement: (url: string) => string | undefined): string {
+  const found: { start: number; end: number; url: string }[] = [];
+  visit(markdownParser.parse(markdown), (node) => {
+    if (node.type !== "link" && node.type !== "html") return;
+    const [start, end] = [node.position!.start.offset!, node.position!.end.offset!];
+    if (node.type === "link") {
+      const at = markdown.lastIndexOf(`](${node.url}`, end);
+      if (at >= start) found.push({ start: at + 2, end: at + 2 + node.url.length, url: node.url });
+      return;
+    }
+    for (const { index, 1: before = "", 2: url = "" } of markdown.slice(start, end).matchAll(/(<a\b[^>]*?\shref=")([^"]*)"/g)) {
+      found.push({ start: start + index + before.length, end: start + index + before.length + url.length, url });
+    }
+  });
+  return found.sort((a, b) => b.start - a.start).reduce((result, { start, end, url }) =>
+    result.slice(0, start) + (replacement(url) ?? url) + result.slice(end), markdown);
+}
 
 /** Points links to tags without a page at their category on the wiki instead. A category that's gone there too keeps its link. */
 export function unlinkTags(markdown: string, wiki: Wiki, tags: ReadonlySet<string>, categories: ReadonlyMap<string, string>): string {
-  return markdown.replace(TAG_LINK, (link, before: string, encoded: string) => {
-    const tag = decodeURIComponent(encoded);
-    const category = tags.has(tag) ? undefined : categories.get(tag);
-    return category === undefined ? link : before + articleAddress(wiki, `Category:${category}`);
-  });
+  const gone = new Map([...categories].filter(([tag]) => !tags.has(tag))
+    .map(([tag, category]) => [encodeRoute(tag), articleAddress(wiki, `Category:${category}`)]));
+  // As `linkCategories` wrote it, wherever its note is.
+  return gone.size === 0 ? markdown : replaceLinks(markdown, (url) => gone.get(/^(?:\.\.\/)*tags\/(.+)\/$/.exec(url)?.[1] ?? ""));
 }
 
 /** Writes one article. A closure rather than a class: every step shares what the ones before it found out. */

@@ -14,11 +14,11 @@ import { commitMessage, readLedger, type Ledger, type WrittenNote } from "./ledg
 import type { ResolvedMapping } from "./mapping";
 import { findImported, isNoteFile, noteTitle, readNote, tagsOf, writeNote, type ImportedNotes, type NoteContent } from "./notes";
 import { LICENCE_NOTE, planVault, type Note, type Plan } from "./plan";
-import { writeLicence, type HistoryCounts, type LocalChange } from "./report";
+import { wikiOrigin, writeLicence, type HistoryCounts, type LocalChange } from "./report";
 import { CommitWriter, dropProgress, findProgress, finish, listFiles, readBlobs, type FileChange, type JobName, type Repository } from "./repository";
 
 /** Part of what names an import's progress. A new number keeps commits of another format from being gone on from. */
-const FORMAT = 2;
+const FORMAT = 3;
 
 export interface HistoryJob {
   readonly wiki: Wiki;
@@ -317,7 +317,7 @@ export const importHistory = (job: HistoryJob) =>
     const commit = (summary: string, revision: Revision | undefined, changes: readonly NoteChange[], others: readonly FileChange[] = []) =>
       writer.add({
         author: revision ? author(revision.user, host) : importer(host), committer: importer(host), at: revision?.at ?? new Date(),
-        message: commitMessage(repository, summary, revision && revisionAddress(wiki, revision.page, revision.id), changes),
+        message: commitMessage(repository, summary, revision ? revisionAddress(wiki, revision.page, revision.id) : wikiOrigin(wiki), changes),
         changes: [...asFiles(changes), ...others],
       });
     const mayNotShow = (summary: string) => mayHoldAddress(summary) || job.held.isNamedIn(summary);
