@@ -1,5 +1,30 @@
 # @svartz/auth
 
+## 2.8.0
+
+### Minor Changes
+
+- 493573f: Moderators can delete a group, and admins a role, from the dashboard. Each first lists what goes with it (members, invitations, links, grants, the reputation threshold) and asks. The audit log and everyone's reputation stay. Deleting a group takes `auth:group-links:write` on the whole site, and `auth:grants:write` there too when the group holds grants. Deleting a role takes `auth:grants:write` on the whole site, and a role someone earned through reputation only an admin can delete.
+- 3efc878: Signing in, commenting on a passage and reporting work in Safari 16. Comments didn't load there at all, and the sign-in and report dialogs could fail to open. Cards, the toolbar and the comment form look and behave the same as in newer browsers, from the keyboard too.
+
+  Plugin authors: `keepPopovers(opener)` from `@svartz/auth/browser` remembers the popovers a control sits in before a modal dialog hides them, and returns a function that opens them again. An open comment card, toolbar or form now has `data-open`; style that instead of `:popover-open`, which makes Safari 16 drop the rule.
+
+### Patch Changes
+
+- Updated dependencies [8b8c070]
+- Updated dependencies [4c07d2f]
+- Updated dependencies [a4280f5]
+- Updated dependencies [2cb56ca]
+- Updated dependencies [6a98d3d]
+- Updated dependencies [5b9f083]
+- Updated dependencies [1a10fbb]
+- Updated dependencies [d6b25ba]
+- Updated dependencies [7621cb5]
+- Updated dependencies [00524b9]
+- Updated dependencies [62a4843]
+- Updated dependencies [4986b9c]
+  - @svartz/core@2.8.0
+
 ## 2.7.0
 
 ### Patch Changes

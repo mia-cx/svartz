@@ -1,5 +1,34 @@
 # @svartz/plugin-annotations
 
+## 2.8.0
+
+### Minor Changes
+
+- 3a95a0a: The Reports panel covers three more cases. A moderator can unhide a comment they or someone else hid, from its report, open or closed. A report about a submission's merge commit offers to suspend whoever sent the submission. **Close submission** goes once the pull request is closed or retargeted to another branch, and one retargeted after the panel was shown comes back to the panel with a message instead of an error.
+
+### Patch Changes
+
+- 3efc878: Signing in, commenting on a passage and reporting work in Safari 16. Comments didn't load there at all, and the sign-in and report dialogs could fail to open. Cards, the toolbar and the comment form look and behave the same as in newer browsers, from the keyboard too.
+
+  Plugin authors: `keepPopovers(opener)` from `@svartz/auth/browser` remembers the popovers a control sits in before a modal dialog hides them, and returns a function that opens them again. An open comment card, toolbar or form now has `data-open`; style that instead of `:popover-open`, which makes Safari 16 drop the rule.
+
+- Updated dependencies [493573f]
+- Updated dependencies [8b8c070]
+- Updated dependencies [4c07d2f]
+- Updated dependencies [a4280f5]
+- Updated dependencies [2cb56ca]
+- Updated dependencies [6a98d3d]
+- Updated dependencies [5b9f083]
+- Updated dependencies [1a10fbb]
+- Updated dependencies [3efc878]
+- Updated dependencies [d6b25ba]
+- Updated dependencies [7621cb5]
+- Updated dependencies [00524b9]
+- Updated dependencies [62a4843]
+- Updated dependencies [4986b9c]
+  - @svartz/auth@2.8.0
+  - @svartz/core@2.8.0
+
 ## 2.7.0
 
 ### Patch Changes

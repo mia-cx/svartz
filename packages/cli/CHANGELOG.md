@@ -1,5 +1,56 @@
 # svartz
 
+## 2.8.0
+
+### Minor Changes
+
+- 85d17d0: `svartz import <wiki> --files site` brings the files that articles show or link to into the site's own storage, so pages and their older versions keep their pictures when the wiki closes. It finds the storage in the site's config, says how many files there are, how large and which don't fit before it uploads any, and goes on after an interruption. A File credits note names who uploaded each one. `--files local` tries it with the storage `svartz dev` uses.
+- 370feae: `svartz import` can turn a wiki's infoboxes into page type fields. The mapping file ties a template to a page type and each parameter to a field, with the kind it's read as: dates become ISO dates, numbers lose their separators, and names of articles become links. This holds for every edit in the history. What a field can't hold stays in the article, and the report lists it.
+- 9040320: `svartz import <wiki>` turns a MediaWiki wiki, such as one on Miraheze or wiki.gg, into a vault. Articles arrive as Markdown with their links, footnotes, tables, galleries and infoboxes, redirects become aliases, and categories become tags. Every edit becomes a git commit by its author, people who edited without an account stay anonymous, and importing again adds only what's new. It shows the wiki's licence before it writes anything, and a mapping file can leave articles and files out. The importer is a package of its own, `@svartz/import-mediawiki`, which the project installs first.
+- 2b5c31a: A mistake in one page no longer keeps the whole site from being published. These give a warning in the build log:
+  - a dead link or an address that isn't one, which leads to the site's "not found" page
+  - `image`, `cover` or `socialImage` naming a missing file; the page gets the generated preview or the site's image
+  - a `slug` that can't be used, or that another page has; the page keeps the address of its file name
+  - page types that extend each other in a circle
+
+  If you relied on the build to fail on dead links, check its log for "which this site doesn't have".
+
+  What decides who may read a page still fails the build: properties that can't be read, and a `password_group` or `hide_locked` that makes no sense. The on-site editor now refuses to save those, and says what to change.
+
+  Fixes: `password_group` works on `.md` pages, where only `.svx` pages could be protected, and a title with control characters gets its preview image.
+
+- ccd6cec: Three more mistakes in one page no longer keep the site from being published. Each gives a warning that names the page:
+  - a `theme:` the site doesn't have; the page uses the next folder's theme, or the site's own
+  - a page that two renderers claim, or whose metadata one rejects, such as an API page with a broken schema; it shows as a plain note
+  - an address that can't be read, such as `/50%/` or `/\`; the link leads to the site's "not found" page
+
+  If you relied on the build to fail on broken API or tool metadata, check its log for "rejected its metadata".
+
+  A tag that an address can't hold works now: `100%` has its page at `/tags/100-percent/`, and `c#` at `/tags/c-sharp/`. The page still shows the tag as you wrote it.
+
+  `ThemeSelectionError` from `@svartz/theme-minimal/runtime` is deprecated, since nothing throws it any more.
+
+### Patch Changes
+
+- 8b8c070: Svartz asks for newer releases of the packages it builds on, which close their published security advisories: `effect`, `hast-util-from-html`, `js-yaml`, `minimatch`, `moment`, `semver` and `sharp`. Update Svartz and reinstall to get them. Nothing about your site changes.
+- b09c085: Vaults with non-ASCII titles and bare URLs in Chinese or Japanese prose now build. An alias of a page such as `常青笔记` redirects to its encoded URL instead of failing the build. A bare URL followed by full-width punctuation, as in `http://localhost:9090，然后`, links to the URL alone.
+- 4955ebd: Notes can show uploaded files as `media:<hash>.<ext>`, ahead of `@svartz/plugin-media`, which stores them in R2 and ships in a later release. The Split preview, Live Preview and Rich text show uploads as the site does: images in the space they take, videos in a player, PDFs as downloads. `@svartz/plugins/media` reads references for themes and plugins, and `assetHref` resolves them, so theme-wiki's infobox images and page types' `media` fields take uploads too. A vault with a `mountPath` no longer fails to build when a page links to a plugin's URL.
+- Updated dependencies [8b8c070]
+- Updated dependencies [95b8990]
+- Updated dependencies [eee55fc]
+- Updated dependencies [b09c085]
+- Updated dependencies [2b5c31a]
+- Updated dependencies [2cb56ca]
+- Updated dependencies [5b9f083]
+- Updated dependencies [1a10fbb]
+- Updated dependencies [4955ebd]
+- Updated dependencies [2cba00c]
+- Updated dependencies [7621cb5]
+- Updated dependencies [00524b9]
+  - @svartz/config@2.8.0
+  - @svartz/vite@2.8.0
+  - @svartz/ui@2.8.0
+
 ## 2.7.0
 
 ### Minor Changes

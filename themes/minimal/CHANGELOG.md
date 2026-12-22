@@ -1,5 +1,90 @@
 # @svartz/theme-minimal
 
+## 2.8.0
+
+### Minor Changes
+
+- 2cb56ca: The on-site editor shows a page's type as a form. New page offers the wiki's page types, and each field gets an input that fits it: a date, a list of options, a colour, a search over the site's pages, or entries that people add and remove. Mistakes show at their field before saving. A save rewrites only the lines someone changed, so comments, quotes and order stay as they were. On a site with page types, the editor opens in Rich text until the reader picks another mode.
+
+  A plugin's field kind can bring an `input` component for the form, which readers never download.
+
+  Theme authors: an extension's `pageForms` gives the editor the fields of the theme's page types.
+
+- 5b9f083: Plugins can add field kinds to the wiki's page types. A plugin's `fieldKinds` names a file that reads the value and a Svelte component that shows it, and both can live in the site's own repository. Two plugins that register one kind, or one that takes a built-in kind's name, fail the build by name.
+
+  A build that fails in a plugin now prints each plugin's error, not only the stage it failed in. A build also fails when browser code imports a plugin's server module.
+
+- ccd6cec: Three more mistakes in one page no longer keep the site from being published. Each gives a warning that names the page:
+  - a `theme:` the site doesn't have; the page uses the next folder's theme, or the site's own
+  - a page that two renderers claim, or whose metadata one rejects, such as an API page with a broken schema; it shows as a plain note
+  - an address that can't be read, such as `/50%/` or `/\`; the link leads to the site's "not found" page
+
+  If you relied on the build to fail on broken API or tool metadata, check its log for "rejected its metadata".
+
+  A tag that an address can't hold works now: `100%` has its page at `/tags/100-percent/`, and `c#` at `/tags/c-sharp/`. The page still shows the tag as you wrote it.
+
+  `ThemeSelectionError` from `@svartz/theme-minimal/runtime` is deprecated, since nothing throws it any more.
+
+- 7621cb5: Wiki pages carry notices. `notices: [stub]` in a page's frontmatter shows a compact banner above the article, and `> [!stub]` flags one section. Stub, outdated, disputed, needs sources and ongoing work without setup, and a note in the vault's `notices/` folder replaces one or adds another. Each notice has a page that lists what carries it, and the moderation plugin's new Page notices panel links them from the dashboard.
+
+  A hidden password-protected note always keeps its address: no list, alias, version or other vault's redirect takes it, and the sitemap no longer names it. In the editor's Split preview, clicking a linked image in a gallery opens only the lightbox.
+
+  Theme authors: an extension's `routes` add pages at addresses of the theme's own, and `getContentPage()` from `@svartz/ui` gives a content component the site and the title of the page it's on. A plugin's browser script names that page with `render(html, { title })`.
+
+- 00524b9: Wikis get page types. A note in `types/` defines a type's fields, and a page that sets `type:` gets its infobox from them, with links that count as backlinks, choices as badges and colours as swatches. A type's own page lists its fields. Mistakes print build warnings and never fail the build. Nested `infobox:` blocks still work.
+
+  Attachments with `#`, spaces or other special characters in their names load in infoboxes and blog covers. Dates in a protected note's frontmatter are still dates after it's unlocked. API docs' browser snippets work in Safari 16 and Chrome before 120.
+
+  Theme authors: a page renderer's `detect` receives the site's entries, metadata keys and theme settings as a third argument.
+
+### Patch Changes
+
+- 1918a88: A date the calendar doesn't have, such as `2026-02-30`, no longer turns into another day. It stays as written, a note's own dates fall back to git or the file, and the build names the note and the field.
+
+  The table of contents shows the words of a heading with a link, highlight or picture, where it showed HTML or a file name, and its entries lead to the heading. In `.svx` notes, a web address in Chinese or Japanese text ends at the punctuation after it, as in other notes.
+
+  The phone menu moves focus to its first control in Safari 16 too.
+
+- eee55fc: Lists on wiki pages drop fewer pages and say more about mistakes. A filter works when another page type uses the same field name for links, and sorting uses the words a plugin gives its field. The build warns about a blank `where`, a list from a page type that doesn't exist, and a notice's list that hides a category.
+
+  A notice on a section keeps the title of the note that defines it, and one that holds only an image stays as written. The line number in a frontmatter error is right after blank lines and Templater tags.
+
+  Nothing links to a category or feed whose address a hidden password-protected note has. In a vault mounted inside another one, an alias works even where the outer vault has a note at that address.
+
+  Theme authors: the new `tagPageHref` gives `undefined` for a tag without a page, and `listingHref` does the same for a feed or other listing, so leave the link out. `tagHrefFor` still gives every tag an address, and is deprecated. Callout components get `untitled` and `bodiless`, which say whether the author wrote a title and a body.
+
+- 84bff16: On a phone, picking a heading under Contents closes the menu and goes on from that heading, and so does going back to another heading of the page. The menu used to stay open over it.
+- 1a10fbb: **Check your private pages.** Until now only a plain `private: true` kept a page out. Pages with `private: yes`, `private: "true"`, `on`, `1` or a property name written another way, such as `Private: true`, were public. So were drafts marked like that, and pages with `publish: false`, which Svartz didn't read. If a page of yours says any of these, people may have seen it, and search engines may still hold a copy.
+
+  From this release those pages stay out. Only `false`, `no`, `off`, `0` and a blank value leave a page public. Anything else that isn't a clear yes keeps it out too, with a warning that names the page and the value. The same goes for `hidden`, `encrypted` and `hide_locked`, and page history and the on-site editor's server judge a page the same way.
+  - `publish: false` keeps a page out, as in Obsidian Publish.
+  - `published_at` publishes a draft only for a yes or a date it can be sure of. That is `2026-04-01`, `1 April 2026`, `1 Apr 2026`, `April 1, 2026` and `Apr 1, 2026`, each with or without a time, or a date in the vault's `dateFormat`. `published_at: no`, or any other text, used to publish it. A date such as `02/03/26` no longer does, since nobody can tell which day it is.
+  - `Password-Group` or `passwordGroup` protects a page like `password_group`.
+
+  Some pages may leave your site with this release. The build log names each one whose value is unclear.
+
+  For plugin and theme authors: `pageAccess` from `@svartz/core` reads all of this from a page's properties. Use it instead of comparing `private` or `draft` with `true`.
+
+- Updated dependencies [8b8c070]
+- Updated dependencies [95b8990]
+- Updated dependencies [4c07d2f]
+- Updated dependencies [a4280f5]
+- Updated dependencies [eee55fc]
+- Updated dependencies [b09c085]
+- Updated dependencies [2cb56ca]
+- Updated dependencies [6a98d3d]
+- Updated dependencies [5b9f083]
+- Updated dependencies [1a10fbb]
+- Updated dependencies [d6b25ba]
+- Updated dependencies [4955ebd]
+- Updated dependencies [2cba00c]
+- Updated dependencies [7621cb5]
+- Updated dependencies [00524b9]
+- Updated dependencies [62a4843]
+- Updated dependencies [4986b9c]
+  - @svartz/core@2.8.0
+  - @svartz/ui@2.8.0
+
 ## 2.7.0
 
 ### Minor Changes
