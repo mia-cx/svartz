@@ -1,0 +1,308 @@
+/** Files that come over with the articles, into a storage that keeps them in memory. */
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { importWiki, type FileStorage, type ImportOffer, type ImportOptions } from "../src/index";
+import { redirectTo, smallWiki, uploadPath, type Edit, type SmallWiki, type Upload } from "./wiki";
+
+const exec = promisify(execFile);
+const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+const bytes = (text: string) => new TextEncoder().encode(text);
+const day = (n: number) => `2026-03-${String(n).padStart(2, "0")}T10:00:00Z`;
+const edit = (id: number, title: string, n: number, html: string, more: Partial<Edit> = {}): Edit => ({ id, title, at: day(n), html, ...more });
+const upload = (n: number, content: string, more: Partial<Upload> = {}): Upload => ({ at: day(n), bytes: bytes(content), ...more });
+/** What a note writes for a file with these contents. Every image in the storage is 800 by 600. */
+const media = (content: string, extension = "png") => `media:${sha256(bytes(content))}.${extension}${extension === "png" ? "#800x600" : ""}`;
+
+/** A file as Parsoid renders it, `width` pixels wide in place of its own 800. */
+const shown = (name: string, width = 250) => {
+  const title = name.replaceAll(" ", "_");
+  return `<img resource="./File:${title}" src="//small.example/images/thumb/${uploadPath(name)}/${width}px-${title}" width="${width}" data-file-width="800">`;
+};
+const figure = (name: string) => `<figure typeof="mw:File/Thumb"><a href="./File:${name.replaceAll(" ", "_")}" class="mw-file-description">${shown(name)}</a><figcaption>Shown</figcaption></figure>`;
+
+/** The site's storage. `fails` says at which upload it stops answering. */
+function storage({ limits = { image: 10, video: 50, file: 20 }, fails = Infinity, has = new Map<string, Uint8Array>() } = {}) {
+  const sent: string[] = [];
+  const site: FileStorage = {
+    limits,
+    settled: async (names) => new Set(names.filter((name) => has.has(name))),
+    store: async ({ hash, bytes: content }) => {
+      if (sent.length >= fails) throw new Error("no connection");
+      const text = new TextDecoder().decode(content);
+      sent.push(text);
+      if (text.startsWith("bad")) return { refused: "Upload a PNG." };
+      const extension = text.startsWith("%PDF") ? "pdf" : "png";
+      has.set(`${hash}.${extension}`, content);
+      return { reference: `media:${hash}.${extension}${extension === "png" ? "#800x600" : ""}` };
+    },
+  };
+  return { site, sent, has };
+}
+
+async function setUp(wiki: SmallWiki, mapping?: string) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "svartz-files-"));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const git = async (...args: string[]) =>
+    (await exec("git", ["-C", root, "-c", "user.name=Local", "-c", "user.email=local@example.com", ...args], { maxBuffer: 1e8 })).stdout.trimEnd();
+  await git("init", "-q", "-b", "main");
+  const running = await smallWiki(wiki);
+  const vault = path.join(root, "vault");
+  const outside = `${root}.yaml`;
+  if (mapping !== undefined) {
+    await writeFile(outside, mapping);
+    onTestFinished(() => rm(outside, { force: true }));
+  }
+  return {
+    git, vault, address: running.address,
+    /** The files asked of the wiki, by name. */
+    downloads: () => running.requests.filter(({ path: asked }) => asked.startsWith("/images/")).map(({ path: asked }) => asked.split("/").at(-1)!.replaceAll("_", " ")),
+    note: (name: string) => readFile(path.join(vault, `${name}.md`), "utf8"),
+    /** A note as each commit left it, oldest first. */
+    versions: async (name: string) => {
+      const commits = (await git("log", "--reverse", "--format=%H", "--", `vault/${name}.md`)).split("\n");
+      return Promise.all(commits.map((commit) => git("show", `${commit}:vault/${name}.md`)));
+    },
+    /** Everything git holds, in commits no branch leads to as well. */
+    everything: () => git("log", "--all", "--format=%an %ae %B", "-p"),
+    run: (options: Partial<ImportOptions>) => importWiki({
+      address: running.address, vault, history: true, accept: async () => true, ...(mapping !== undefined && { mapping: outside }), ...options,
+    }),
+  };
+}
+
+it("brings every file an article ever showed or linked to, once and in full, and leaves no address of one on the wiki", async () => {
+  const names = ["Old.png", "Figure.png", "Icon.png", "Gallery.png", "Table.png", "Linked.png", "Paged.png", "Report.pdf", "Plain.png"];
+  const site = storage();
+  const last = edit(2, "Lyon", 4, figure("Figure.png"));
+  const { run, note, versions, everything, downloads, address } = await setUp({
+    uploads: Object.fromEntries(names.map((name) => [name, [upload(1, `${name.endsWith("pdf") ? "%PDF" : ""}${name}`, name.endsWith("pdf") ? { type: "application/pdf" } : {})]])),
+    edits: [
+      edit(1, "Paris", 2, figure("Old.png")),
+      edit(1, "Paris", 3, [
+        figure("Figure.png"), `<p>An ${shown("Icon.png", 20)} icon, <a rel="mw:MediaLink" resource="./Media:Linked.png" href="//small.example/images/${uploadPath("Linked.png")}">full size</a>, <a rel="mw:WikiLink" href="./File:Paged.png">its page</a></p>`,
+        `<ul class="gallery"><li class="gallerybox">${shown("Gallery.png", 120)}<div class="gallerytext">One</div></li></ul>`,
+        `<table><tbody><tr><td colspan="2">${shown("Table.png", 60)} <a href="./File:Figure.png">again</a></td></tr></tbody></table>`,
+        `<p>${shown("Report.pdf", 120)}</p>`,
+      ].join("")),
+      last,
+    ],
+  });
+  last.html += `<p><a rel="mw:ExtLink" href="${address}/images/${uploadPath("Plain.png")}">by address</a>, <a rel="mw:ExtLink" href="https://other.example/images/${uploadPath("Plain.png")}">another wiki's</a></p>`;
+  const result = await run({ files: site.site });
+
+  expect((await versions("Paris"))[0]).toContain(`![](${media("Old.png")})`);
+  const paris = await note("Paris");
+  expect(paris).toContain(`![](${media("Figure.png")})`);
+  // The size in a reference is the one it's shown at.
+  expect(paris).toContain(`An ![](${media("Icon.png").replace("800x600", "20x15")}) icon, [full size](${media("Linked.png")}), [its page](${media("Paged.png")})`);
+  expect(paris).toContain(`> ![One](${media("Gallery.png")})`);
+  expect(paris).toContain(`<img src="${media("Table.png")}" width="60"> <a href="${media("Figure.png")}">again</a>`);
+  expect(paris).toContain(`![Report.pdf](${media("%PDFReport.pdf", "pdf")})`);
+  expect(await note("Lyon")).toContain(media("Figure.png"));
+  expect(await note("Lyon")).toContain(`[by address](${media("Plain.png")}), [another wiki's](https://other.example/images/${uploadPath("Plain.png")})`);
+  expect(await everything()).not.toMatch(/(?:small\.example|127\.0\.0\.1:\d+)\/images/);
+  expect([downloads().sort(), result!.files]).toEqual([[...names].sort(), { brought: names.length, bytes: expect.any(Number), staying: 0 }]);
+});
+
+it("says how many files there are, how large, and which don't fit, before it uploads or writes any", async () => {
+  const site = storage({ limits: { image: 1 } });
+  let offer: ImportOffer | undefined;
+  const { run, downloads, git } = await setUp({
+    uploads: {
+      "A.png": [upload(1, "a", { size: 300 })], "B.png": [upload(1, "b", { size: 700 })], "Big.png": [upload(1, "c", { size: 5 * 1024 * 1024 })],
+      "Film.webm": [upload(1, "d", { type: "video/webm" })], "Song.ogg": [upload(1, "e", { type: "application/ogg" })],
+    },
+    edits: [edit(1, "Paris", 2, ["A.png", "Big.png", "Film.webm", "Song.ogg", "Gone.png"].map(figure).join("")), edit(1, "Paris", 3, figure("B.png"))],
+  });
+  expect(await run({ files: site.site, accept: async (offered) => { offer = offered; return false; } })).toBeUndefined();
+
+  expect(offer).toMatchObject({ edits: 2, files: { count: 2, bytes: 1000 } });
+  expect(offer!.files!.staying).toEqual([
+    { name: "Big.png", reason: "it's 5.0 MB, and the site takes images of up to 1 MB" },
+    { name: "Film.webm", reason: "the site doesn't take videos" },
+    { name: "Gone.png", reason: "the wiki doesn't have it" },
+    { name: "Song.ogg", reason: "the site doesn't store application/ogg" },
+  ]);
+  expect([site.sent, downloads(), await git("for-each-ref")]).toEqual([[], [], ""]);
+});
+
+it("keeps the wiki's address for a file that can't come over, and reports each with its articles", async () => {
+  const site = storage();
+  const uploads = { "Bad.png": [upload(1, "bad")], "Song.ogg": [upload(1, "e", { type: "application/ogg" })], "Lost.png": [upload(1, "x")] };
+  const wiki = { uploads, edits: [edit(1, "Paris", 2, Object.keys(uploads).map(figure).join(""))], intercept: ({ path: asked }: { path: string }) => (asked.endsWith("Lost.png") ? { status: 404, body: "" } : undefined) };
+  const withFiles = await setUp(wiki), without = await setUp(wiki);
+  const result = await withFiles.run({ files: site.site });
+  await without.run({});
+
+  expect(await withFiles.note("Paris")).toBe(await without.note("Paris"));
+  expect(result!.files).toMatchObject({ brought: 0, staying: 3 });
+  const report = await readFile(result!.report, "utf8");
+  expect(report).toMatch(/## Files still on the wiki\n\n.+\n\n- Bad\.png: Upload a PNG\., in \[\[Paris\]\]\n- Song\.ogg: the site doesn't store application\/ogg, in \[\[Paris\]\]\n- Lost\.png: the wiki didn't deliver it, in \[\[Paris\]\]\n/);
+});
+
+describe("a file with several versions", () => {
+  const versions = [upload(3, "first"), upload(6, "second", { user: "Linus", summary: "Sharper" })];
+
+  it("shows in each edit as it was that day, and changes on the day its new version came, by its uploader", async () => {
+    const { run, versions: noteVersions, git } = await setUp({
+      uploads: { "Map.png": versions },
+      // The first edit names the file before it was uploaded, as people often do.
+      edits: [edit(1, "Paris", 2, figure("Map.png")), edit(1, "Paris", 4, `<p>More</p>${figure("Map.png")}`), edit(2, "Lyon", 7, figure("Map.png")), edit(1, "Paris", 8, `<p>Last</p>${figure("Map.png")}`)],
+    });
+    await run({ files: storage().site });
+
+    const shows = (await noteVersions("Paris")).map((text) => (text.includes(media("first")) ? "first" : text.includes(media("second")) ? "second" : "none"));
+    expect(shows).toEqual(["first", "first", "second", "second"]);
+    expect(await git("log", "--reverse", "--format=%an %ad %s", "--date=short", "--", "vault/Paris.md")).toBe(
+      ["Ada 2026-03-02 Create Paris", "Ada 2026-03-04 Edit Paris", "Linus 2026-03-06 Sharper", "Ada 2026-03-08 Edit Paris"].join("\n"));
+  });
+
+  it("changes in a later import when only the file did, and in no note that changed here", async () => {
+    const uploads = { "Map.png": [versions[0]!] };
+    const site = storage();
+    const { run, note, git, downloads } = await setUp({ uploads, edits: [edit(1, "Paris", 4, figure("Map.png")), edit(2, "Lyon", 4, figure("Map.png"))] });
+    await run({ files: site.site });
+    await writeFile(path.join(await git("rev-parse", "--show-toplevel"), "vault/Lyon.md"), `${await note("Lyon")}Ours\n`);
+    await git("commit", "-qam", "Ours");
+    const lyon = await note("Lyon");
+
+    uploads["Map.png"].push(versions[1]!);
+    expect((await run({ files: site.site }))!.files).toMatchObject({ brought: 1 });
+    expect(await note("Paris")).toContain(media("second"));
+    expect(await note("Lyon")).toBe(lyon);
+    expect(await git("log", "-1", "--format=%an %s", "--", "vault/Paris.md")).toBe("Linus Sharper");
+    expect(downloads()).toEqual(["Map.png", "Map.png"]);
+
+    const head = await git("rev-parse", "HEAD");
+    expect((await run({ files: site.site }))!.files).toMatchObject({ brought: 0 });
+    expect(await git("rev-parse", "HEAD")).toBe(head);
+  });
+});
+
+describe("importing again", () => {
+  it("uploads only what's new, and again what the storage lost", async () => {
+    const edits = [edit(1, "Paris", 2, figure("A.png"))];
+    const site = storage();
+    const { run, git } = await setUp({ uploads: { "A.png": [upload(1, "a")], "B.png": [upload(1, "b")] }, edits });
+    await run({ files: site.site });
+    edits.push(edit(1, "Paris", 3, `${figure("A.png")}${figure("B.png")}`));
+    await run({ files: site.site });
+    expect(site.sent).toEqual(["a", "b"]);
+
+    // Such as after trying it out with local storage.
+    const other = storage();
+    const head = await git("rev-parse", "HEAD");
+    let offer: ImportOffer | undefined;
+    await run({ files: other.site, accept: async (offered) => { offer = offered; return true; } });
+    expect([offer!.files, other.sent.sort(), await git("rev-parse", "HEAD")]).toEqual([{ count: 2, bytes: 2, staying: [] }, ["a", "b"], head]);
+  });
+
+  it("goes on where the storage stopped answering, with no commit that names a file it lacks", async () => {
+    const names = ["A.png", "B.png", "C.png", "D.png"];
+    const { run, everything, note, git } = await setUp({
+      uploads: Object.fromEntries(names.map((name) => [name, [upload(1, name)]])), edits: names.map((name, index) => edit(1, "Paris", index + 2, figure(name))),
+    });
+    const has = new Map<string, Uint8Array>();
+    const broken = storage({ fails: 2, has }), working = storage({ has });
+    await expect(run({ files: broken.site })).rejects.toThrow(/storage didn't take C\.png: no connection/);
+    for (const [, name] of (await everything()).matchAll(/media:([0-9a-f]{64}\.png)/g)) expect(has.has(name!)).toBe(true);
+
+    expect(await git("for-each-ref", "refs/heads")).toBe("");
+    await run({ files: working.site });
+    expect([broken.sent, working.sent]).toEqual([["A.png", "B.png"], ["C.png", "D.png"]]);
+    expect(await note("Paris")).toContain(media("D.png"));
+    // Those that came over before the interruption are credited too.
+    for (const name of names) expect(await note("File credits")).toContain(`[${name}]`);
+  });
+});
+
+it("keeps a held file on the wiki under every name, and its bytes under any other", async () => {
+  const proof = "%PDF the proof";
+  const pdf = { type: "application/pdf" };
+  const site = storage();
+  const { run, everything, downloads, note } = await setUp({
+    uploads: {
+      "Proof.pdf": [upload(1, "%PDF an earlier proof", pdf), upload(2, proof, pdf)], "Harmless.pdf": [upload(1, proof, pdf)], "Secret case map.png": [upload(1, "map")],
+      "Was proof.png": [upload(1, "%PDF an earlier proof"), upload(2, "fine")], "Fine.png": [upload(1, "ok")],
+    },
+    redirects: { "File:Old proof.pdf": "File:Proof.pdf", "File:Other name.pdf": "File:Harmless.pdf" },
+    edits: [
+      edit(9, "Secret case", 1, figure("Proof.pdf")),
+      edit(1, "Paris", 1, ["Proof.pdf", "Old proof.pdf", "Harmless.pdf", "Other name.pdf", "Secret case map.png", "Was proof.png", "Fine.png"].map(figure).join("")),
+    ],
+  }, "hold: [Secret case, File:Proof.pdf]\n");
+  let offer: ImportOffer | undefined;
+  const result = await run({ files: site.site, accept: async (offered) => { offer = offered; return true; } });
+
+  expect([site.sent.sort(), downloads().sort()]).toEqual([["fine", "ok"], ["Fine.png", "Was proof.png"]]);
+  const all = await everything();
+  for (const content of [proof, "%PDF an earlier proof", "map"]) expect(all).not.toContain(sha256(bytes(content)));
+  expect(all).not.toMatch(/(?:Old |Old_)?proof\.pdf|Harmless|Other.name/i);
+  expect(await note("File credits")).not.toMatch(/Secret|Harmless|\.pdf/);
+  expect(JSON.stringify(offer!.files!.staying)).not.toMatch(/\.pdf/);
+  expect(await readFile(result!.report, "utf8")).toMatch(/- File:Proof\.pdf, linked from \[\[Paris\]\]/);
+});
+
+it("credits each file's uploader with its page and licence, and nobody without an account by address", async () => {
+  const licence = { name: "CC BY 4.0", url: "https://creativecommons.org/licenses/by/4.0" };
+  const { run, note, everything } = await setUp({
+    uploads: {
+      "Map.png": [upload(1, "a", { licence }), upload(5, "b", { user: "Linus" })], "Photo 203.0.113.7.png": [upload(2, "c", { user: "203.0.113.7", anon: true, summary: "By 203.0.113.7" })],
+    },
+    edits: [edit(1, "Paris", 2, `${figure("Map.png")}${figure("Photo 203.0.113.7.png")}<p>Thanks 203.0.113.7</p>`)],
+  });
+  const result = await run({ files: storage().site });
+
+  const credits = await note("File credits");
+  expect(credits).toContain("\n- [Map.png](https://small.example/wiki/File:Map.png) by Grace, 2026-03-01, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0).\n");
+  expect(credits).toContain("\n- [Map.png](https://small.example/wiki/File:Map.png) by Linus, 2026-03-05. Shown in [[Paris]].\n");
+  expect(credits).toMatch(/\n- \[Photo Anonymous\.png\]\(\S+\) by Anonymous, 2026-03-02\. Shown in \[\[Paris\]\]\.\n/);
+  expect(await note("Source licence")).toContain("[[File credits]]");
+  expect(`${await everything()}${await readFile(result!.report, "utf8")}`).not.toContain("203.0.113.7");
+  expect(await note("Paris")).toContain(media("c"));
+});
+
+it("keeps credits as people corrected them, and adds only new ones", async () => {
+  const edits = [edit(1, "Paris", 2, figure("A.png"))];
+  const { run, note, git, vault } = await setUp({ uploads: { "A.png": [upload(1, "a")], "B.png": [upload(1, "b")] }, edits });
+  const { site } = storage();
+  await run({ files: site });
+  await writeFile(path.join(vault, "File credits.md"), (await note("File credits")).replace("by Grace", "by Ada, who drew it"));
+  await git("commit", "-qam", "Correct a credit");
+  edits.push(edit(1, "Paris", 3, `${figure("A.png")}${figure("B.png")}`));
+  await run({ files: site });
+  expect(await note("File credits")).toMatch(/\n- \[A\.png\]\(\S+\) by Ada, who drew it, .*\n- \[B\.png\]\(\S+\) by Grace, .*\n$/);
+});
+
+it("brings files with the current text alone too, each in its newest version", async () => {
+  const site = storage();
+  const { run, note } = await setUp({ uploads: { "Map.png": [upload(1, "first"), upload(9, "second")] }, edits: [edit(1, "Paris", 2, figure("Map.png"))] });
+  expect(await run({ files: site.site, history: false })).toMatchObject({ files: { brought: 1, staying: 0 } });
+  expect(site.sent).toEqual(["second"]);
+  expect(await note("Paris")).toContain(media("second"));
+  expect(await note("File credits")).toContain("Shown in [[Paris]]");
+});
+
+it("asks no machine on this network for a file, whatever the wiki says its address is", async () => {
+  const site = storage();
+  const { run, note } = await setUp({
+    uploads: { "A.png": [upload(1, "a", { url: "http://127.0.0.1:1/a.png" })], "B.png": [upload(1, "b", { url: "https://[::1]/b.png" })] }, edits: [edit(1, "Paris", 2, `${figure("A.png")}${figure("B.png")}`)],
+  });
+  expect(await run({ files: site.site })).toMatchObject({ files: { brought: 0, staying: 2 } });
+  expect(await note("Paris")).not.toContain("media:");
+});
+
+it("leaves a file out of the note that becomes a redirect, and credits it still", async () => {
+  const { run, note, git } = await setUp({
+    uploads: { "Map.png": [upload(1, "first"), upload(5, "second")] },
+    edits: [edit(1, "Paris", 2, figure("Map.png")), edit(1, "Paris", 3, redirectTo("Lyon")), edit(2, "Lyon", 2, "<p>Hi</p>")],
+  });
+  await run({ files: storage().site });
+  expect(await note("File credits")).toMatch(/\[Map\.png\]\(\S+\) by Grace, 2026-03-01\.\n$/);
+  expect(await git("log", "--format=%s")).not.toContain("Upload a new version");
+});

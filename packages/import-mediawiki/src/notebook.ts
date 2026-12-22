@@ -70,6 +70,14 @@ export class NoteBook {
     return [{ page: note.page.id, file: note.file, content: writeNote(content) }];
   }
 
+  /** Gives a note other words, whether or not this import knows its article. */
+  update(page: number, content: NoteContent): NoteChange[] {
+    const last = this.notes.get(page);
+    if (!last) return [];
+    this.notes.set(page, { ...last, content });
+    return [{ page, file: last.file, content: writeNote(content) }];
+  }
+
   remove(page: number): NoteChange[] {
     const last = this.notes.get(page);
     this.notes.delete(page);

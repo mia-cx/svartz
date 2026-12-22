@@ -6,6 +6,7 @@ import { ConversionFailed, type WikiRequestFailed } from "./errors";
 import { attribute, findElement, parseBody, relations } from "./html";
 import { linkChecker, type Held } from "./held";
 import { infoboxFiller } from "./infobox";
+import type { FilePlaces } from "./file-places";
 import type { Note, Plan } from "./plan";
 
 export interface ReaderContext {
@@ -15,6 +16,8 @@ export interface ReaderContext {
   readonly held: Held;
   /** Takes the addresses of people who edited without an account out of a text. */
   readonly clean: (text: string) => string;
+  /** Holds the places of files that may come over. */
+  readonly files?: FilePlaces;
 }
 
 /** What a revision left on its page. */
@@ -34,7 +37,7 @@ const titleOf = (href: string): string => {
 };
 
 /** Reads revisions of one wiki. What one infobox renders to is kept, since most edits leave it as it was. */
-export function revisionReader({ wiki, plan, hiddenCategories, held, clean }: ReaderContext) {
+export function revisionReader({ wiki, plan, hiddenCategories, held, clean, files }: ReaderContext) {
   const heldTitle = (title: string) => {
     const target = plan.find(title);
     return target.kind === "left-out" && target.held ? target.title : undefined;
@@ -49,7 +52,7 @@ export function revisionReader({ wiki, plan, hiddenCategories, held, clean }: Re
       if (redirect) return { redirectTo: titleOf(attribute(redirect, "href") ?? "") };
       const infoboxes = yield* fillInfoboxes(html, note.wikiTitle);
       const article = yield* Effect.try({
-        try: () => convertArticle({ html, infoboxHtml: infoboxes?.html }, { wiki, plan, note, hiddenCategories, checkLink, clean }),
+        try: () => convertArticle({ html, infoboxHtml: infoboxes?.html }, { wiki, plan, note, hiddenCategories, checkLink, clean, files }),
         catch: (cause) => new ConversionFailed({ message: `couldn't be converted (${String(cause)})` }),
       });
       const heldNames = new Set(infoboxes?.held);

@@ -37,4 +37,9 @@ export class RepositoryUnfit extends Data.TaggedError("RepositoryUnfit")<{
   readonly message: string;
 }> {}
 
-export type ImportError = WikiNotFound | WikiRequestFailed | MappingInvalid | VaultWriteFailed | RepositoryUnfit;
+/** The site's file storage didn't answer, or refused the importer altogether. */
+export class StorageFailed extends Data.TaggedError("StorageFailed")<{
+  readonly message: string;
+}> {}
+
+export type ImportError = StorageFailed | WikiNotFound | WikiRequestFailed | MappingInvalid | VaultWriteFailed | RepositoryUnfit;

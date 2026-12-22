@@ -7,13 +7,17 @@ import { isRevisionFailure, revisionReader } from "./articles";
 import { openWiki, readContents, readHistory, revisionAddress, type Licence } from "./client";
 import { linkCategories, type ConvertedArticle } from "./convert";
 import { withoutAddresses } from "./credit";
+import { writeFileCredits } from "./file-credits";
+import { planFiles, type FileJob, type FileMove, type FileOffer, type FileStorage } from "./file-moves";
+import { FilePlaces } from "./file-places";
+import { readHeldContent } from "./file-source";
 import { VaultWriteFailed, WikiRequestFailed, type ImportError } from "./errors";
 import { LastGate } from "./gate";
 import { linkChecker, recogniseHeld } from "./held";
 import { importHistory } from "./history";
 import { EMPTY_MAPPING, readMapping, resolveMapping } from "./mapping";
 import { findImported, isNoteFile, noteTitle, tagsOf, writeNote } from "./notes";
-import { LICENCE_NOTE, planVault, REPORT_NOTE, type Note, type Plan } from "./plan";
+import { FILE_NOTE, LICENCE_NOTE, planVault, REPORT_NOTE, type Note, type Plan } from "./plan";
 import { writeLicence, writeReport, type HistoryCounts, type ReportInput } from "./report";
 import { findRepository, isTracked, overlook, requireClean } from "./repository";
 
@@ -27,6 +31,8 @@ export interface ImportOffer {
   readonly skipped: number;
   /** How many edits come over with them, for an import with history. */
   readonly edits?: number;
+  /** What happens to the articles' files, for an import that brings them. */
+  readonly files?: FileOffer;
 }
 
 export interface ImportOptions {
@@ -43,10 +49,17 @@ export interface ImportOptions {
    * Without it only the current text comes over, as files.
    */
   readonly history?: boolean;
-  /** Shows the offer, licence included, and says whether to go ahead. Nothing is written before it answers. */
+  /**
+   * Where to upload the files that articles show or link to, in every edit that comes over. Notes then show the site's
+   * own copies. Without it they keep showing the files from the wiki.
+   */
+  readonly files?: FileStorage;
+  /** Shows the offer, licence included, and says whether to go ahead. Nothing is written or uploaded before it answers. */
   readonly accept: (offer: ImportOffer) => Promise<boolean>;
   /** Called before each article is read, or each edit of one. */
   readonly onArticle?: (title: string, index: number, total: number) => void;
+  /** Called before each file is uploaded. */
+  readonly onFile?: (name: string, index: number, total: number) => void;
 }
 
 export interface ImportResult {
@@ -69,6 +82,8 @@ export interface ImportResult {
   readonly failed: number;
   /** The edits that came over, for an import with history. */
   readonly edits?: HistoryCounts;
+  /** The files uploaded, how large they are together, and how many stayed on the wiki, for an import that brings files. */
+  readonly files?: { readonly brought: number; readonly bytes: number; readonly staying: number };
   /** The report's file. */
   readonly report: string;
 }
@@ -138,11 +153,19 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
     const contents = yield* readContents(wiki, only);
     const date = new Date().toISOString().slice(0, 10);
     const history = yield* readHistory(wiki, contents, only.length > 0);
-    const held = recogniseHeld(mapping.heldNames);
-    const withoutKnown = knownAddresses(history.addresses);
+    const heldContent = options.files && mapping.heldFiles.length > 0 ? yield* readHeldContent(wiki, mapping.heldFiles) : { sha1: new Set<string>(), names: [] };
+    const held = recogniseHeld([...mapping.heldNames, ...heldContent.names]);
+    const withoutEditors = knownAddresses(history.addresses);
+    let withoutUploaders = (text: string) => text;
+    const withoutKnown = (text: string) => withoutUploaders(withoutEditors(text));
     const clean = (text: string) => withoutAddresses(withoutKnown(text));
-    const accept = (plan: Plan, edits?: number) => Effect.promise(() => options.accept({
-      wiki: wiki.name, licence: wiki.licence, articles: plan.notes.length, held: plan.held.length, skipped: plan.skipped.length, edits,
+    const files: FileJob | undefined = options.files && {
+      wiki, storage: options.files, places: new FilePlaces(), held, heldContent, onFile: options.onFile,
+      clean: (text) => clean(held.withoutFiles(text)),
+      learnAddresses: (addresses) => { withoutUploaders = knownAddresses(addresses); },
+    };
+    const accept = (plan: Plan, edits?: number, offered?: FileOffer) => Effect.promise(() => options.accept({
+      wiki: wiki.name, licence: wiki.licence, articles: plan.notes.length, held: plan.held.length, skipped: plan.skipped.length, edits, files: offered,
     }));
 
     const finish = (outcome: Omit<ReportInput, "wiki" | "date"> & { readonly updated?: readonly Note[] }) =>
@@ -156,14 +179,15 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
         const result: ImportResult = {
           written: outcome.written.length, updated: outcome.updated?.length ?? 0, existing: outcome.existing.length,
           changedHere: outcome.changedHere?.length ?? 0, withheld: (outcome.changedHere ?? []).reduce((sum, { withheld }) => sum + withheld, 0), heldHere: outcome.heldHere?.length ?? 0, nameTaken: outcome.nameTaken.length, held: outcome.plan.held.length,
-          skipped: outcome.plan.skipped.length, failed: outcome.failed.length, edits: outcome.history, report: path.join(options.vault, report),
+          skipped: outcome.plan.skipped.length, failed: outcome.failed.length, edits: outcome.history,
+          files: outcome.files && { brought: outcome.files.brought, bytes: outcome.files.bytes, staying: outcome.files.staying.length }, report: path.join(options.vault, report),
         };
         return result;
       });
 
     if (target) {
       const outcome = yield* importHistory({
-        wiki, contents, mapping, history, held, clean, withoutKnown, repository: target, only, date, accept, onEdit: options.onArticle,
+        wiki, contents, mapping, history, held, clean, withoutKnown, repository: target, only, date, accept, files, onEdit: options.onArticle,
       });
       return outcome && (yield* finish({ ...outcome, history: outcome.counts }));
     }
@@ -171,12 +195,13 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
     const present = yield* readNotes(options.vault);
     const imported = findImported(wiki, present);
     const plan = planVault({ wiki, contents, mapping, imported, held, isPartial: only.length > 0, clean });
-    if (!(yield* accept(plan))) return undefined;
+    // Which files come over is only known once every article was read, so an import with files asks then.
+    if (!files && !(yield* accept(plan))) return undefined;
 
-    const read = revisionReader({ wiki, plan, held, clean, hiddenCategories: new Set(contents.hiddenCategories) });
+    const read = revisionReader({ wiki, plan, held, clean, files: files?.places, hiddenCategories: new Set(contents.hiddenCategories) });
     const checkLink = linkChecker({ wiki, held, find: plan.find });
     const gate = new LastGate({ withoutKnown, refuses: (url) => checkLink(url) !== undefined, files: present.map(([file]) => file) });
-    const converted: { note: Note; article: ConvertedArticle }[] = [];
+    const converted: { readonly note: Note; article: ConvertedArticle }[] = [];
     const existing: Note[] = [];
     const nameTaken: Note[] = [];
     const failed: { note: Note; reason: string }[] = [];
@@ -203,6 +228,13 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
       else if (article) converted.push({ note, article });
     }
 
+    let move: FileMove | undefined;
+    if (files) {
+      move = yield* planFiles(files, { texts: converted.map(({ note, article }) => ({ page: note.page.id, time: Infinity, text: article.markdown })), notes: [], recorded: [] });
+      if (!(yield* accept(plan, undefined, move.offer))) return undefined;
+      for (const each of converted) each.article = { ...each.article, markdown: yield* move.fill(each.article.markdown, each.note.page.id, Infinity) };
+    }
+
     /** A note's text, given the tags that have a page. */
     const textOf = ({ note, article }: (typeof converted)[number], tags: ReadonlySet<string>) => gate.content(writeNote({
       title: noteTitle(note), aliases: note.aliases, tags: article.tags, from: revisionAddress(wiki, note.page.id, note.page.revision),
@@ -225,9 +257,22 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
       yield* Effect.tryPromise({ try: () => writeFile(file, textOf(each, tagsWith(arrived))), catch: failedWrite(file) });
     }
 
-    if (!imported.own.has(LICENCE_NOTE)) yield* writeOwnNote(options.vault, LICENCE_NOTE, undefined, gate.content(writeLicence(wiki, date, false), `${LICENCE_NOTE}.md`));
+    if (!imported.own.has(LICENCE_NOTE)) yield* writeOwnNote(options.vault, LICENCE_NOTE, undefined, gate.content(writeLicence(wiki, date, false, move !== undefined), `${LICENCE_NOTE}.md`));
+    const placed = move?.placedSince([]) ?? [];
+    if (placed.length > 0) {
+      const own = imported.own.get(FILE_NOTE)?.[0];
+      const shownIn = (reference: string) => arrived.filter(({ article }) => article.markdown.includes(reference.replace(/#.*$/, ""))).map(({ note }) => note.path);
+      const credits = writeFileCredits(wiki, placed, shownIn, new Map(present).get(own ?? ""));
+      yield* writeOwnNote(options.vault, FILE_NOTE, own, gate.content(credits, own ?? `${FILE_NOTE}.md`));
+    }
     return yield* finish({
-      plan, existing, nameTaken, failed, written: arrived.map(({ note }) => note), caught: gate.caught,
+      plan, existing, nameTaken, failed,
+      files: move && {
+        brought: move.brought.count, bytes: move.brought.bytes,
+        staying: [...move.staying].map(([name, { reason, pages }]) =>
+          ({ name: clean(held.withoutFiles(name)), reason, notes: arrived.map(({ note }) => note).filter((note) => pages.has(note.page.id)) })),
+      },
+      written: arrived.map(({ note }) => note), caught: gate.caught,
       findings: converted.flatMap(({ note, article }) => article.findings.map((finding) => ({ note, finding }))),
     });
   });

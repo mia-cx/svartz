@@ -17,8 +17,10 @@ const DEFAULT_PAUSE_SECONDS = 5;
 /** A longer `Retry-After` fails the request instead of leaving the terminal silent. */
 const MAX_PAUSE_SECONDS = 120;
 const REQUEST_TIMEOUT = "60 seconds";
+/** A video takes longer than a page. */
+const FILE_TIMEOUT = "10 minutes";
 /** The most titles the API takes in one request from an anonymous client. */
-const TITLES_PER_REQUEST = 50;
+export const TITLES_PER_REQUEST = 50;
 
 /** The licence a wiki states for its text. Either field is empty when the wiki leaves it so. */
 export interface Licence {
@@ -148,6 +150,29 @@ interface ApiPage {
   pageprops?: { displaytitle?: string };
   redirects?: { title: string }[];
   revisions?: ApiRevision[];
+  imageinfo?: ApiFileVersion[];
+}
+
+/** One version of a file. */
+export interface ApiFileVersion {
+  timestamp: string;
+  user?: string;
+  userid?: number;
+  userhidden?: boolean;
+  anon?: boolean;
+  temp?: boolean;
+  comment?: string;
+  commenthidden?: boolean;
+  filehidden?: boolean;
+  filemissing?: boolean;
+  suppressed?: boolean;
+  url?: string;
+  descriptionurl?: string;
+  size?: number;
+  mime?: string;
+  sha1?: string;
+  /** What the file's page states about it, as HTML. An empty array when it states nothing. */
+  extmetadata?: Record<string, { value?: unknown }> | [];
 }
 
 interface ApiNamespace {
@@ -171,6 +196,7 @@ interface ApiAnswer {
     normalized?: { from: string; to: string }[];
     allrevisions?: { pageid: number; title: string; revisions: ApiRevision[] }[];
     allcategories?: { category: string; hidden?: boolean }[];
+    allimages?: { title: string }[];
   };
 }
 
@@ -198,16 +224,19 @@ interface Submission {
   readonly wikitext: string;
 }
 
-const fetchOnce = (url: string, submission?: Submission): Effect.Effect<{ text: string; url: string }, WikiRequestFailed> =>
+/** Reads an answer's body: as text, or a file's bytes. */
+type ReadBody<T> = (response: Response) => Promise<T>;
+
+const fetchOnce = <T>(url: string, read: ReadBody<T>, submission?: Submission): Effect.Effect<{ body: T; url: string }, WikiRequestFailed> =>
   Effect.gen(function* () {
-    const { response, text } = yield* Effect.tryPromise({
+    const { response, body } = yield* Effect.tryPromise({
       try: async (signal) => {
         const response = await fetch(url, {
           signal,
           headers: { "user-agent": USER_AGENT, ...(submission && { "content-type": "application/json" }) },
           ...(submission && { method: "POST", body: JSON.stringify(submission) }),
         });
-        return { response, text: await response.text() };
+        return { response, body: await read(response) };
       },
       catch: (cause) => {
         const reason = cause instanceof Error && cause.cause instanceof Error ? cause.cause.message : String(cause);
@@ -229,14 +258,14 @@ const fetchOnce = (url: string, submission?: Submission): Effect.Effect<{ text: 
     if (!response.ok) {
       return yield* new WikiRequestFailed({ url, status, message: `${url} answered HTTP ${status}.` });
     }
-    return { text, url: response.url || url };
+    return { body, url: response.url || url };
   });
 
 /** Waits as long as the wiki asks before trying again, and backs off by itself when it can't be reached. */
-const request = (url: string, submission?: Submission) => {
-  const attempt = fetchOnce(url, submission).pipe(
+const requestBody = <T>(url: string, read: ReadBody<T>, timeout: Duration.DurationInput, submission?: Submission) => {
+  const attempt = fetchOnce(url, read, submission).pipe(
     Effect.timeoutFail({
-      duration: REQUEST_TIMEOUT,
+      duration: timeout,
       onTimeout: () => new Unreachable({ url, message: `${new URL(url).host} took too long to answer.` }),
     }),
   );
@@ -256,6 +285,13 @@ const request = (url: string, submission?: Submission) => {
   );
 };
 
+const request = (url: string, submission?: Submission) =>
+  requestBody(url, (response) => response.text(), REQUEST_TIMEOUT, submission).pipe(Effect.map(({ body: text, url }) => ({ text, url })));
+
+/** A file's bytes. */
+export const readBytes = (url: string) =>
+  requestBody(url, async (response) => new Uint8Array(await response.arrayBuffer()), FILE_TIMEOUT).pipe(Effect.map(({ body }) => body));
+
 const callApi = (api: string, parameters: Record<string, string>): Effect.Effect<ApiAnswer, WikiRequestFailed> =>
   Effect.gen(function* () {
     const query = new URLSearchParams({ ...parameters, format: "json", formatversion: "2", maxlag: MAX_LAG });
@@ -270,7 +306,7 @@ const callApi = (api: string, parameters: Record<string, string>): Effect.Effect
   });
 
 /** Every part of a listing the API answers in pieces. */
-const callApiFully = (api: string, parameters: Record<string, string>) =>
+export const callApiFully = (api: string, parameters: Record<string, string>) =>
   Effect.gen(function* () {
     const answers: ApiAnswer[] = [];
     let next: Record<string, string> | undefined = {};
@@ -282,7 +318,7 @@ const callApiFully = (api: string, parameters: Record<string, string>) =>
     return answers;
   });
 
-const chunks = <T>(items: readonly T[], size: number): T[][] =>
+export const chunks = <T>(items: readonly T[], size: number): T[][] =>
   Array.from({ length: Math.ceil(items.length / size) }, (_, index) => items.slice(index * size, (index + 1) * size));
 
 const EDIT_URI = /<link\b(?=[^>]*\brel=["']EditURI["'])[^>]*\bhref=["']([^"']+)["']/i;
@@ -446,7 +482,7 @@ export const readHistory = (wiki: Wiki, contents: WikiContents, partial: boolean
     return history;
   });
 
-const FILE_NAMESPACE = 6;
+export const FILE_NAMESPACE = 6;
 
 /** The page a title from the mapping names. */
 export interface NamedPage {
