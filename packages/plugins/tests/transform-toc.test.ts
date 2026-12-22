@@ -33,6 +33,9 @@ it("lists headings by their plain text, under the ids the page gives them", asyn
         "## <b>Salt</b> &amp; `<rope>`",
         "## [[Dawn|the *raid*]]",
         "![[crest.svg]] Underlined\n===",
+        "![[crest.svg]] House Quill\n---",
+        // An embedded note is a block, so the page has no heading here.
+        "![[Dawn]] Campaign\n===",
         "![A crest](https://example.com/crest.svg) Underlined\n---",
         "## Dawn",
       ].join("\n\n")),
@@ -46,7 +49,7 @@ it("lists headings by their plain text, under the ids the page gives them", asyn
   const hub = ctx.files.find(({ path }) => path === "Hub.md")!;
   expect(hub.toc!.map(({ text }) => text)).toEqual([
     "Dawn", "Before the raid and Nowhere", "A link to code and bold", "Marked #tagged", "Dawn", "House Quill", "House Vessa",
-    "Use ![[note]]", "Use [[note|label]], not [[note]]", "Salt & <rope>", "[[Dawn|the raid]]", "Underlined", "Underlined", "Dawn",
+    "Use ![[note]]", "Use [[note|label]], not [[note]]", "Salt & <rope>", "[[Dawn|the raid]]", "Underlined", "House Quill", "Underlined", "Dawn",
   ]);
 
   const ids: unknown[] = [];
@@ -57,5 +60,6 @@ it("lists headings by their plain text, under the ids the page gives them", asyn
     if (element.properties.href === "../dawn/") links += 1;
   });
   expect(hub.toc!.map(({ slug }) => slug)).toEqual(ids);
-  expect(links).toBe(3);
+  // The three headings that link to Dawn, and the embedded note's link to its page.
+  expect(links).toBe(4);
 });
