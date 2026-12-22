@@ -48,8 +48,9 @@ export const isEmpty = (raw: unknown) =>
 /** Any frontmatter value as the plain text a reader can make sense of. */
 export function plainText(raw: unknown): string {
 	if (raw === undefined || raw === null) return '';
-	// YAML reads an unquoted 2026-08-01 as a date at midnight UTC.
-	if (raw instanceof Date) return Number.isNaN(raw.getTime()) ? '' : raw.toISOString().replace(/T00:00:00\.000Z$/, '');
+	if (raw instanceof Date) return Number.isNaN(raw.getTime()) ? '' : plainText(raw.toISOString());
+	// YAML reads an unquoted 2026-08-01 as a date at midnight UTC, and a protected page's payload holds that as a string.
+	if (typeof raw === 'string') return raw.replace(/^(\d{4}-\d{2}-\d{2})T00:00:00\.000Z$/, '$1');
 	if (Array.isArray(raw)) return raw.map(plainText).join(', ');
 	if (isRecord(raw)) return Object.entries(raw).map(([key, value]) => `${key}: ${plainText(value)}`).join(', ');
 	return String(raw);
@@ -79,7 +80,8 @@ const date: FieldKind<string> = {
 	name: 'date',
 	describe: () => 'A date, such as 2026-08-01',
 	parse(raw) {
-		const day = plainText(raw).slice(0, raw instanceof Date ? 10 : undefined);
+		// A date with a time, as YAML or a protected page's payload gives it, keeps its day.
+		const day = plainText(raw).replace(/T[\d:.]+Z$/, '');
 		const parsed = new Date(day);
 		// The round trip refuses days the calendar lacks, such as 2026-02-30.
 		const real = /^\d{4}-\d{2}-\d{2}$/.test(day) && !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(day);

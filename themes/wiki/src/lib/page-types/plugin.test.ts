@@ -16,7 +16,7 @@ const placeType = () =>
 	note('types/Place.md', 'defines: place\nfields:\n  ruler: { kind: link }\n  allies: { kind: links }\n  size: { kind: number }\n  flag: { kind: media }\n  image: { kind: media }');
 
 /** Builds the index of `files` and answers it with every warning printed. */
-async function build(files: ProcessedFile[], theme: Record<string, unknown> = {}) {
+async function build(files: ProcessedFile[], { theme = {}, frontmatter = {} }: { theme?: object; frontmatter?: object } = {}) {
 	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 	const ctx = {
 		config: {
@@ -34,7 +34,8 @@ async function build(files: ProcessedFile[], theme: Record<string, unknown> = {}
 				aliasesField: 'aliases',
 				createdAtField: 'created_at',
 				updatedAtField: 'updated_at',
-				publishedField: 'published_at'
+				publishedField: 'published_at',
+				...frontmatter
 			},
 			mountPath: '',
 			site: { title: 'Wiki' },
@@ -97,9 +98,27 @@ it('builds a typed page whose image is missing', async () => {
 	expect(index.entries.map(({ slug }) => slug)).toEqual(['places/vessa', 'types/place']);
 });
 
+it("fails on a missing preview image in a field the page's type doesn't define", async () => {
+	const page = note('places/Vessa.md', 'type: place\nimage: https://i.example/vessa.png\nsocialImage: missing.png');
+	await expect(build([placeType(), page])).rejects.toMatchObject({ errors: [{ message: expect.stringContaining('"missing.png"') }] });
+});
+
+it('finds a published file whose name is written percent-encoded', async () => {
+	const map: ProcessedFile = { path: 'assets/Map #2.png', slug: 'assets/map-2', extension: '.png', content: '' };
+	const page = note('places/Vessa.md', 'type: place\nflag: assets/Map%20%232.png', '![Map](/assets/Map%20%232.png)');
+	const { index, warnings } = await build([placeType(), page, map]);
+	expect([index.assets.map(({ path }) => path), warnings]).toEqual([['assets/Map #2.png'], []]);
+});
+
+it('leaves renamed metadata out of the warnings, and publishes its names for the theme', async () => {
+	const { index, warnings } = await build([placeType(), note('Vessa.md', 'type: place\nlabels: [city]')], { frontmatter: { tagsField: 'labels' } });
+	expect(warnings).toEqual([]);
+	expect(index.metadataFields).toContain('labels');
+});
+
 it('reads types from the folder `theme.typesFolder` names, and leaves `type` alone in a vault without any', async () => {
 	const pages = () => [note('kinds/Place.md', 'defines: place\nfields: { ruler: { kind: link } }'), note('Vessa.md', 'type: place\nruler: "[[Quill]]"'), note('Quill.md', 'title: Quill')];
-	expect((await build(pages(), { typesFolder: 'kinds' })).index.backlinks.quill).toEqual(['vessa']);
+	expect((await build(pages(), { theme: { typesFolder: 'kinds' } })).index.backlinks.quill).toEqual(['vessa']);
 	vi.restoreAllMocks();
 	const { index, warnings } = await build(pages());
 	expect([index.backlinks.quill, warnings]).toEqual([[], []]);

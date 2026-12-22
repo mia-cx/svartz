@@ -67,11 +67,13 @@ it("generates only public note previews and keeps explicit images", async () => 
   expect(ctx.index?.favicon?.svg).toBe("/blog/__svartz/favicon.svg");
 });
 
-it("fails on a missing image, except on a note whose image a plugin checks, which gets the generated preview", async () => {
+it("fails on a missing image, except in a field a plugin checks on that note, which gets the generated preview", async () => {
   const ctx = await context();
   ctx.files = ctx.files.filter(({ path }) => path !== "cover.png");
   await expect(async () => emitImages().emitArtifacts!.run(ctx)).rejects.toThrow('Social image "cover.png" in "custom.md"');
-  ctx.meta.set("svartz:checkedImages", new Set(["custom.md"]));
+  ctx.meta.set("svartz:checkedImages", new Map([["custom.md", new Set(["image"])]]));
+  await expect(async () => emitImages().emitArtifacts!.run(ctx)).rejects.toThrow('Social image "cover.png" in "custom.md"');
+  ctx.meta.set("svartz:checkedImages", new Map([["custom.md", new Set(["socialImage"])]]));
   await emitImages().emitArtifacts!.run(ctx);
   expect(ctx.index?.entries.find((entry) => entry.slug === "custom")?.socialImage).toBe("/blog/__svartz/social/custom.png");
 });

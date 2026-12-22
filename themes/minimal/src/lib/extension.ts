@@ -110,6 +110,8 @@ export interface PageRenderer<T = unknown> {
 export interface RendererSite {
 	/** Every published page. */
 	readonly entries: readonly IndexEntry[];
+	/** The frontmatter keys the vault's metadata is written in, renamed ones included. */
+	readonly metadataFields?: readonly string[];
 	/** The vault's `theme` settings. */
 	readonly themeConfig: Properties;
 }

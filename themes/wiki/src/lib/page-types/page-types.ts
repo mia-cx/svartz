@@ -42,6 +42,8 @@ export interface PageType {
 	readonly path: string;
 	/** In the order the infobox shows them. */
 	readonly fields: readonly FieldDefinition[];
+	/** Frontmatter that is page metadata in this vault, so never a field. */
+	readonly metadata: ReadonlySet<string>;
 }
 
 export type PageTypes = ReadonlyMap<string, PageType>;
@@ -104,16 +106,23 @@ function readField(name: string, raw: unknown, kinds: FieldKinds): { field: Fiel
 
 /**
  * The page types `pages` define, by name, and what is wrong with their definitions. A definition with a mistake still
- * defines its type, less the mistake, so one bad edit never takes a wiki's infoboxes down.
+ * defines its type, less the mistake, so one bad edit never takes a wiki's infoboxes down. A password-protected note
+ * defines nothing: public pages can't depend on what only some readers can open. `metadataFields` are the keys the
+ * vault's config gives its metadata, beyond the default names.
  */
 export function readPageTypes(
 	pages: readonly PageSource[],
-	{ folder = 'types', kinds = builtInKinds }: { readonly folder?: string; readonly kinds?: FieldKinds } = {}
+	{
+		folder = 'types',
+		kinds = builtInKinds,
+		metadataFields = []
+	}: { readonly folder?: string; readonly kinds?: FieldKinds; readonly metadataFields?: readonly string[] } = {}
 ): { types: PageTypes; problems: readonly Problem[] } {
+	const metadata = new Set([...RESERVED, ...metadataFields]);
 	const types = new Map<string, PageType>();
 	const problems: Problem[] = [];
 	const definitions = pages
-		.filter(({ path, properties }) => path.startsWith(`${folder}/`) && string(properties.defines))
+		.filter(({ path, properties }) => path.startsWith(`${folder}/`) && string(properties.defines) && properties.password_group === undefined)
 		.sort((left, right) => (left.path < right.path ? -1 : 1));
 	for (const { path, properties } of definitions) {
 		const name = string(properties.defines)!;
@@ -127,7 +136,7 @@ export function readPageTypes(
 		}
 		const fields: FieldDefinition[] = [];
 		for (const [fieldName, raw] of isRecord(properties.fields) ? Object.entries(properties.fields) : []) {
-			if (RESERVED.has(fieldName)) {
+			if (metadata.has(fieldName)) {
 				problems.push({ path, field: fieldName, message: 'is page metadata, so a page type cannot use the name' });
 				continue;
 			}
@@ -135,7 +144,7 @@ export function readPageTypes(
 			fields.push(field);
 			if (problem) problems.push({ path, field: fieldName, message: problem });
 		}
-		types.set(name, { name, label: string(properties.label) ?? string(properties.title) ?? labelFrom(name), path, fields });
+		types.set(name, { name, label: string(properties.label) ?? string(properties.title) ?? labelFrom(name), path, fields, metadata });
 	}
 	return { types, problems };
 }
@@ -159,7 +168,7 @@ export function readFields(type: PageType, properties: Properties): FieldValue[]
 		});
 	const names = new Set(type.fields.map(({ name }) => name));
 	const unknown = Object.entries(properties)
-		.filter(([name, raw]) => !names.has(name) && !RESERVED.has(name) && !SHARED.has(name) && !isEmpty(raw))
+		.filter(([name, raw]) => !names.has(name) && !type.metadata.has(name) && !SHARED.has(name) && !isEmpty(raw))
 		.map(([name, raw]): FieldValue => ({
 			name,
 			label: labelFrom(name),

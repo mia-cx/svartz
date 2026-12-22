@@ -85,7 +85,8 @@ The type's own page shows its body, as documentation for editors, above a table 
 - `options` colours are `blue`, `cyan`, `teal`, `green`, `amber`, `orange`, `red`, `violet` and `neutral`.
 - `link` and `links` fields count as links from the page: they join the graph and the other page's "What links here". They find a page by its file name or alias, as links in the body do.
 - A value its kind can't read, or a field the type doesn't have, shows as plain text, and the build prints a warning naming the page and the field. The build still succeeds.
-- A field can't use the name of page metadata, such as `title`, `tags`, `aliases`, `order`, `notices` or `type`. The build warns and skips it.
+- A field can't use the name of page metadata, such as `title`, `tags`, `aliases`, `order`, `notices` or `type`, or a name the vault's [[reference/configuration|frontmatter settings]] give it. The build warns and skips it.
+- A password-protected note can't define a type, since public pages depend on it.
 - A `media` value is a web address. An attachment's file name works in `image`, or wherever another part of the vault already publishes the file.
 
 Set `theme.typesFolder` to keep page types in another folder. The nested `infobox:` block above still suits a one-off page. A page with both uses its type and prints a warning.

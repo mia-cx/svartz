@@ -17,6 +17,7 @@ export interface VaultView {
   readonly folders: Index["folders"];
   readonly routes: RouteIndex;
   readonly assets: Index["assets"];
+  readonly metadataFields?: Index["metadataFields"];
   /** Find a published note by slug, href, or encoded SvelteKit URL pathname. */
   note(reference: string): VaultNoteView | undefined;
 }
@@ -65,6 +66,7 @@ export function createVaultView(index: Index, id: string, basePath = ""): VaultV
     folders: index.folders.map((folder) => ({ ...folder, href: withBase(folder.href) })),
     routes,
     assets: index.assets,
+    metadataFields: index.metadataFields,
     note(reference) {
       const normalized = reference.endsWith("/") || !reference.startsWith("/")
         ? reference

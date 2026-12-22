@@ -111,7 +111,7 @@ const typesBySite = new WeakMap<RendererSite['entries'], PageTypes>();
 export function pageRole(page: PageSource, site: RendererSite | undefined): PageRole {
 	if (!site) return {};
 	let types = typesBySite.get(site.entries);
-	if (!types) typesBySite.set(site.entries, (types = readPageTypes(site.entries, { folder: typesFolder(site.themeConfig) }).types));
+	if (!types) typesBySite.set(site.entries, (types = readPageTypes(site.entries, { folder: typesFolder(site.themeConfig), metadataFields: site.metadataFields }).types));
 	return { type: pageTypeOf(page, types), defines: definedBy(page.path, types) };
 }
 
@@ -132,7 +132,7 @@ export interface InfoboxContent {
 
 /**
  * The infobox for an article, or undefined when it has nothing to show. A typed page's first image leads the box, out
- * of its row; the page's own top-level `image` leads otherwise. `imageSrc` gives an image's URL, or undefined for a
+ * of its row; the page's own top-level `image` leads otherwise, unless its type defines that field. `imageSrc` gives an image's URL, or undefined for a
  * file the site doesn't publish.
  */
 export function infoboxContent(
@@ -140,7 +140,7 @@ export function infoboxContent(
 	page: { readonly title: string; readonly properties: Properties },
 	imageSrc: (name: string) => string | undefined
 ): InfoboxContent | undefined {
-	const image = infobox?.image ?? scalar(page.properties.image);
+	const image = infobox?.image ?? (fields?.some(({ name, definition }) => definition && name === 'image') ? undefined : scalar(page.properties.image));
 	const ownSrc = image ? imageSrc(image) : undefined;
 	if (infobox) {
 		const { caption } = infobox;

@@ -7,12 +7,23 @@ const NOTE = /\.(?:md|mdx|svx)$/i;
 /** The frontmatter `core:emit-images` takes a page's preview image from. */
 const PREVIEW_IMAGES = new Set(['image', 'cover', 'socialImage']);
 
+/** `Map%202.png` as `Map 2.png`; a name with a bare `%` stays as written. */
+function decoded(name: string): string {
+	try {
+		return decodeURIComponent(name);
+	} catch {
+		return name;
+	}
+}
+
 /** Whether `name`, on the note at `path`, names one of the published `attachments`, by the rules `assetHref` resolves by. */
 function isPublished(name: string, path: string, attachments: readonly string[]): boolean {
-	const relative = posix.join(posix.dirname(path), name).toLowerCase();
-	const fromRoot = name.replace(/^\/+/, '').toLowerCase();
-	const sameName = attachments.filter((attachment) => posix.basename(attachment) === posix.basename(fromRoot));
-	return sameName.length === 1 || attachments.includes(relative) || attachments.includes(fromRoot);
+	return [name, decoded(name)].some((spelling) => {
+		const relative = posix.join(posix.dirname(path), spelling).toLowerCase();
+		const fromRoot = spelling.replace(/^\/+/, '').toLowerCase();
+		const sameName = attachments.filter((attachment) => posix.basename(attachment) === posix.basename(fromRoot));
+		return sameName.length === 1 || attachments.includes(relative) || attachments.includes(fromRoot);
+	});
 }
 
 const warn = ({ path, field, message }: Problem) =>
@@ -22,17 +33,18 @@ const sourceOf = ({ path, frontmatter }: ProcessedFile): PageSource => ({ path, 
 
 function run(ctx: PluginContext) {
 	const notes = ctx.files.filter(({ path }) => NOTE.test(path));
-	// The published site can't read a protected note's fields, so it can't define a type here either.
-	const { types, problems } = readPageTypes(notes.filter(({ protection }) => !protection).map(sourceOf), {
-		folder: typesFolder(ctx.config.theme)
+	const { dateFormat: _, ...metadataKeys } = ctx.config.frontmatter;
+	const { types, problems } = readPageTypes(notes.map(sourceOf), {
+		folder: typesFolder(ctx.config.theme),
+		metadataFields: Object.values(metadataKeys)
 	});
 	problems.forEach(warn);
 	// `type:` may mean anything to a vault that defines no page types.
 	if (types.size === 0) return;
 
 	const attachments = ctx.files.filter(({ path }) => !NOTE.test(path)).map(({ path }) => path.toLowerCase());
-	// A missing image on these pages is one of the warnings below, so it doesn't fail the build as other notes' do.
-	const checkedImages = new Set<string>();
+	// A missing image in these fields is one of the warnings below, so it doesn't fail the build as in other fields.
+	const checkedImages = new Map<string, ReadonlySet<string>>();
 	ctx.meta.set('svartz:checkedImages', checkedImages);
 	for (const file of notes) {
 		const page = sourceOf(file);
@@ -45,7 +57,8 @@ function run(ctx: PluginContext) {
 			continue;
 		}
 		pageProblems(page, type).forEach(warn);
-		if (type.fields.some(({ name }) => PREVIEW_IMAGES.has(name))) checkedImages.add(file.path);
+		const images = type.fields.filter(({ name, kind }) => PREVIEW_IMAGES.has(name) && kind.attachment);
+		checkedImages.set(file.path, new Set(images.map(({ name }) => name)));
 
 		const links = new Map<string, RawLink>((file.rawLinks ?? []).map((link) => [link.raw, link]));
 		for (const { name, definition, result } of readFields(type, page.properties)) {

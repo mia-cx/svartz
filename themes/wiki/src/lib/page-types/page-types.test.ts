@@ -20,6 +20,9 @@ describe('field kinds', () => {
 		// YAML reads an unquoted date as a Date at midnight UTC.
 		['date', {}, new Date('2026-08-01'), '2026-08-01'],
 		['date', {}, '2026-08-01', '2026-08-01'],
+		// A protected page's frontmatter reaches the reader as JSON, which writes the Date out in full.
+		['date', {}, '2026-08-01T00:00:00.000Z', '2026-08-01'],
+		['text', {}, '2026-08-01T00:00:00.000Z', '2026-08-01'],
 		['link', {}, '[[Vessa]]', vessa],
 		['link', { to: 'place' }, '[[places/Vessa|the city]]', { raw: '[[places/Vessa|the city]]', target: 'places/Vessa', label: 'the city' }],
 		['links', {}, ['[[Vessa]]'], [vessa]],
@@ -75,6 +78,20 @@ describe('readPageTypes', () => {
 		const { types, problems } = readPageTypes([define({ fields: Object.fromEntries([...reserved, 'image'].map((name) => [name, { kind: 'media' }])) })]);
 		expect(problems.map(({ field }) => field)).toEqual(reserved);
 		expect(types.get('artwork')!.fields.map(({ name }) => name)).toEqual(['image']);
+	});
+
+	it("leaves out a password-protected definition, so unlocking it can't change public pages", () => {
+		const { types } = readPageTypes([
+			define({ label: 'Locked', password_group: 'staff' }, 'types/A.md'),
+			define({ label: 'Public' }, 'types/Z.md')
+		]);
+		expect([...types.values()].map(({ label }) => label)).toEqual(['Public']);
+	});
+
+	it("treats a vault's renamed metadata as metadata", () => {
+		const { types, problems } = readPageTypes([define({ fields: { labels: { kind: 'text' } } })], { metadataFields: ['labels'] });
+		expect(problems.map(({ field }) => field)).toEqual(['labels']);
+		expect(readFields(types.get('artwork')!, { labels: ['items'], motto: 'x' }).map(({ name }) => name)).toEqual(['motto']);
 	});
 
 	it('keeps a type usable when a field is misdefined, and names the field', () => {

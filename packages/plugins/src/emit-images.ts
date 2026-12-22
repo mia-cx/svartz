@@ -32,19 +32,20 @@ function mountedAsset(ctx: PluginContext, name: string): string {
 }
 
 /**
- * Paths of notes whose image a plugin checks and warns about itself, as theme-wiki does for page types' fields. One it
- * can't resolve falls back to the generated preview there, where any other note's fails the build.
+ * The preview image fields a plugin checks and warns about itself, by note path, as theme-wiki does for page types'
+ * fields. A missing image falls back to the generated preview there, where in any other field it fails the build.
  */
 const CHECKED_IMAGES = "svartz:checkedImages";
 
-function noteImage(ctx: PluginContext, path: string, raw: string): string | undefined {
+function noteImage(ctx: PluginContext, path: string, field: string, raw: string): string | undefined {
   if (/^https?:\/\//i.test(raw)) return raw;
   const assets = ctx.files.filter((file) => ![".md", ".mdx", ".svx"].includes(file.extension ?? ""));
   const note = ctx.files.find((file) => file.path === path)!;
   const asset = createAssetResolver(assets)(note, raw);
   if (asset) return `${ctx.config.mountPath}/${asset.split("/").map(encodeURIComponent).join("/")}`;
   if (raw.startsWith("/")) return raw;
-  if ((ctx.meta.get(CHECKED_IMAGES) as ReadonlySet<string> | undefined)?.has(path)) return undefined;
+  const checked = ctx.meta.get(CHECKED_IMAGES) as ReadonlyMap<string, ReadonlySet<string>> | undefined;
+  if (checked?.get(path)?.has(field)) return undefined;
   throw new Error(`Social image "${raw}" in "${path}" is not a published attachment.`);
 }
 
@@ -60,9 +61,9 @@ async function emitSocialImages(ctx: PluginContext, theme: SvartzTheme): Promise
     }
 
     const override = ["socialImage", "image", "cover"]
-      .map((field) => entry.properties[field])
-      .find((value): value is string => typeof value === "string" && value.trim().length > 0);
-    const image = override && noteImage(ctx, entry.path, override.trim());
+      .map((field) => [field, entry.properties[field]] as const)
+      .find((named): named is readonly [string, string] => typeof named[1] === "string" && named[1].trim().length > 0);
+    const image = override && noteImage(ctx, entry.path, override[0], override[1].trim());
     if (image) return { ...entry, socialImage: image };
     if (!enabled) return { ...entry, socialImage: ctx.config.site.image };
 

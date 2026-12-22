@@ -40,8 +40,8 @@ const TYPE = entry('types/Artwork.md', 'Artwork', {
 	}
 });
 
-function show(shown: IndexEntry) {
-	const entries = [TYPE, ...(shown === TYPE ? [] : [shown])];
+function show(shown: IndexEntry, { type = TYPE, metadataFields }: { type?: IndexEntry; metadataFields?: string[] } = {}) {
+	const entries = [type, ...(shown === type ? [] : [shown])];
 	const hrefs = entries.map(({ href }) => href);
 	const index: Index = {
 		version: '1.0.0',
@@ -52,7 +52,8 @@ function show(shown: IndexEntry) {
 		tags: [],
 		folders: [],
 		routes: { mountPath: '', notes: hrefs, redirects: {}, tags: [], folders: [], feed: [], theme: [], all: hrefs },
-		assets: []
+		assets: [],
+		metadataFields
 	};
 	const theme = composeThemes(extensions, {});
 	const SiteLayout = (theme.layouts.notePage as { default: Component<ThemePageProps> }).default;
@@ -104,6 +105,25 @@ it('shows invalid values and unknown fields as plain text, and prefers the type 
 	await expect.element(page.getByRole('complementary', { name: 'Summary of Tide' })).toBeVisible();
 	expect(lines()).toEqual(['Status', 'gone', 'History', 'Source', 'javascript:alert(1)', 'Other', 'Motto', '[[Mia]]']);
 	expect(document.querySelector('.infobox :is(a, .sv-badge)')).toBeNull();
+});
+
+it("shows an image that isn't a URL as text", async () => {
+	show(entry('art/Tide.md', 'Tide', { type: 'artwork', image: 'https:/' }));
+	await expect.element(page.getByRole('complementary', { name: 'Summary of Tide' })).toBeVisible();
+	expect(lines()).toEqual(['Image', 'https:/']);
+});
+
+it('shows an image that has a section once, in its row', async () => {
+	const type = entry('types/Artwork.md', 'Artwork', { defines: 'artwork', fields: { image: { kind: 'media', section: 'Gallery' } } });
+	show(entry('art/Tide.md', 'Tide', { type: 'artwork', image: 'https://i.example/tide.png' }), { type });
+	await expect.element(page.getByRole('complementary', { name: 'Summary of Tide' })).toBeVisible();
+	expect([...document.querySelectorAll('.infobox img')].map((image) => image.closest('dd') !== null)).toEqual([true]);
+});
+
+it("keeps a vault's renamed metadata out of the infobox", async () => {
+	show(entry('art/Tide.md', 'Tide', { type: 'artwork', pixels: 9, labels: ['items'] }), { metadataFields: ['labels'] });
+	await expect.element(page.getByRole('complementary', { name: 'Summary of Tide' })).toBeVisible();
+	expect(lines()).toEqual(['Pixels', '9']);
 });
 
 it('still renders a nested infobox on a page without a type', async () => {

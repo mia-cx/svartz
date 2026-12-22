@@ -318,6 +318,8 @@ interface Index {
   readonly folders: readonly FolderIndexEntry[];
   readonly routes: RouteIndex;
   readonly assets: readonly AssetRecord[];
+  /** The frontmatter keys this vault's title, tags, dates and other metadata are written in, as `frontmatter` in the config names them. */
+  readonly metadataFields?: readonly string[];
   readonly favicon?: {
     readonly svg?: string;
     readonly png: string;
