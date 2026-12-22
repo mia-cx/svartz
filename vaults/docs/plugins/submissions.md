@@ -44,6 +44,17 @@ With accounts, permission mode commits when an editor has `submissions:commits:w
 
 The editor writes ordinary note source, including frontmatter; no plugin-specific frontmatter is needed. It edits published, unprotected `.md` notes and creates `.md` pages in eligible sections. It refuses colliding routes and files. Markdown is limited to 512 KiB, titles to 120 characters, and submission notes to 2,000 characters. Changes appear on the site when it rebuilds.
 
+## Page types
+
+On a site whose theme has [[themes/wiki#Page types|page types]], the editor shows a page's fields as a form, so nobody has to write YAML. **New page** offers the types beside the title. An existing page's type is at the top of its properties.
+
+- Each kind of field has an input that fits it: a date, a list of options, a colour, or a search over the site's pages for a link. A `records` field adds and removes entries, each with fields of its own. A plugin's kind can [[guides/add-field-kind#The input|bring its own input]].
+- A new page gets only the fields people fill in. On an existing page, only the lines they change are rewritten. Comments, quotes and order stay.
+- A value the field can't read is marked with what to enter. A mistake someone makes holds the save back until it is fixed. One the page already had stays as it was and doesn't stand in the way.
+- The page's other frontmatter is below the form. **Source** shows the same text raw.
+
+The form is part of **Rich text**, which is where the editor opens on such a site until someone picks another mode.
+
 ## Set up sync
 
 Sync mirrors activity in D1 and lets editors follow a save until it goes live. Use Workers or Pages with D1; see the [[guides/community-wiki|community wiki]] for a complete Workers config. Set `sync.live` to a workflow filename, such as `deploy.yml`, or a deployment environment, such as `production`. Successful runs on the content branch or successful deployments to that environment mark changes as live.
