@@ -194,14 +194,14 @@ text: "{page} is still being fought, so this may change from day to day."
 
 - `tone` is `info`, `caution` or `critical`, and sets the colour. The default is `info`.
 - `icon` is one of `book-open`, `calendar`, `clock`, `construction`, `eye-off`, `flag`, `hammer`, `heart`, `history`, `image`, `info`, `languages`, `lock`, `map-pin`, `megaphone`, `octagon-alert`, `quote`, `scale`, `shield`, `sprout`, `star`, `swords`, `triangle-alert`, `trophy` and `users`. Without one, the tone picks.
-- `text` can hold `[[links]]` and `code`. Keep the quotes: YAML can't read a bare `{page}` at the start.
+- `text` can hold `[[links]]` and `code`, and `{page}` works inside both. Keep the quotes: YAML can't read a bare `{page}` at the start.
 - A note named after one of the five, such as `notices/stub.md`, replaces it. What the note leaves out stays as it was.
 - A note in the folder that has another name and sets none of `icon`, `tone` and `text` is an ordinary page.
 - A callout named after a notice is always that notice, even when the name is also a callout type, such as `todo`.
 - A name no notice has shows nothing, and the build prints a warning naming the page. So does a setting it can't read. The build still succeeds.
 - A password-protected note can't define a notice, since public pages show it.
 
-Each notice has a page at `/notices/<name>/` that lists every page carrying it, on the whole page or on a section. For a notice the vault defines, the list follows the note's own text. The lists are public, as categories are. With the [[plugins/moderation|moderation plugin]], moderators find them all under **Page notices** on the dashboard.
+Each notice has a page at `/notices/<name>/` that lists every page carrying it, on the whole page or on a section. For a notice the vault defines, the list follows the note's own text, and `/notices/<name>/` redirects there when the note's address differs. A note that has a shipped notice's address without defining it, as a password-protected one does, leaves that notice without a list, and the build says so. The lists are public, as categories are. With the [[plugins/moderation|moderation plugin]], moderators find them all under **Page notices** on the dashboard.
 
 ## Callouts
 

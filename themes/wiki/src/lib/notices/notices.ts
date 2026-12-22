@@ -159,17 +159,21 @@ export function pagesCarrying<Page extends PageSource>(notice: Notice, pages: re
 	});
 }
 
-/** `text` in pieces, the page's title in place of each `{page}`, or "this page" where the page has no title yet. */
-export function noticeText(text: string, title?: string): { readonly text: string; readonly literal: boolean }[] {
-	const pieces = text.split('{page}');
-	return pieces.flatMap((piece, index) => {
-		if (index === 0) return [{ text: piece, literal: false }];
-		const startsSentence = /(?:^|[.!?]\s+)$/.test(pieces[index - 1]!);
-		return [
-			{ text: title ?? (startsSentence ? 'This page' : 'this page'), literal: true },
-			{ text: piece, literal: false }
-		];
-	});
+/** Private-use characters that stand for `{page}` until a text's links and code are found: one that starts a sentence, and any other. */
+const SENTENCE_START = '\uE000';
+const MID_SENTENCE = '\uE001';
+/** What comes before a `{page}` that starts a sentence, a link or code opening included. */
+const STARTS_SENTENCE = /(?:^|[.!?]\s+)(?:`|\[\[(?:[^\]]*\|)?)?$/;
+
+/**
+ * A notice's text to read for links and code, and what then puts the page's title in the text shown, so that the title
+ * stays as written wherever `{page}` sits. A page without a title is "this page".
+ */
+export function noticeText(text: string, title?: string): { readonly value: string; readonly fill: (shown: string) => string } {
+	return {
+		value: text.replace(/\{page\}/g, (_token, at: number) => (STARTS_SENTENCE.test(text.slice(0, at)) ? SENTENCE_START : MID_SENTENCE)),
+		fill: (shown) => shown.replaceAll(SENTENCE_START, () => title ?? 'This page').replaceAll(MID_SENTENCE, () => title ?? 'this page')
+	};
 }
 
 /** Each site's notices, read once: every page of the site asks for them. */
@@ -193,5 +197,5 @@ export const noticeRoutes = <Loader>(component: Loader) =>
 /** The id of the notice whose list the route `routeId` shows. */
 export const noticeOfRoute = (routeId = '') => (routeId.startsWith(ROUTE) ? routeId.slice(ROUTE.length) : undefined);
 
-/** The address of a notice's list below the vault's mount, when its own note isn't it. */
+/** A notice's own address below the vault's mount: its list, or a redirect to the note that has it. */
 export const noticeListPath = (id: string) => `/${FOLDER}/${id}/`;

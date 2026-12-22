@@ -64,6 +64,15 @@ it("shows the vault's own notice with its links", async () => {
 	expect(document.querySelector('[role="note"] svg')?.getAttribute('class')).toContain('swords');
 });
 
+it("puts the page's title inside a link's label or code, where it stays plain text", async () => {
+	const text = 'See [[Rules|rules for {page}]], `edit {page}` or [[{page}]].';
+	show([entry('notices/raid.md', 'Raid', { text }), entry('Rules.md', 'Rules'), entry('Vessa.md', 'A `b` [[Rules]]', { notices: 'raid' })], { path: 'Vessa.md' });
+	await expect.element(page.getByRole('note').getByRole('link')).toHaveAttribute('href', '/base/rules/');
+	const row = document.querySelector('[role="note"]')!;
+	expect([...row.querySelectorAll('a, code')].map((element) => element.textContent)).toEqual(['rules for A `b` [[Rules]]', 'edit A `b` [[Rules]]']);
+	expect(notices()).toEqual(['Raid See rules for A `b` [[Rules]], edit A `b` [[Rules]] or A `b` [[Rules]].']);
+});
+
 it("keeps a section's notice out of a typed page's infobox", async () => {
 	const type = entry('types/City.md', 'City', { defines: 'city', fields: { size: { kind: 'number' } } });
 	show([type, entry('Vessa.md', 'Vessa', { type: 'city', size: 9, [SECTION_NOTICES]: ['stub'] })], { path: 'Vessa.md' });

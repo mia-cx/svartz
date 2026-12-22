@@ -1,19 +1,26 @@
-<!-- A frontmatter description: `backticks` become code and `[[Name]]` becomes a link. -->
+<!--
+	A frontmatter description: `backticks` become code and `[[Name]]` becomes a link. `fill` changes the text shown once
+	those are found, so nothing it adds becomes either.
+-->
 <script lang="ts">
 	import type { IndexEntry } from '@svartz/core';
 	import { wikilinkSegments } from './wikilinks.js';
 
-	let { value, entries }: { value: string; entries: readonly IndexEntry[] } = $props();
+	let {
+		value,
+		entries,
+		fill = (text) => text
+	}: { value: string; entries: readonly IndexEntry[]; fill?: (text: string) => string } = $props();
 
 	// Odd parts sat between backticks.
 	const parts = $derived(value.split('`'));
 </script>
 
 {#each parts as part, index (index)}
-	{#if index % 2 === 1}<code>{part}</code>{:else}{#each wikilinkSegments(part, entries) as segment, segmentIndex (segmentIndex)}{#if segment.href}<a
+	{#if index % 2 === 1}<code>{fill(part)}</code>{:else}{#each wikilinkSegments(part, entries) as segment, segmentIndex (segmentIndex)}{#if segment.href}<a
 					href={segment.href}
-					data-sv-internal>{segment.text}</a
-				>{:else}{segment.text}{/if}{/each}{/if}
+					data-sv-internal>{fill(segment.text)}</a
+				>{:else}{fill(segment.text)}{/if}{/each}{/if}
 {/each}
 
 <style>

@@ -11,5 +11,6 @@ alwaysApply: false
 - Never put build findings in a note's frontmatter: its public Markdown copy prints the frontmatter. `plugin.ts` adds a page's section notices to its index entry, after `core:index`, and to the sealed entry of a protected note.
 - Read section notices after `core:transform-ofm`, where code and comments have no callout markers, and before embeds, which copy another page's callouts in.
 - A content component reads its site and page's title with `getContentPage()`. The editor's preview gives it the edited page's title, which isn't the page the editor is open on.
-- `{page}` is replaced after the text's links are read (`noticeText`), so a title never becomes a link or code.
+- `{page}` is filled in after the text's links and code are found (`noticeText`, `DescText`'s `fill`), so a title never becomes either.
+- A note wins its address over a notice's list, a hidden protected one too. The list is then left out of the routes, the sitemap and the dashboard; only the build log says why, because naming the address would reveal the note. A notice whose note is elsewhere gets a redirect from its own address, so there is one page per list.
 - Moderation knows nothing about the wiki: it links whatever a theme leaves in `ctx.meta`'s `svartz:noticeLists`.

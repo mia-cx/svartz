@@ -85,13 +85,17 @@ describe('pageNotices', () => {
 });
 
 describe('noticeText', () => {
-	const said = (text: string, title?: string) => noticeText(text, title).map((piece) => piece.text).join('');
+	const said = (text: string, title?: string) => {
+		const { value, fill } = noticeText(text, title);
+		return fill(value);
+	};
 
 	it.each([
 		['{page} moved. {page} is new; see {page}.', 'Vessa', 'Vessa moved. Vessa is new; see Vessa.'],
 		['{page} moved. {page} is new; see {page}.', undefined, 'This page moved. This page is new; see this page.'],
 		['Ask about {page}', "$& {page} $'", "Ask about $& {page} $'"],
-		['Barely begun.', 'Vessa', 'Barely begun.']
+		['Barely begun.', 'Vessa', 'Barely begun.'],
+		['Old. [[Guide|{page}]] and `{page}`, or [[Guide|{page}]].', undefined, 'Old. [[Guide|This page]] and `this page`, or [[Guide|this page]].']
 	])('puts the title in %j', (text, title, expected) => {
 		expect(said(text, title)).toBe(expected);
 	});

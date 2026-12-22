@@ -79,6 +79,32 @@ it("counts neither unpublished nor protected pages, and seals a protected page's
 	expect(sectionsOf(sealed).vault).toEqual(['disputed']);
 });
 
+it("sends a notice's own address to its note, wherever the note's URL is, and never over another page", async () => {
+	const { index, lists } = await build([
+		note('notices/Café.md', 'tone: info'),
+		note('notices/Raids & wars.md', 'tone: info'),
+		note('notices/stub.md', 'slug: stubs'),
+		note('notices/a+b.md', 'tone: info'),
+		note('notices/Taken.md', 'slug: a-b')
+	]);
+	expect(index.routes.redirects).toMatchObject({ '/wiki/notices/caf-/': '/wiki/notices/café/', '/wiki/notices/raids-wars/': '/wiki/notices/raids-and-wars/', '/wiki/notices/stub/': '/wiki/notices/stubs/' });
+	expect(index.routes.redirects).not.toHaveProperty('/wiki/notices/a-b/');
+	const reachable = new Set(index.routes.all);
+	expect(lists.filter(({ href }) => !reachable.has(href) || index.routes.redirects[href])).toEqual([]);
+	expect(reachable).toContain('/wiki/notices/caf-/');
+});
+
+it("gives up a list's address to a hidden note, says so in the build, and names it nowhere public", async () => {
+	vi.stubEnv('WIKI_STAFF', 'secret');
+	const { index, lists, warnings } = await build([note('Vessa.md', 'notices: [stub]'), note('notices/stub.md', 'password_group: staff\nhide_locked: true')]);
+	expect(lists.map(({ title }) => title)).toEqual(['Outdated', 'Disputed', 'Needs sources', 'Ongoing']);
+	expect(index.routes.theme).not.toContain('/wiki/notices/stub/');
+	expect(warnings).toEqual([
+		expect.stringMatching(/^\[svartz:theme-wiki\] notices\/stub\.md: is password-protected/),
+		expect.stringMatching(/^\[svartz:theme-wiki\] notices\/stub\.md: has the address of the notice "stub"/)
+	]);
+});
+
 it("leaves out a list whose address a host app's own route holds", async () => {
 	const { lists } = await build([note('Vessa.md', 'title: Vessa')], { reservedRoutes: ['notices/stub'] });
 	expect(lists.map(({ title }) => title)).toEqual(['Outdated', 'Disputed', 'Needs sources', 'Ongoing']);

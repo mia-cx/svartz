@@ -7,4 +7,4 @@
 	let { notice, pageTitle, entries }: { notice: Notice; pageTitle?: string; entries: readonly IndexEntry[] } = $props();
 </script>
 
-{#if notice.text}{#each noticeText(notice.text, pageTitle) as { text, literal }, index (index)}{#if literal}{text}{:else}<DescText value={text} {entries} />{/if}{/each}{/if}
+{#if notice.text}<DescText {...noticeText(notice.text, pageTitle)} {entries} />{/if}
