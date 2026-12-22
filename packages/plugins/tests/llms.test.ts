@@ -558,3 +558,13 @@ it("keeps an image in its table cell when an address beside an upload holds a pi
   expect(cells).toHaveLength(2);
   expect(cells[1]).toMatch(/^<img srcset="[^"]*\/a{64}\.png\/ 1x, https:\/\/cdn\.test\/a&#124;b\.png 2x">$/);
 });
+
+// Proves one line whose source can't be lined up, here a tab in a list, doesn't cost the rest of its HTML block.
+it("rewrites addresses in an HTML block whose later line starts with a tab in a list", async () => {
+  const asset = await emit(build([
+    file("guides/art.md", `- <div><img src="media:${"a".repeat(64)}.png"><a href="../other/">Other</a>\n\t<b>Bold</b></div>`),
+  ]));
+
+  expect(asset("guides/art.md")).toMatch(/<img src="[^"]*_svartz\/media\/a{64}\.png\/">/);
+  expect(asset("llms-full.txt")).toMatch(/<img src="\/docs\/_svartz\/media\/a{64}\.png\/"><a href="\/docs\/other\/">/);
+});

@@ -116,7 +116,7 @@ function embedReplacements(source: string, links: AgentMarkdownLinks): Replaceme
       return;
     }
     if (node.type === "html") {
-      const inSource = sourceOffsets(source.slice(start, node.position!.end.offset!), node.value);
+      const raw = source.slice(start, node.position!.end.offset!);
       const rewritten: Replacement[] = [];
       for (const { name, value, start: from, end: to } of node.value.includes("media:") ? urlAttributes(node.value) : []) {
         const url = (reference: string) => {
@@ -124,9 +124,9 @@ function embedReplacements(source: string, links: AgentMarkdownLinks): Replaceme
           return media && links.media(media.name);
         };
         const text = name === "srcset" ? mapSrcset(value, (each) => url(each) ?? assetUrl(links, each) ?? each) : url(value);
-        const [first, last] = [inSource(from), inSource(to)];
-        if (text === undefined || text === value || first === undefined || last === undefined) continue;
-        rewritten.push({ start: start + first, end: start + last, text: `${name}="${writeAttribute(text)}"` });
+        const span = sourceSpan(raw, node.value, from, to);
+        if (text === undefined || text === value || !span) continue;
+        rewritten.push({ start: start + span.start, end: start + span.end, text: `${name}="${writeAttribute(text)}"` });
       }
       replacements.push(...rewritten);
       for (const span of htmlAssetSpans(node.value)) {
@@ -263,23 +263,21 @@ function labelEnd(markdown: string, start: number): number {
 type HtmlNode = DefaultTreeAdapterMap["childNode"];
 
 /**
- * Where an offset into an HTML node's `value` is in `raw`, its source. Inside a blockquote or a list each source line
- * starts with markers its value lacks. Answers `undefined` when the two don't line up.
+ * Where an HTML node's `value`, from `from` to `to`, is in `raw`, its source. Inside a blockquote or a list each source
+ * line starts with markers its value lacks. Answers `undefined` when the two don't line up.
  */
-function sourceOffsets(raw: string, value: string): (offset: number) => number | undefined {
+function sourceSpan(raw: string, value: string, from: number, to: number): { start: number; end: number } | undefined {
+  // On the block's first line, or without markers, they are the same, whatever the other lines are like.
+  if (raw.slice(from, to) === value.slice(from, to)) return { start: from, end: to };
   const lines = value.split("\n");
   const rawLines = raw.split("\n");
-  if (lines.length !== rawLines.length || !lines.every((line, index) => rawLines[index]!.endsWith(line))) return () => undefined;
-  return (offset) => {
-    let [at, rawAt] = [0, 0];
-    for (const [index, line] of lines.entries()) {
-      const rawLine = rawLines[index]!;
-      if (offset <= at + line.length) return rawAt + rawLine.length - line.length + offset - at;
-      at += line.length + 1;
-      rawAt += rawLine.length + 1;
-    }
-    return undefined;
+  if (lines.length !== rawLines.length || !lines.every((line, index) => rawLines[index]!.endsWith(line))) return undefined;
+  const inSource = (offset: number) => {
+    const line = value.slice(0, offset).split("\n").length - 1;
+    // Every line up to this one has its own markers ahead of it.
+    return offset + rawLines.slice(0, line + 1).reduce((markers, rawLine, index) => markers + rawLine.length - lines[index]!.length, 0);
   };
+  return { start: inSource(from), end: inSource(to) };
 }
 
 /** The attributes in `html` that hold URLs, quoted or not, with each one's span. */
@@ -324,13 +322,12 @@ export function rebaseLinks(markdown: string, from: URL, format: (url: URL) => s
         if (markdown[start] === "[" && markdown[close] === "]" && markdown[close + 1] === "(") replacements.push({ start: close + 1, end, text: `(${target})` });
       }
     } else if (node.type === "html") {
-      const inSource = sourceOffsets(markdown.slice(start, end), node.value);
       for (const { name, value, start: from, end: to } of urlAttributes(node.value)) {
-        const [first, last] = [inSource(from), inSource(to)];
-        if (first === undefined || last === undefined) continue;
+        const span = sourceSpan(markdown.slice(start, end), node.value, from, to);
+        if (!span) continue;
         const rebased = name === "srcset" ? mapSrcset(value, (url) => rebase(url) ?? url) : rebase(value);
         if (rebased !== undefined && rebased !== value) {
-          replacements.push({ start: start + first, end: start + last, text: `${name}="${writeAttribute(rebased)}"` });
+          replacements.push({ start: start + span.start, end: start + span.end, text: `${name}="${writeAttribute(rebased)}"` });
         }
       }
     }
