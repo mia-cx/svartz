@@ -2,17 +2,18 @@
  * Brings a wiki's articles over edit by edit: one commit for each, by its author, on its date, in the order they were
  * made. What came over is read back from those commits, so an import can stop anywhere and go on.
  */
+import { parseMediaReference } from "@svartz/plugins/media";
 import { Effect } from "effect";
 import { createHash } from "node:crypto";
 import { isRevisionFailure, revisionReader, type PageContent } from "./articles";
-import { revisionAddress, type History, type Revision, type Wiki, type WikiContents } from "./client";
+import { readRevisionAddress, revisionAddress, type History, type Revision, type Wiki, type WikiContents } from "./client";
 import { categoryTag, linkCategories, unlinkTags, type Finding, type FindingKind } from "./convert";
 import { ANONYMOUS, author, commitSummary, importer, mayHoldAddress, quiet } from "./credit";
 import { RepositoryUnfit, WikiRequestFailed } from "./errors";
 import { LastGate, type Caught } from "./gate";
 import { linkChecker, type Held } from "./held";
-import { writeFileCredits } from "./file-credits";
-import { planFiles, type FileJob, type FileMove, type FileOffer, type FileUpdate } from "./file-moves";
+import { writeFileCredits, type ShowingNote } from "./file-credits";
+import { mediaName, planFiles, type FileJob, type FileMove, type FileOffer, type FileUpdate, type PlacedFile } from "./file-moves";
 import { commitMessage } from "./ledger";
 import type { ResolvedMapping } from "./mapping";
 import { asFiles, merged, NoteBook, type NoteChange } from "./notebook";
@@ -236,7 +237,11 @@ export const importHistory = (job: HistoryJob) =>
     };
     /** The text each article has by now, with places for its files. */
     const texts = new Map<number, NoteWords>();
-    const fill = (words: NoteWords, page: number, time: number) => (move ? changeWords(words, (text) => move!.fill(text, page, time)) : Effect.succeed(words));
+    const fill = (words: NoteWords, page: number, time: number) => (move ? move.fill(words, page, time) : Effect.succeed(words));
+
+    /** Whether the mapping gives a field pictures. Any other may hold a reference from before, or else words or a web address, which stay. */
+    const holdsPicture = ({ fields }: NoteWords, field: string) => mapping.infoboxes.some((rule) =>
+      rule.type === fields["type"] && Object.values(rule.fields).flat().some((own) => own.field === field && own.kind === "media"));
 
     /** Shows a file's new version in the notes that show the file. */
     const updateFile = (update: FileUpdate) =>
@@ -245,7 +250,7 @@ export const importHistory = (job: HistoryJob) =>
         for (const page of update.pages) {
           const last = book.notes.get(page), words = texts.get(page);
           if (!last) continue;
-          const now = words === undefined ? yield* changeWords(last.content, (text) => move!.replace(text, page, update)) : yield* fill(words, page, update.version.at.getTime());
+          const now = words === undefined ? yield* changeWords(last.content, (text, field) => (field === undefined || parseMediaReference(text) || holdsPicture(last.content, field) ? move!.replace(text, page, update) : Effect.succeed(text))) : yield* fill(words, page, update.version.at.getTime());
           if (wordsOf(now) !== wordsOf(last.content)) changes.push(...book.update(page, { ...last.content, ...now }));
         }
         // It may be the same picture again, or one that can't come over either.
@@ -303,11 +308,37 @@ export const importHistory = (job: HistoryJob) =>
       if (placed.length > 0) {
         const file = vault.imported.own.get(FILE_NOTE)?.[0] ?? now.plan.freeFile(FILE_NOTE, isTaken);
         const last = vault.texts.get(file);
-        // The branch as it was says which notes a finished import has credited. After that, a credit is whoever's who edits it.
-        const shownIn = ({ reference, isCredited }: (typeof placed)[number]) => [...book.notes.values()]
-          .filter(({ file: note, content }) => wordsOf(content).includes(reference.replace(/#.*$/, "")) && !(isCredited && before.texts.get(note)?.includes(reference.replace(/#.*$/, ""))))
-          .map(({ file: note, content }) => ({ path: note.replace(/\.[^./]+$/, ""), title: content.title }));
-        const content = writeFileCredits(wiki, placed, shownIn, last);
+        /** Whether an article showed a file before this import, by the revision its note held; undefined when the wiki can't say. */
+        const showedBefore = (page: number, text: string, file: string) =>
+          Effect.gen(function* () {
+            const revision = readRevisionAddress(wiki, readNote(text).from)?.revision, note = known.get(page);
+            if (revision === undefined || !note) return undefined;
+            const old = yield* read(note, revision).pipe(Effect.catchAll((error) =>
+              (error instanceof WikiRequestFailed && !isRevisionFailure(error) ? orStop(error) : Effect.succeed(undefined))));
+            return old && !("redirectTo" in old) ? move!.namesIn(wordsOf({ fields: old.fields, body: old.markdown })).includes(file) : undefined;
+          });
+        /** Whether an article's credit is still to be given in a version's line. `twins` are those of other files with its content. */
+        const isToCredit = (one: (typeof placed)[number], twins: readonly PlacedFile[], page: number, { file, content }: { readonly file: string; readonly content: NoteWords }) =>
+          Effect.gen(function* () {
+            const name = mediaName(one.reference), shows = move!.shows(one, page);
+            // Only an interrupted import leaves a note without its credit. It doesn't say which of two twins the note shows.
+            if (shows === undefined) return !one.isCredited && twins.length === 0 && wordsOf(content).includes(name);
+            if (!shows) return false;
+            // The branch as it was says which notes a finished import has credited. After that, a credit is whoever's who edits it.
+            const text = before.texts.get(file);
+            if (!one.isCredited || !text?.includes(name)) return true;
+            // It may have shown a twin that's gone now. Only the wiki knows.
+            return !twins.every((other) => move!.showsFile(other.file, page)) && (yield* showedBefore(page, text, one.file.name)) === false;
+          });
+        const credits: { file: (typeof placed)[number]; notes: ShowingNote[] }[] = [];
+        for (const one of placed) {
+          const notes: ShowingNote[] = [], twins = move!.twinsOf(one);
+          for (const [page, note] of book.notes) {
+            if (yield* isToCredit(one, twins, page, note)) notes.push({ path: note.file.replace(/\.[^./]+$/, ""), title: note.content.title });
+          }
+          credits.push({ file: one, notes });
+        }
+        const content = writeFileCredits(wiki, credits, last);
         if (content !== last) yield* commit("Credit the files' uploaders", undefined, [], [{ file, content }]);
       }
     });
@@ -333,7 +364,7 @@ export const importHistory = (job: HistoryJob) =>
       },
       files: move && {
         brought: move.brought.count, bytes: move.brought.bytes,
-        staying: move.problems(move.staying, (page) => known.get(page)), missing: move.problems(move.missing, (page) => known.get(page)),
+        staying: move.problems(move.staying, (page) => known.get(page)), missing: move.problems(move.missing, (page) => known.get(page)), unclear: move.problems(move.unclear, (page) => known.get(page)),
       },
       written: arrived.filter(isNew),
       updated: arrived.filter((note) => !isNew(note)),
