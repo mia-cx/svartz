@@ -239,6 +239,58 @@ describe("privacy", () => {
   });
 });
 
+describe.each([["of one article", ["Paris"]], ["of the whole wiki", []]])("an import %s", (_scope, only: string[]) => {
+  it.each([["with history", true], ["of the current text", false]])("%s links to nothing held, by any of its names", async (_kind, history) => {
+    const link = (href: string) => `<a rel="mw:WikiLink" href="${href}">label</a>`;
+    const links = [
+      "./Secret_case", "./secret_CASE", "./Old_case", "./Older_case#Part", "./User:Draft_case", "./Secret_case?action=history", "./Talk:Secret_case",
+      "./File:Proof_1.pdf", "./File:Old_proof.pdf",
+      "https://small.example/index.php?title=Secret_case&amp;oldid=1", "https://archive.example/2026/https://small.example/wiki/Old%20case",
+    ].map(link).join(" ");
+    const bare = '<a rel="mw:ExtLink" class="external free" href="https://small.example/wiki/Old_case">https://small.example/wiki/Old_case</a>';
+    const wiki = await smallWiki({
+      files: ["Proof 1.pdf"],
+      edits: [edit(1, "Secret case", 1, "<p>Suspects</p>"), edit(2, "Paris", 2, `<p>${links} ${bare}</p><table><tbody><tr><td colspan="2">${links} ${bare}</td></tr></tbody></table>`)],
+      redirects: { "Old case": "Secret case", "Older case": "Old case", "User:Draft case": "Secret case", "File:Old proof.pdf": "File:Proof 1.pdf" },
+    });
+    const repo = await repository();
+    const mapping = path.join((await repository()).root, "mapping.yaml");
+    await writeFile(mapping, "hold: [Secret case, File:Proof 1.pdf]\n");
+    const result = await importInto(repo, wiki.address, { mapping, only, history });
+
+    const labels = Array.from({ length: 11 }, () => "label").join(" ");
+    const note = await repo.note("Paris");
+    expect(note).toContain(`\n${labels} held article\n`);
+    expect(note).toContain(`<td colspan="2">${labels} held article</td>`);
+    expect(note).not.toMatch(/case|proof/i);
+    if (history) expect(await repo.everything()).not.toMatch(/(?:Secret|Old|Older|Draft)[ _]case|proof/i);
+    // Only what was asked for counts, and what the article linked to is still listed as held.
+    expect(result).toMatchObject({ written: 1, held: only.length > 0 ? 0 : 2 });
+    const report = await readFile(result!.report, "utf8");
+    expect(report).toMatch(/## Held\n\n.+\n\n- Secret case, linked from \[\[Paris\]\]\n- File:Proof 1.pdf, linked from \[\[Paris\]\]\n/);
+    expect(report).not.toContain("left out");
+  });
+});
+
+it("names nothing held in an embedded page, or in an infobox the wiki won't render", async () => {
+  const box = { template: { target: { wt: "Box", href: "./Template:Box" }, params: { where: { wt: "[[Secret case|there]], [[Old case]], [[Lyon]]" }, logo: { wt: "[[File:Proof 1.pdf|thumb|Shown]]" } } } };
+  const wiki = await smallWiki({
+    files: ["Proof 1.pdf"], articles: {
+      "Secret case": "<p>Suspects</p>",
+      Paris: `<iframe src="https://small.example/wiki/Secret_case"></iframe><p typeof="mw:Transclusion" about="#mwt1" data-mw='${JSON.stringify({ parts: [box] })}'></p><aside class="portable-infobox" about="#mwt1"></aside>`,
+    },
+    redirects: { "Old case": "Secret case" },
+    intercept: ({ path: pathname }) => (pathname.includes("/transform/") ? { status: 500, body: "" } : undefined),
+  });
+  const repo = await repository();
+  const mapping = path.join((await repository()).root, "mapping.yaml");
+  await writeFile(mapping, "hold: [Secret case, File:Proof 1.pdf]\n");
+  await importInto(repo, wiki.address, { mapping, history: false });
+  const note = await repo.note("Paris");
+  expect(note).toContain("there, held article, \\[\\[Lyon]]");
+  expect(note).not.toMatch(/secret|old case|proof/i);
+});
+
 it("warns when something held is in the repository already", async () => {
   const wiki = await smallWiki({ edits: [edit(1, "Secret", 1, "<p>Names</p>"), edit(2, "Paris", 2, "<p>P</p>")] });
   const repo = await repository();

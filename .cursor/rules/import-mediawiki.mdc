@@ -9,6 +9,7 @@ alwaysApply: false
 - Read articles as Parsoid HTML by revision id, and keep `convertArticle` unaware of which revision it gets. History imports run older revisions through the same converter.
 - Parsoid renders the PortableInfobox extension with its headings and no values. `infobox.ts` takes the values from the template parameters in `data-mw` and has the REST `transform` endpoint render them.
 - Held articles are held for people's privacy. Have the wiki resolve every mapping title (`resolveMapping`), redirects included, and stop when one names no article. Never compare titles with our own idea of how MediaWiki spells them.
+- Ask `recogniseHeld` (`held.ts`) whether something is held, never the list of articles being imported: `--page` lists only what was asked for, and no listing has redirects from other namespaces. Check every address a note could carry, queries and talk pages included.
 - Git keeps everything for good, so names of people without an account end in `readHistory`: a `Revision` never carries one. Text goes through `withoutAddresses`, and a summary that `mayHoldAddress` is dropped. When unsure, leave it out.
 - The `Imported-from` trailer of each commit is the only record of what was imported. Don't add a state file: it could disagree with the commits.
 - A note counts as changed here when its blob isn't the last one an import wrote to that path. Comparing with any earlier one would undo a revert.

@@ -6,6 +6,7 @@ import { isRevisionFailure, revisionReader } from "./articles";
 import { openWiki, readContents, readHistory, revisionAddress, type Licence } from "./client";
 import { linkCategories, type ConvertedArticle } from "./convert";
 import { VaultWriteFailed, WikiRequestFailed, type ImportError } from "./errors";
+import { recogniseHeld } from "./held";
 import { importHistory } from "./history";
 import { EMPTY_MAPPING, readMapping, resolveMapping } from "./mapping";
 import { findImported, isNoteFile, noteTitle, writeNote } from "./notes";
@@ -154,12 +155,13 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
     }
 
     const imported = findImported(wiki, yield* readNotes(options.vault));
-    const plan = planVault(wiki, contents, mapping, imported);
+    const held = recogniseHeld(mapping.heldNames);
+    const plan = planVault(wiki, contents, mapping, imported, held, only.length > 0);
     if (!(yield* accept(plan))) return undefined;
 
     // Only the names of people without an account matter here: an article may quote one.
     const { addresses } = yield* readHistory(wiki, contents, only.length > 0);
-    const read = revisionReader({ wiki, plan, hiddenCategories: new Set(contents.hiddenCategories), heldFiles: new Set(mapping.heldFiles), addresses });
+    const read = revisionReader({ wiki, plan, hiddenCategories: new Set(contents.hiddenCategories), held, addresses });
     const converted: { note: Note; article: ConvertedArticle }[] = [];
     const existing: Note[] = [];
     const nameTaken: Note[] = [];

@@ -4,13 +4,14 @@
  */
 import { Effect } from "effect";
 import { createHash } from "node:crypto";
-import { isRevisionFailure, revisionReader, spellings, type PageContent } from "./articles";
+import { isRevisionFailure, revisionReader, type PageContent } from "./articles";
 import {
   readHistory, readRevisionAddress, revisionAddress, type Revision, type Wiki, type WikiContents,
 } from "./client";
 import { linkCategories, type Finding } from "./convert";
 import { author, commitSummary, importer } from "./credit";
 import { WikiRequestFailed } from "./errors";
+import { recogniseHeld } from "./held";
 import type { ResolvedMapping } from "./mapping";
 import { findImported, isNoteFile, noteTitle, readNote, writeNote, type NoteContent } from "./notes";
 import { LICENCE_NOTE, planVault, type Note, type Plan } from "./plan";
@@ -105,7 +106,8 @@ export const importHistory = (job: HistoryJob) =>
     const before = base === repository.head ? vault.imported : (yield* readVault(repository, wiki, repository.head)).imported;
     const commits = yield* listImportCommits(repository, base);
     const { imported } = vault;
-    const plan = planVault(wiki, contents, mapping, imported);
+    const held = recogniseHeld(mapping.heldNames);
+    const plan = planVault(wiki, contents, mapping, imported, held, job.only.length > 0);
 
     /** Each page's newest commit, and which revisions came over. */
     const lastCommits = new Map<number, (typeof commits)[number]>();
@@ -189,7 +191,7 @@ export const importHistory = (job: HistoryJob) =>
     // ---- The current text, whose tags decide which categories have a page
 
     const read = revisionReader({
-      wiki, plan, hiddenCategories: new Set(contents.hiddenCategories), heldFiles: new Set(mapping.heldFiles), addresses: history.addresses,
+      wiki, plan, hiddenCategories: new Set(contents.hiddenCategories), held, addresses: history.addresses,
     });
     const findings: { note: Note; finding: Finding }[] = [];
     const current = new Map<number, PageContent>();
@@ -220,15 +222,6 @@ export const importHistory = (job: HistoryJob) =>
     // ---- One commit for each edit
 
     const host = new URL(wiki.articleUrl).hostname;
-    const heldNames = spellings([
-      ...mapping.hold, ...mapping.heldFiles,
-      ...contents.redirects.map(({ from }) => from).filter((title) => {
-        const target = plan.find(title);
-        return target.kind === "left-out" && target.held;
-      }),
-    ]);
-    const namesHeld = (text: string) => heldNames !== undefined && text.search(heldNames) >= 0;
-
     /** What each article's note holds as the edits go by, except those that changed here. */
     const notes = new Map<number, NoteContent>();
     for (const [page, { file }] of imported.articles) if (isUntouched(file)) notes.set(page, readNote(vault.contents.get(file)!));
@@ -299,7 +292,7 @@ export const importHistory = (job: HistoryJob) =>
           changes.push({ file: note.file, content: writeNote(next) });
         }
 
-        const summary = commitSummary(revision.summary, namesHeld) ?? commitSummary(verb, namesHeld) ?? "Edit an article";
+        const summary = commitSummary(revision.summary, held.isNamedIn) ?? commitSummary(verb, held.isNamedIn) ?? "Edit an article";
         yield* writer.add({
           author: author(revision.user, host), committer: importer(host), at: revision.at, changes,
           message: `${summary}\n\n${REVISION_TRAILER}: ${from}\n`,

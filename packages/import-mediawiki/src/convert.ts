@@ -7,6 +7,7 @@ import { toHtml } from "hast-util-to-html";
 import GithubSlugger from "github-slugger";
 import { visit } from "unist-util-visit";
 import { articleAddress, type Wiki } from "./client";
+import type { Held } from "./held";
 import {
   attribute, element, findElement, findElements, hasClass, isBlank, isBlankInfobox, isElement, isInfobox, parseBody, parseData, plainText, relations, roles, text,
   type TemplateData,
@@ -61,8 +62,8 @@ export interface ConvertContext {
   readonly note: Note;
   /** Categories the wiki hides from readers, which become no tags. */
   readonly hiddenCategories: ReadonlySet<string>;
-  /** Files that stay behind, without their namespace. */
-  readonly heldFiles: ReadonlySet<string>;
+  /** Articles and files that no link may name. */
+  readonly held: Held;
 }
 
 /** Marks a link to a category until {@link linkCategories} knows which tags have pages. */
@@ -95,6 +96,8 @@ const KNOWN_EXTENSIONS = new Set([
 ]);
 /** Sets the footnotes of filled infoboxes apart from the article's own. */
 const FILLED = "infobox:";
+/** Stands for an address that names something held. */
+const HELD_ADDRESS = "held article";
 /** Below this width an image is an icon: it keeps the size the wiki showed it at. */
 const ICON_WIDTH = 200;
 
@@ -144,7 +147,7 @@ const isHidden = (node: Element) =>
 const isImageLink = (node: Element) => node.tagName === "a" && (hasClass(node, "mw-file-description") || hasClass(node, "image"));
 
 /** Writes one article. A closure rather than a class: every step shares what the ones before it found out. */
-export function convertArticle(source: ArticleSource, { wiki, plan, note, hiddenCategories, heldFiles }: ConvertContext): ConvertedArticle {
+export function convertArticle(source: ArticleSource, { wiki, plan, note, hiddenCategories, held }: ConvertContext): ConvertedArticle {
   const base = wiki.articleUrl.replace("$1", "");
   /** A link's whole address. Parsoid writes one to a page of the wiki as `./Title`, wherever its articles live. */
   const linkUrl = (href: string) => absoluteUrl(href.replace(/^\.\/([^?#]*)/, (_link, title: string) =>
@@ -253,18 +256,20 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     /** Nothing worth a link, such as a user page nobody made. */
     | { kind: "none" };
 
-  /** Whether an address leads to a held file: its page, the file, or a thumbnail of it. */
-  function isHeldFile(url: string): boolean {
-    const names = decodeFragment(url.replace(/[?#].*$/, "")).replaceAll("_", " ").split("/").map((part) => part.replace(/^[^:]+:/, ""));
-    const name = names.find((part) => heldFiles.has(part));
-    if (name !== undefined) found("held", `File:${name}`);
+  /** Whether an address names something held. */
+  function isHeld(url: string): boolean {
+    const name = held.inAddress(url);
+    if (name !== undefined) found("held", name);
     return name !== undefined;
   }
+
+  /** Whether a link's label is itself the address of something held. */
+  const isHeldAddress = (node: Element) => /^\w+:\/\//.test(plainText(node)) && held.inAddress(plainText(node)) !== undefined;
 
   function destination(node: Element): Destination {
     const href = attribute(node, "href");
     const url = href === undefined ? undefined : linkUrl(href);
-    if (href === undefined || url === undefined || isHeldFile(url)) return { kind: "none" };
+    if (href === undefined || url === undefined) return { kind: "none" };
     const fragment = /#(.+)$/.exec(url)?.[1];
     const id = fragment === undefined ? undefined : decodeFragment(fragment);
     const ownSection = (): Destination => {
@@ -272,6 +277,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
       return slug === undefined ? { kind: "none" } : { kind: "section", slug };
     };
     if (href.startsWith("#")) return ownSection();
+    if (isHeld(url)) return { kind: "none" };
 
     const address = readAddress(url);
     const unwritten = hasClass(node, "new");
@@ -315,6 +321,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
 
     const target = destination(node);
     const hasMedia = findElement(node, isMedia) !== undefined;
+    if (target.kind === "none" && isHeldAddress(node)) return [text(HELD_ADDRESS)];
     if (target.kind === "none" || isImageLink(node)) return convertAll(node.children);
     if (target.kind === "note" || target.kind === "unwritten") {
       if (hasMedia) return target.kind === "note" ? inlineHtml(node) : convertAll(node.children);
@@ -374,7 +381,8 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
       const properties: Properties = {};
       for (const name of KEPT_ATTRIBUTES) {
         const value = child.properties[name];
-        if (value !== undefined && value !== null) properties[name] = value;
+        if (value === undefined || value === null || (name === "src" && isHeld(String(value)))) continue;
+        properties[name] = value;
       }
       if (isMedia(child)) {
         const src = mediaSource(child);
@@ -384,6 +392,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
       if (child.tagName === "a") {
         if (isImageLink(child)) return inside(child);
         const target = destination(child);
+        if (target.kind === "none" && isHeldAddress(child)) return [text(HELD_ADDRESS)];
         if (target.kind === "none" || target.kind === "unwritten") return inside(child);
         const slug = target.kind === "note" && target.section ? `#${new GithubSlugger().slug(target.section)}` : "";
         const href = target.kind === "note" ? relativeAddress(note, target.note.route) + slug
@@ -425,7 +434,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
   function mediaSource(media: Element): string | undefined {
     const child = findElement(media, (candidate) => candidate.tagName === "source");
     const src = absoluteUrl(attribute(media, "src") ?? (child && attribute(child, "src")) ?? "", base);
-    return src && !isHeldFile(src) ? src : undefined;
+    return src && !isHeld(src) ? src : undefined;
   }
 
   /** An image, sound or video, from the source wiki. `standsAlone` says it isn't part of a line of text. */

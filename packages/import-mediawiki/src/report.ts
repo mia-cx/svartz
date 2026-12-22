@@ -69,8 +69,10 @@ export function writeReport({ wiki, plan, date, written, existing, nameTaken, ch
   section("Changed here", "These changed in the vault since they were imported, so newer edits on the wiki stayed there.", changedHere.map(escape));
   section("Held, but here already", "An earlier import brought these over, and git keeps every version. To take them out, start again in a new repository.",
     heldHere.map(escape));
+  // A partial import may link to something held that it didn't ask for.
+  const heldTitles = [...new Set([...plan.held, ...findings.flatMap(({ finding }) => (finding.kind === "held" ? [finding.name] : []))])];
   // Which notes a held article or file was linked from says where the text may still mention it.
-  section("Held", "The mapping file holds these for a decision. Links to them became plain text, in earlier edits too.", plan.held.map((name) => {
+  section("Held", "The mapping file holds these for a decision. Links to them became plain text, in earlier edits too.", heldTitles.map((name) => {
     const from = [...new Set(findings.filter(({ finding }) => finding.kind === "held" && finding.name === name).map(({ note }) => note))];
     return escape(name) + (from.length > 0 ? `, linked from ${articles(from)}` : "");
   }));

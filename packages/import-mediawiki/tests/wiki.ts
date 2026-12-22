@@ -119,14 +119,14 @@ export interface SmallWiki {
 const normalise = (title: string) => {
   const capital = (part: string) => part.charAt(0).toUpperCase() + part.slice(1);
   const spaced = title.replaceAll("_", " ").trim();
-  const prefix = /^(guide|file):\s*(.*)$/i.exec(spaced);
+  const prefix = /^(guide|file|user):\s*(.*)$/i.exec(spaced);
   return prefix ? `${capital(prefix[1]!.toLowerCase())}:${capital(prefix[2]!)}` : capital(spaced);
 };
 
 /** A wiki laid out as wiki.gg's are, with its API at the root. It lists two pages at a time, so listings continue. */
 export const smallWiki = ({ articles = {}, redirects: fixedRedirects = {}, edits, files = [], rights, hiddenCategories = [], articlePath = "/wiki/$1", namesApi, pages = {}, intercept }: SmallWiki): Promise<TestWiki> => {
   const document = (body: string): Answer => ({ body: `<!DOCTYPE html><html><head></head><body>${body}</body></html>` });
-  const namespaceOf = (title: string) => (title.startsWith("Guide:") ? 110 : title.startsWith("File:") ? 6 : 0);
+  const namespaceOf = (title: string) => (title.startsWith("Guide:") ? 110 : title.startsWith("File:") ? 6 : title.startsWith("User:") ? 2 : 0);
   /** The wiki as it is now. A revision's id is its place in the list of edits. */
   const current = () => {
     const revisions = edits ?? Object.entries(articles).map(([title, html], index): Edit =>
@@ -204,7 +204,7 @@ export const smallWiki = ({ articles = {}, redirects: fixedRedirects = {}, edits
     const followed = new Map<string, string>();
     const ends = asked.map(normalise).map((title) => {
       let end = title;
-      for (; redirects[end] !== undefined; end = redirects[end]!) followed.set(end, redirects[end]!);
+      for (; query.has("redirects") && redirects[end] !== undefined; end = redirects[end]!) followed.set(end, redirects[end]!);
       return end;
     });
     return json({ query: {
@@ -212,8 +212,9 @@ export const smallWiki = ({ articles = {}, redirects: fixedRedirects = {}, edits
       redirects: [...followed].map(([from, to]) => ({ from, to })),
       pages: [...new Set(ends)].map((title) => {
         const article = found.find((candidate) => candidate.title === title);
-        if (article) return { ...article, redirects: Object.keys(redirects).filter((from) => redirects[from] === title).map((from) => ({ title: from })) };
-        return files.includes(title.replace(/^File:/, "")) ? { ns: 6, title } : { ns: namespaceOf(title), title, missing: true };
+        const exists = article ?? (title in redirects || files.includes(title.replace(/^File:/, "")) ? {} : { missing: true });
+        // Like MediaWiki, only those that lead straight here.
+        return { ns: namespaceOf(title), title, ...exists, redirects: Object.keys(redirects).filter((from) => redirects[from] === title).map((from) => ({ title: from })) };
       }),
     } });
   });

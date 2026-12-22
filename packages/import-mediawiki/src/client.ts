@@ -440,6 +440,8 @@ const FILE_NAMESPACE = 6;
 export interface NamedPage {
   /** In the wiki's own spelling; without its namespace when it's a file. */
   readonly title: string;
+  /** With its namespace, whatever it is. */
+  readonly fullTitle: string;
   readonly isFile: boolean;
 }
 
@@ -459,8 +461,8 @@ export const resolveTitles = (wiki: Wiki, titles: readonly string[]) =>
     const articles = new Set(wiki.namespaces.filter((namespace) => namespace.content).map(({ id }) => id));
     const existing = new Map(mergePages(answers).filter((page) => (!page.missing || page.known) && !page.invalid)
       .flatMap((page): [string, NamedPage][] => {
-        if (page.ns === FILE_NAMESPACE) return [[page.title, { title: page.title.replace(/^[^:]+:/, ""), isFile: true }]];
-        return articles.has(page.ns ?? 0) ? [[page.title, { title: page.title, isFile: false }]] : [];
+        if (page.ns === FILE_NAMESPACE) return [[page.title, { title: page.title.replace(/^[^:]+:/, ""), fullTitle: page.title, isFile: true }]];
+        return articles.has(page.ns ?? 0) ? [[page.title, { title: page.title, fullTitle: page.title, isFile: false }]] : [];
       }));
     return new Map(titles.map((asked) => {
       let title = asked.normalize("NFC");
@@ -468,6 +470,32 @@ export const resolveTitles = (wiki: Wiki, titles: readonly string[]) =>
       return [asked, existing.get(title)];
     }));
   });
+
+/** Every redirect that leads to one of `titles`, straight or through others, from anywhere on the wiki. */
+export const readRedirectsTo = (wiki: Wiki, titles: readonly string[]) =>
+  Effect.gen(function* () {
+    const ends = new Map(titles.map((title) => [title, title]));
+    for (let next = [...titles]; next.length > 0;) {
+      const pages = mergePages((yield* Effect.forEach(chunks(next, TITLES_PER_REQUEST), (some) => callApiFully(wiki.api, {
+        action: "query", prop: "redirects", rdlimit: "max", titles: some.join("|"),
+      }))).flat());
+      next = [];
+      for (const page of pages) {
+        for (const { title } of page.redirects ?? []) {
+          if (ends.has(title)) continue;
+          ends.set(title, ends.get(page.title)!);
+          next.push(title);
+        }
+      }
+    }
+    return [...ends].filter(([from]) => !titles.includes(from)).map(([from, to]) => ({ from, to }));
+  });
+
+/** A file's name when `title` is in the file namespace, whatever the wiki calls it. */
+export const fileName = (wiki: Wiki, title: string): string | undefined => {
+  const namespace = wiki.namespaces.find(({ id }) => id === FILE_NAMESPACE);
+  return namespace && title.startsWith(`${namespace.name}:`) ? title.slice(namespace.name.length + 1) : undefined;
+};
 
 const restUrl = (wiki: Wiki, path: string) => `${wiki.api.replace(/api\.php$/, "rest.php")}/v1/${path}`;
 const titleInPath = (title: string) => encodeURIComponent(title.replaceAll(" ", "_"));

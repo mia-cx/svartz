@@ -82,7 +82,7 @@ npx svartz import wikiplace.live --mapping mapping.yaml
 
 Write a title in any way the wiki itself accepts. If the wiki has since renamed the article, the old title still counts. The import stops before it writes anything when the file names an article the wiki doesn't have, so a typo can't let a held article through.
 
-What's held stays out of the history as well. No edit of a held article comes over, links to held articles and files become plain text in every edit of the others, and an edit summary that names one is left out. The report says which articles linked to them. It can't tell when an older edit of another article has the same text in it, so check those articles' histories before you publish. The report itself stays out of git, because it names what's held.
+What's held stays out of the history as well. No edit of a held article comes over, links to held articles and files, or to redirects that lead to them, become plain text in every edit of the others, and an edit summary that names one is left out. The report says which articles linked to them. It can't tell when an older edit of another article has the same text in it, so check those articles' histories before you publish. The report itself stays out of git, because it names what's held.
 
 A mapping only counts for edits that aren't imported yet. To hold something you already imported, start again in a new repository.
 

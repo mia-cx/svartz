@@ -2,8 +2,9 @@
 import { Effect } from "effect";
 import { readFile } from "node:fs/promises";
 import { parse } from "yaml";
-import { resolveTitles, type Wiki } from "./client";
+import { fileName, readRedirectsTo, resolveTitles, type NamedPage, type Wiki } from "./client";
 import { MappingInvalid } from "./errors";
+import type { HeldName } from "./held";
 
 export interface Mapping {
   /** Articles that don't come over. */
@@ -16,6 +17,8 @@ export interface Mapping {
 export interface ResolvedMapping extends Mapping {
   /** Held files, without their namespace: articles show neither them nor links to them. */
   readonly heldFiles: readonly string[];
+  /** Every name that leads to something held, so no link can give it away. */
+  readonly heldNames: readonly HeldName[];
 }
 
 export const EMPTY_MAPPING: Mapping = { skip: [], hold: [] };
@@ -70,5 +73,15 @@ export const resolveMapping = (wiki: Wiki, mapping: Mapping) =>
     }
     const named = (titles: readonly string[], isFile: boolean) =>
       [...new Set(titles.map((title) => resolved.get(title)!).filter((page) => page.isFile === isFile).map(({ title }) => title))];
-    return { skip: named(mapping.skip, false), hold: named(mapping.hold, false), heldFiles: named(mapping.hold, true) } satisfies ResolvedMapping;
+    const held = new Map(mapping.hold.map((title) => resolved.get(title)!).map((page) => [page.fullTitle, page]));
+    // A listing of the wiki's articles misses redirects from elsewhere, and a partial import lists hardly any.
+    const redirects = held.size > 0 ? yield* readRedirectsTo(wiki, [...held.keys()]) : [];
+    const label = ({ title, isFile }: NamedPage) => (isFile ? `File:${title}` : title);
+    const heldNames = [...[...held.keys()].map((title) => ({ from: title, to: title })), ...redirects].map(({ from, to }): HeldName => {
+      const file = fileName(wiki, from);
+      return { name: file ?? from, of: label(held.get(to)!), isFile: file !== undefined };
+    });
+    return {
+      skip: named(mapping.skip, false), hold: named(mapping.hold, false), heldFiles: named(mapping.hold, true), heldNames,
+    } satisfies ResolvedMapping;
   });

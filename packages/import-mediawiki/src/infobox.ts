@@ -6,6 +6,7 @@ import type { Element } from "hast";
 import { Effect } from "effect";
 import { isPageFailure, readPage, renderWikitext, type Wiki } from "./client";
 import type { WikiRequestFailed } from "./errors";
+import type { Held } from "./held";
 import {
   attribute, findElement, findElements, isBlankInfobox, isElement, parseBody, parseData, roles, type TemplateData,
 } from "./html";
@@ -78,13 +79,18 @@ const textOf = (node: Element): string =>
     return `<${child.tagName}>${textOf(child)}</${child.tagName}>`;
   }).join("");
 
+/** Wikitext whose links to anything held are down to their labels. */
+const withoutHeldLinks = (wikitext: string, held: Held): string =>
+  wikitext.replace(/\[\[:?([^\]|]+)(?:\|([^\]]*))?\]\]/g, (link, target: string, label?: string) =>
+    (held.inAddress(target) === undefined ? link : label?.split("|").at(-1) || "held article"));
+
 const escapeHtml = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 /**
  * A filler that reads each infobox template's definition once, and has the wiki render an article's infoboxes again only
  * when an edit changed them.
  */
-export function infoboxFiller(wiki: Wiki) {
+export function infoboxFiller(wiki: Wiki, held: Held) {
   const rendered = new Map<string, { readonly wikitext: string; readonly boxes: FilledInfoboxes }>();
   const definitions = new Map<string, string | undefined>();
 
@@ -129,7 +135,7 @@ export function infoboxFiller(wiki: Wiki) {
       if (last?.wikitext === wikitext) return last.boxes;
       const filled = yield* renderWikitext(wiki, title, wikitext).pipe(
         Effect.map((html) => ({ html, raw: false })),
-        Effect.catchIf(isPageFailure, () => Effect.succeed({ html: write(escapeHtml), raw: true })),
+        Effect.catchIf(isPageFailure, () => Effect.succeed({ html: write((value) => escapeHtml(withoutHeldLinks(value, held))), raw: true })),
       );
       rendered.set(title, { wikitext, boxes: filled });
       return filled;

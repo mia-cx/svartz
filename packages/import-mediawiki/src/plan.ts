@@ -1,6 +1,7 @@
 /** Decides, before any article is read, which note each one becomes, so every link can be written the first time. */
 import { pathRoute } from "@svartz/plugins/routes";
 import type { Redirect, Wiki, WikiContents, WikiPage } from "./client";
+import type { Held } from "./held";
 import type { ResolvedMapping } from "./mapping";
 import type { ImportedNotes } from "./notes";
 
@@ -93,9 +94,11 @@ function followRedirect(redirects: ReadonlyMap<string, Redirect>, title: string)
 
 /**
  * Lays the wiki's articles out as notes, leaving out what the mapping says. Articles the vault holds already, `imported`,
- * keep the file they have.
+ * keep the file they have. `isPartial` says the contents are only the articles somebody asked for.
  */
-export function planVault(wiki: Wiki, contents: WikiContents, mapping: ResolvedMapping, imported: ImportedNotes): Plan {
+export function planVault(
+  wiki: Wiki, contents: WikiContents, mapping: ResolvedMapping, imported: ImportedNotes, heldOnWiki: Held, isPartial: boolean,
+): Plan {
   const pages = new Map(contents.pages.map((page) => [page.title, page]));
   const redirects = new Map(contents.redirects.map((redirect) => [redirect.from, redirect]));
   // A partial import leaves most of the wiki out already, so only the articles it asked for count.
@@ -139,6 +142,9 @@ export function planVault(wiki: Wiki, contents: WikiContents, mapping: ResolvedM
     const { namespace, name } = splitNamespace(wiki, title);
     if (namespace?.id === CATEGORY_NAMESPACE) return { kind: "category", name };
     const full = namespace ? `${namespace.name}:${name}` : title;
+    // Held whether or not this import lists the article: a partial one doesn't.
+    const heldTitle = pages.has(full) && !leftOut.has(full) ? undefined : heldOnWiki.article(full);
+    if (heldTitle !== undefined) return { kind: "left-out", title: heldTitle, held: true };
     const known = pages.has(full) || redirects.has(full) ? full : titlesInAnyCase.get(full.toLowerCase());
     if (known === undefined) {
       return namespace && !namespace.content ? { kind: "other", title: full } : { kind: "unwritten", title: full };
@@ -146,7 +152,7 @@ export function planVault(wiki: Wiki, contents: WikiContents, mapping: ResolvedM
     const end = followRedirect(redirects, known);
     const note = end && notesByTitle.get(end.title);
     if (note) return { kind: "note", note, section: end.section };
-    return end && pages.has(end.title) ? { kind: "left-out", title: end.title, held: held.includes(end.title) } : { kind: "other", title: known };
+    return end && pages.has(end.title) ? { kind: "left-out", title: end.title, held: false } : { kind: "other", title: known };
   };
 
   const pastNote = (page: WikiPage, isTaken: (file: string) => boolean): Note => {
@@ -158,5 +164,5 @@ export function planVault(wiki: Wiki, contents: WikiContents, mapping: ResolvedM
     return { page, path, file: `${path}.md`, route, aliases: path === page.title ? [] : [page.title] };
   };
 
-  return { notes, skipped, held: [...held, ...mapping.heldFiles.map((name) => `File:${name}`)], renamed, deadRedirects, find, pastNote };
+  return { notes, skipped, held: [...held, ...(isPartial ? [] : mapping.heldFiles.map((name) => `File:${name}`))], renamed, deadRedirects, find, pastNote };
 }
