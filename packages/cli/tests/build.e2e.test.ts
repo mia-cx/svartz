@@ -1,5 +1,5 @@
 import { access, cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import os from "node:os";
@@ -607,29 +607,11 @@ describe("svartz CLI", () => {
       await once(server, "listening");
       const address = server.address();
       if (!address || typeof address === "string") throw new Error("Static server has no port");
-      const browserPort = address.port + 1;
-      const browserProfile = await mkdtemp(resolve(os.tmpdir(), "svartz-static-browser-"));
-      const browserProcess = spawn(chromium.executablePath(), [
-        "--headless=new", "--no-sandbox", "--disable-dev-shm-usage",
-        `--remote-debugging-port=${browserPort}`,
-        `--user-data-dir=${browserProfile}`,
-      ], { stdio: "ignore" });
       try {
-        let browser: Awaited<ReturnType<typeof chromium.connectOverCDP>> | undefined;
-        for (let attempt = 0; attempt < 50; attempt++) {
-          try {
-            browser = await chromium.connectOverCDP(`http://127.0.0.1:${browserPort}`);
-            break;
-          } catch {
-            if (browserProcess.exitCode !== null) throw new Error("Chromium exited before CDP was ready");
-            await new Promise((done) => setTimeout(done, 100));
-          }
-        }
-        if (!browser) throw new Error("Chromium CDP did not become ready");
+        const browser = await chromium.launch();
         try {
-          const page = await browser.contexts()[0]!.newPage();
           // Desktop width: on phones the minimal theme moves the explorer into a closed drawer.
-          await page.setViewportSize({ width: 1280, height: 800 });
+          const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
           const cdp = await page.context().newCDPSession(page);
           await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
           const errors: string[] = [];
@@ -667,9 +649,6 @@ describe("svartz CLI", () => {
           await browser.close();
         }
       } finally {
-        browserProcess.kill("SIGTERM");
-        if (browserProcess.exitCode === null) await once(browserProcess, "exit");
-        await rm(browserProfile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         server.close();
         await once(server, "close");
       }

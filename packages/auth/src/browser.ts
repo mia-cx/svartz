@@ -4,8 +4,11 @@
  */
 import type { BrowserScriptContext } from "@svartz/core";
 import { PROVIDER_MARKS, type Mark } from "./marks";
+import { keepPopovers } from "./popovers";
 import type { ProviderId } from "./providers";
 import { REPUTATION_BADGE_CLASS, reputationBadgeParts, reputationLabel } from "./reputation-badge";
+
+export { keepPopovers } from "./popovers";
 
 /** An account's reputation as a badge to follow its name, as `reputationBadgeHtml` renders it on the server. */
 export function reputationBadge(score: number): HTMLSpanElement {
@@ -116,16 +119,12 @@ export function openSignIn(returnTo = `${location.pathname}${location.search}${l
   if (!config) throw new Error("[svartz:auth] enable the auth plugin on this vault to open the sign-in dialog");
   if (document.querySelector("dialog.sv-auth[open]")) return;
   const opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-  // Opening a modal hides every auto popover, such as a card the opener sits in. They reopen, outermost first, when
-  // the dialog closes, so focus goes back to a control the reader can see.
-  const popovers: HTMLElement[] = [];
-  for (let node = opener?.closest<HTMLElement>(":popover-open"); node; node = node.parentElement?.closest<HTMLElement>(":popover-open")) {
-    popovers.unshift(node);
-  }
+  // Focus goes back to a control the reader can see: a card the opener sits in opens again first.
+  const reopen = keepPopovers(opener);
   const dialog = render(config, returnTo);
   dialog.addEventListener("close", () => {
     dialog.remove();
-    for (const popover of popovers) if (popover.isConnected && !popover.matches(":popover-open")) popover.showPopover();
+    reopen();
     opener?.focus();
   }, { once: true });
   document.body.append(dialog);
