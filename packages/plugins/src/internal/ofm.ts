@@ -145,8 +145,13 @@ function sanitizeMarkdownForSvelte(markdown: string): string {
     .join("\n");
 }
 
-/** Link tags in parsed prose while leaving code, HTML, and authored links alone. */
-export function transformInlineTags(markdown: string, sourceSlug: string, tagsRoute: string): { content: string; tags: string[] } {
+const NOTHING_HIDDEN: ReadonlySet<string> = new Set();
+
+/**
+ * Link tags in parsed prose while leaving code, HTML, and authored links alone. A tag whose page gives way to a note
+ * among the `hidden` slugs stays text.
+ */
+export function transformInlineTags(markdown: string, sourceSlug: string, tagsRoute: string, hidden = NOTHING_HIDDEN): { content: string; tags: string[] } {
   const tags = new Set<string>();
   const replacements: { start: number; end: number; html: string }[] = [];
   const htmlLinks = [...markdown.matchAll(/<a\b[^>]*>[\s\S]*?<\/a\s*>/gi)]
@@ -168,6 +173,7 @@ export function transformInlineTags(markdown: string, sourceSlug: string, tagsRo
       const offset = start + match.index! + match[1]!.length;
       if (htmlLinks.some((link) => link.start <= offset && offset < link.end)) continue;
       tags.add(tag);
+      if (hidden.has(target.slice(1, -1))) continue;
       replacements.push({ start: offset, end: offset + rawTag.length + 1,
         html: `<a class="tag-link" href="${href}">#${rawTag}</a>` });
     }
@@ -180,7 +186,7 @@ export function transformInlineTags(markdown: string, sourceSlug: string, tagsRo
 }
 
 /** Comments, highlights, callout markers, inline tags, and Svelte-safe escaping for one Markdown body. */
-export function transformMarkdown(markdown: string, sourceSlug: string, tagsRoute: string, executable: boolean): { content: string; tags: string[] } {
+export function transformMarkdown(markdown: string, sourceSlug: string, tagsRoute: string, executable: boolean, hidden = NOTHING_HIDDEN): { content: string; tags: string[] } {
   const store = createSegmentStore(markdown);
   const protectedCode = protectCode(markdown, store, executable);
   const normalizedComments = normalizeComments(protectedCode);
@@ -188,6 +194,6 @@ export function transformMarkdown(markdown: string, sourceSlug: string, tagsRout
   const transformed = sanitizeMarkdownForSvelte(
     transformCallouts(transformHighlights(protectedComments)),
   );
-  const tagged = transformInlineTags(transformed, sourceSlug, tagsRoute);
+  const tagged = transformInlineTags(transformed, sourceSlug, tagsRoute, hidden);
   return { content: restoreSegments(tagged.content, store), tags: tagged.tags };
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { VaultView } from '@svartz/core';
-import { pageCrumbs } from './crumbs.js';
+import { listingHref, pageCrumbs, tagHrefFor } from './crumbs.js';
 
 const vault = {
 	routes: { mountPath: '/notes' },
@@ -16,6 +16,14 @@ const route = (id: string, pattern: string, slug?: string) => ({
 	route: { id, pattern },
 	pathname: '',
 	params: { slug }
+});
+
+// Proves no link leads a reader to the password prompt of a note they aren't meant to know of.
+it("links no listing whose address a hidden note has, and no tag without a page", () => {
+	const routes = { ...vault.routes, notes: ['/notes/', '/notes/log/day-1/', '/notes/feed/'] };
+	const site = { ...vault, routes } as VaultView;
+	expect([listingHref(site, 'feed'), listingHref(site, 'tags'), listingHref(site, 'log/day-1')]).toEqual([undefined, '/notes/tags/', '/notes/log/day-1/']);
+	expect([tagHrefFor(site)('weather'), tagHrefFor(site)('secret')]).toEqual(['/notes/tags/weather/', undefined]);
 });
 
 describe('pageCrumbs', () => {

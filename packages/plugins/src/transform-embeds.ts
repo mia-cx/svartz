@@ -4,7 +4,7 @@ import { definePlugin, type RawLink } from "@svartz/core";
 import { buildSlugMap, resolveLink } from "./internal/resolve";
 import { createAssetResolver } from "./internal/asset-references";
 import { encodeAttachmentPath, renderAssetEmbed, splitEmbedInner } from "./internal/attachments";
-import { alternateNames } from "./internal/routes";
+import { alternateNames, hiddenSlugs } from "./internal/routes";
 import { replaceEmbeds, replaceHtmlNoteLinks } from "./internal/link-spans";
 import { extractSectionMarkdown, findWikilinkSpans, type PositionedLink } from "./internal/parse";
 import { transformMarkdown } from "./transform-ofm";
@@ -71,6 +71,7 @@ export const transformEmbeds = definePlugin(() => ({
         (ctx.meta.get("sourceBodies") as Map<string, string> | undefined) ?? new Map();
       const routes = ctx.config.theme.routes as { tags?: string } | undefined;
       const tagsRoute = routes?.tags ?? "tags";
+      const hidden = hiddenSlugs(ctx.files);
       const noteBySlug = new Map(noteFiles.map((file) => [file.slug, file] as const));
       const resolveAsset = createAssetResolver(assetFiles);
 
@@ -162,7 +163,7 @@ export const transformEmbeds = definePlugin(() => ({
           (markdown, link) => markdown.slice(0, link.start) + linkHtml(link) + markdown.slice(link.end),
           expanded,
         );
-        const tagged = transformMarkdown(linked, sourceSlug, tagsRoute, false);
+        const tagged = transformMarkdown(linked, sourceSlug, tagsRoute, false, hidden);
         for (const tag of tagged.tags) hostTags.add(tag);
 
         return [

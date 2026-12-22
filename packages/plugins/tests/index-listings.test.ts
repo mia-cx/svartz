@@ -182,6 +182,8 @@ it("leaves a listing out of the index where a hidden protected note holds its ad
 
   indexContent().indexContent!.run(ctx);
   expect(ctx.index?.routes).toMatchObject({ tags: ["/blog/tags/"], feed: [], theme: ["/blog/notices/outdated/"] });
+  // Nor does the category itself, whose link would lead readers to a password prompt.
+  expect(ctx.index?.tags).toEqual([]);
   // The page itself still builds.
   expect(ctx.index?.routes.all).toContain("/blog/notices/stub/");
 });
