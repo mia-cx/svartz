@@ -1,6 +1,6 @@
 /**
  * The Reports panel, at `/-/dashboard/moderation/reports/`: the vault's open reports, oldest first, each with what it's
- * about and the reader's reason, or with `?view=closed` the closed ones. Plain HTML forms post to this plugin's routes
+ * about and the reader's reason, or with `?view=closed` the closed ones, a page at a time (`?page=<n>`). Plain HTML forms post to this plugin's routes
  * to resolve or dismiss a report, and to the owning plugin's own routes to act on what was reported: annotations' to
  * hide a comment or unhide it, submissions' to close a submission. Each action shows only to a viewer holding the
  * owning plugin's permission, which its route checks again. A report about an account, a comment one wrote, or an edit
@@ -32,6 +32,8 @@ export const PANEL = "reports";
 const TITLE = "Reports";
 /** Reports one view lists; the count above it says how many there are in all. */
 const SHOWN = 100;
+/** A page of closed reports, counting from 1. The open ones are a queue: closing the oldest brings up the next. */
+const PAGE_NUMBER = /^[1-9]\d{0,5}$/;
 
 /** The owning plugins' permissions to act on what was reported. */
 const HIDE_COMMENTS = "annotations:comments:delete";
@@ -162,7 +164,7 @@ async function lookUp(context: PageContext, data: BuildData, viewer: Account | n
 }
 
 /** Says what each report is about, with what this vault knows of it now, and offers the owning plugins' actions. */
-function describer(context: PageContext, data: BuildData, known: Known) {
+function describer(context: PageContext, data: BuildData, known: Known, page: number) {
   const vault = context.vault.id;
   const root = vaultPath(context);
   // Page URLs from the build are below the deployment base.
@@ -181,7 +183,7 @@ function describer(context: PageContext, data: BuildData, known: Known) {
   return (report: Report, describedBy: string): Shown => {
     const { kind, id } = report.target;
     const open = report.state === "open";
-    const back = (status: string) => `${reportsPath(context)}?${open ? "" : "view=closed&"}status=${status}#report-${report.id}`;
+    const back = (status: string) => `${reportsPath(context)}?${open ? "" : `view=closed&${page > 1 ? `page=${page}&` : ""}`}status=${status}#report-${report.id}`;
     switch (kind) {
       case "page":
         return { what: pageLink(id), actions: [] };
@@ -265,12 +267,15 @@ ${closed}${actions}
 }
 
 /** The panel's page: the view's tabs, the last form's message, and its reports. */
-async function reportsPage(request: Request, context: PageContext, data: BuildData, db: Database): Promise<PluginPage> {
+async function reportsPage(request: Request, context: PageContext, data: BuildData, db: Database): Promise<PluginPage | undefined> {
   const query = new URL(request.url).searchParams;
   const open = query.get("view") !== "closed";
+  const asked = (!open && query.get("page")) || "1";
+  if (!PAGE_NUMBER.test(asked)) return undefined;
+  const page = Number(asked);
   const viewer = await readAccount(request, context.env);
-  const listed = await listReports(db, context.vault.id, open, SHOWN);
-  const describe = describer(context, data, await lookUp(context, data, viewer, listed.reports));
+  const listed = await listReports(db, context.vault.id, open, SHOWN, (page - 1) * SHOWN);
+  const describe = describer(context, data, await lookUp(context, data, viewer, listed.reports), page);
   const items = listed.reports.map((report) => reportItem(report, describe(report, `report-${report.id}-target`), context));
   const status = STATUSES.get(query.get("status") ?? "");
   const message = status
@@ -279,7 +284,12 @@ async function reportsPage(request: Request, context: PageContext, data: BuildDa
   const here = reportsPath(context);
   const tab = (label: string, count: number, href: string, current: boolean) =>
     `<li><a href="${escape(href)}"${current ? ' aria-current="page"' : ""}>${label} <span class="sv-moderation-count">${count}</span></a></li>`;
-  const empty = open ? "No open reports." : "No closed reports yet.";
+  const closedPage = (to: number, label: string) => `<a href="${escape(`${here}?view=closed${to > 1 ? `&page=${to}` : ""}`)}">${label}</a>`;
+  const pages = open ? [] : [
+    ...page > 1 ? [closedPage(page - 1, "Newer reports")] : [],
+    ...listed.closed > page * SHOWN ? [closedPage(page + 1, "Older reports")] : [],
+  ];
+  const empty = open ? "No open reports." : page > 1 ? "No older reports." : "No closed reports yet.";
   return {
     title: TITLE,
     html: `<div class="sv-account sv-dashboard sv-moderation">
@@ -287,6 +297,7 @@ async function reportsPage(request: Request, context: PageContext, data: BuildDa
 <nav class="sv-moderation-views" aria-label="Reports"><ul>${tab("Open", listed.open, here, open)}${tab("Closed", listed.closed, `${here}?view=closed`, !open)}</ul></nav>
 ${message}
 ${items.length ? `<ol class="sv-moderation-reports">${items.join("\n")}</ol>` : `<p class="sv-account-muted">${empty}</p>`}
+${pages.length ? `<nav class="sv-moderation-pages" aria-label="Closed reports pages">${pages.join("")}</nav>` : ""}
 </div>`,
   };
 }

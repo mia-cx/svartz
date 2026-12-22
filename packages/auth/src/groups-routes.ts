@@ -10,7 +10,7 @@
  * - `POST groups/<name>/promote/` makes member `handle` an owner; owners only.
  * - `POST groups/link/` links `group` to the object `scope` and `path` name, and `POST groups/unlink/` unlinks it from
  *   `object`: only for holders of `auth:group-links:write` on the vault, and audited.
- * - `POST groups/delete/` deletes `group` with its members, invitations, links and grants, audited. A group is the whole
+ * - `POST groups/delete/` deletes `group`, created at `created`, with its members, invitations, links and grants, audited. A group is the whole
  *   site's, so only for holders of `auth:group-links:write` on the site, and when it holds grants, of
  *   `auth:grants:write` there too. The panel's `?delete=<name>` lists what goes and asks first.
  *
@@ -81,8 +81,12 @@ export async function groupsRoute(request: Request, path: string, context: Serve
     const to = (status: GroupStatus) => back(url, panelPath(context), status, { group: name }, "sv-dashboard-groups");
     // Deleting a group removes its grants, wherever they are: a change to grants on the whole site.
     const grants = await can(session.account, GRANTS_WRITE, {}, context.env);
-    if (await deleteGroup(db, actor, name, { grants })) return to("group-deleted");
-    return to(await groupExists(db, name) ? "group-delete-granted" : "group-delete-unknown");
+    const createdAt = field("created");
+    if (await deleteGroup(db, actor, { name, createdAt }, { grants })) return to("group-deleted");
+    const group = await groupDetail(db, name);
+    // The group the page listed is gone; another took its name since.
+    if (group && group.createdAt !== createdAt) return to("group-delete-replaced");
+    return to(group ? "group-delete-granted" : "group-delete-unknown");
   }
 
   if (linking) {
@@ -213,7 +217,7 @@ export function groupsPanel({ vaults, paths }: { vaults: (context: ServerContext
             ...grantLosses(await grantsOf(db, "group", group.name), permissionName),
           ],
           action: `${context.base}/groups/delete/`,
-          fields: { group: group.name },
+          fields: { group: group.name, created: group.createdAt },
           label: "Delete group",
           cancel: `${here}#sv-dashboard-groups`,
         });

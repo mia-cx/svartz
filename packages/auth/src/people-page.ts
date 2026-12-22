@@ -37,6 +37,7 @@ const STATUSES: Readonly<Record<string, { section: Section; error: boolean; fiel
   },
   "role-deleted": { section: "roles", error: false, text: (_, role) => `Role ${role} deleted.` },
   "role-delete-unknown": { section: "roles", error: true, text: (_, role) => `There's no role named ${role} any more.` },
+  "role-delete-replaced": { section: "roles", error: true, text: (_, role) => `${role} isn't the role you were shown: that one is gone. Look at this one before you delete it.` },
   "role-delete-earned": { section: "roles", error: true, text: (_, role) => `Someone earned ${role} through reputation. Only an admin can delete it.` },
   "member-added": { section: "roles", error: false, text: (who, role) => `@${who} now holds ${role}.` },
   "member-held": { section: "roles", error: false, text: (who, role) => `@${who} already holds ${role}.` },

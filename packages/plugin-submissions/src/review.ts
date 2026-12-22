@@ -55,7 +55,7 @@ import {
   type ReviewEvent,
 } from "./github";
 import type { createGuard } from "./guard";
-import { readBranch, readSubmission, targetsContent, writeComment, writeReview, type Mirror, type Statement } from "./mirror";
+import { readBranch, readSubmission, targetsContent, writeBase, writeComment, writeReview, type Mirror, type Statement } from "./mirror";
 import { conversation, verdictAndComments } from "./my-submissions";
 import { REVIEW } from "./permissions";
 import { pause, resumeAt } from "./reconcile";
@@ -257,7 +257,12 @@ export function createReview(setup: ReviewSetup) {
    */
   async function inspect(number: number, mirror: Mirror, may: Reviewer, context: ServerContext, github: GitHubTarget): Promise<Inspected> {
     const pull = await readPullRequest(github, number);
-    if (!pull || !sameRepository(pull.baseRepo, setup.repo) || pull.baseRef !== await contentBranch(mirror, github)) throw notFound();
+    if (!pull || !sameRepository(pull.baseRepo, setup.repo)) throw notFound();
+    if (pull.baseRef !== await contentBranch(mirror, github)) {
+      // The poll lists only the content branch's, so nothing else would correct a row that still says it is one.
+      await writeBase(mirror, number, pull.baseRef).run();
+      throw notFound();
+    }
     const { files, complete } = await readChanges(github, pull.baseSha, pull.headSha);
     const allowed = await Promise.all(files.map(async (file) => await may.path(file.path) && (file.previousPath === undefined || await may.path(file.previousPath))));
     const reader = setup.reader(context);

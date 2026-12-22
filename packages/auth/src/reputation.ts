@@ -145,9 +145,17 @@ async function promote(db: Database, account?: string): Promise<void> {
   ]);
 }
 
-/** Whether reputation gave `account` `role`, whether or not it still holds it. */
+/**
+ * SQL true when reputation gave the account `account` the role `role` as it exists now, both SQL expressions: a role
+ * created again after it was deleted is a new one, which nobody earned yet. {@link promote} still never gives a role
+ * of the same name twice.
+ */
+export const earned = (account: string, role: string) => `EXISTS (SELECT 1 FROM auth_reputation_promotions p JOIN auth_roles r ON r.name = p.role
+  WHERE p.account_id = ${account} AND p.role = ${role} AND p.promoted_at >= r.created_at)`;
+
+/** Whether reputation gave `account` `role`, whether or not it still holds it; see {@link earned}. */
 export async function wasPromoted(db: Database, account: string, role: string): Promise<boolean> {
-  const { results } = await db.prepare("SELECT 1 FROM auth_reputation_promotions WHERE account_id = ? AND role = ?").bind(account, role).all();
+  const { results } = await db.prepare(`SELECT 1 WHERE ${earned("?1", "?2")}`).bind(account, role).all();
   return results.length > 0;
 }
 

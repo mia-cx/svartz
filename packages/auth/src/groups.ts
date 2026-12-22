@@ -50,6 +50,8 @@ export interface GroupDetail extends Group {
   readonly invitations: readonly { readonly handle: string; readonly name: string }[];
   /** The objects a moderator linked the group to. */
   readonly links: readonly string[];
+  /** ISO 8601. Tells it from another group that takes its name once it is deleted. */
+  readonly createdAt: string;
 }
 
 /** A group as the moderators' Groups panel lists it: who owns it, where it is linked, and whether it holds any grant. */
@@ -124,18 +126,19 @@ export async function groupsOf(db: Database, account: string): Promise<{
 /** Group `name` with its members, open invitations and links; `undefined` when there is none. */
 export async function groupDetail(db: Database, name: string): Promise<GroupDetail | undefined> {
   const [groups, members, invitations, links] = await db.batch([
-    db.prepare("SELECT name, display_name FROM auth_groups WHERE name = ?").bind(name),
+    db.prepare("SELECT name, display_name, created_at FROM auth_groups WHERE name = ?").bind(name),
     db.prepare(`SELECT a.handle, a.name, m.owner FROM auth_group_members m JOIN auth_accounts a ON a.id = m.account_id
       WHERE m.group_name = ? ORDER BY m.owner DESC, a.handle`).bind(name),
     db.prepare(`SELECT a.handle, a.name FROM auth_group_invitations i JOIN auth_accounts a ON a.id = i.account_id
       WHERE i.group_name = ? ORDER BY a.handle`).bind(name),
     db.prepare("SELECT object FROM auth_group_links WHERE group_name = ? ORDER BY object").bind(name),
   ]);
-  const group = groups!.results[0] as { name: string; display_name: string } | undefined;
+  const group = groups!.results[0] as { name: string; display_name: string; created_at: string } | undefined;
   if (!group) return undefined;
   return {
     name: group.name,
     displayName: group.display_name,
+    createdAt: group.created_at,
     members: (members!.results as Array<{ handle: string; name: string; owner: number }>)
       .map(({ handle, name: display, owner }) => ({ handle, name: display, owner: owner === 1 })),
     invitations: invitations!.results as Array<{ handle: string; name: string }>,
@@ -250,12 +253,13 @@ export async function grantsOf(db: Database, actorType: "group" | "role", id: st
 /**
  * Delete group `name` with its members, invitations, links and grants, recording how many and which in one entry. The
  * log's earlier entries about it stay. With `grants` false, only a group that holds none, whatever the caller read
- * before: `false`, changing nothing, otherwise, and when there is no such group.
+ * before: `false`, changing nothing, otherwise, and when no group of that name was created at `createdAt`, as when it was
+ * deleted and made again since the caller read it.
  */
-export async function deleteGroup(db: Database, actor: Actor, name: string, { grants }: { readonly grants: boolean }): Promise<boolean> {
+export async function deleteGroup(db: Database, actor: Actor, { name, createdAt }: Pick<GroupDetail, "name" | "createdAt">, { grants }: { readonly grants: boolean }): Promise<boolean> {
   const held = "SELECT 1 FROM auth_grants WHERE actor_type = 'group' AND actor_id = ?1";
-  const allowed = `EXISTS (SELECT 1 FROM auth_groups WHERE name = ?1) AND (?2 = 1 OR NOT EXISTS (${held}))`;
-  const values = [name, grants ? 1 : 0];
+  const allowed = `EXISTS (SELECT 1 FROM auth_groups WHERE name = ?1 AND created_at = ?3) AND (?2 = 1 OR NOT EXISTS (${held}))`;
+  const values = [name, grants ? 1 : 0, createdAt];
   const remove = (from: string) => db.prepare(`DELETE FROM ${from} AND ${allowed}`).bind(...values);
   const [recorded] = await db.batch([
     // First, while what it counts is still there. Each statement checks the same condition, so all of them run or none.

@@ -50,6 +50,7 @@ const PANEL_STATUSES: Readonly<Record<string, Status>> = {
 const DELETE_STATUSES: Readonly<Record<string, Status>> = {
   "group-deleted": { error: false, text: (_, group) => `${group} is deleted.` },
   "group-delete-unknown": { error: true, text: (_, group) => `There's no group named ${group} any more.` },
+  "group-delete-replaced": { error: true, text: (_, group) => `${group} isn't the group you were shown: that one is gone. Look at this one before you delete it.` },
   "group-delete-granted": { error: true, text: (_, group) => `${group} holds grants, which your account can't change. Ask an admin to delete it.` },
 };
 

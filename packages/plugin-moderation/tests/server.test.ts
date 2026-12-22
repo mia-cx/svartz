@@ -430,6 +430,27 @@ describe("the Reports panel", () => {
     expect(await panel(site, alan, "?view=closed")).not.toContain("Unhide comment");
   });
 
+  // Proves an old hide can still be undone: closed reports page past the first 100, and unhiding comes back to the page.
+  it("reaches a hidden comment's report behind a hundred newer ones", async () => {
+    const { db, site, ada, alan } = await moderated();
+    await grant(db, "alan", "annotations:comments:delete");
+    const { report: { id } } = await (await report(site, ada, { kind: "annotation", id: "c1" })).json() as { report: { id: string } };
+    await post(site, alan, "/notes/_svartz/annotations/c1/hide/", { returnTo: PANEL });
+    await post(site, alan, `${ENDPOINT}/reports/${id}/dismiss/`);
+    await db.batch(Array.from({ length: 100 }, (_, n) => db.prepare(`INSERT INTO moderation_reports (id, vault, target_kind, target_id, reason, reporter_id, created_at, state, closed_at, closed_by)
+      VALUES (?, 'notes', 'page', 'garden', 'Spam.', 'x', '2026-11-19T00:00:00.000Z', 'resolved', ?, 'alan')`).bind(`filler-${n}`, new Date(Date.UTC(2099, 0, 1, 0, n)).toISOString())));
+
+    const first = await panel(site, alan, "?view=closed");
+    const second = await panel(site, alan, "?view=closed&page=2");
+
+    expect(first).not.toContain("Unhide comment");
+    expect(first).toContain(`${PANEL}?view=closed&#38;page=2">Older reports</a>`);
+    expect(second).toContain(`value="${PANEL}?view=closed&#38;page=2&#38;status=unhidden#report-${id}"`);
+    expect(second).toContain("Newer reports");
+    expect(second).not.toContain("Older reports");
+    expect(await panel(site, alan, "?view=closed&page=0")).toBeUndefined();
+  });
+
   // Proves the panel offers Hide only where annotations' route can do it: with comments in the accounts database.
   it("offers no Hide when annotations keeps comments outside SVARTZ_DB", async () => {
     const { db, site, ada, alan } = await moderated({ comments: "DB" });

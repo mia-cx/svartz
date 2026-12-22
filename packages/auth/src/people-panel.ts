@@ -3,8 +3,8 @@
  *
  * - `POST people/grant/` sets an account's, a role's or a group's grant: `actor-type`, `actor`, `permission`, `value`, and the
  *   object as `scope` and `path`, or whole as `object`.
- * - `POST people/role/` creates role `name`; `POST people/role/delete/` deletes it with its members, grants and
- *   threshold, which the panel's `?delete=<name>` lists before it asks. Only an admin deletes a role someone earned.
+ * - `POST people/role/` creates role `name`; `POST people/role/delete/` deletes the one created at `created` with its members, grants
+ *   and threshold, which the panel's `?delete=<name>` lists before it asks. Only an admin deletes a role someone earned.
  * - `POST people/member/` gives account `handle` role `role`; `POST people/member/remove/` takes it away.
  *
  * Each route answers 403 to a request from another origin, or from anyone without `auth:grants:write` on the vault,
@@ -52,7 +52,7 @@ async function check(query: URLSearchParams, context: ServerContext, vaults: rea
 }
 
 /** The page that lists what goes with `role` and asks before deleting it. */
-async function askToDelete(db: Database, { name, members }: Role, action: string, here: string): Promise<PluginPage> {
+async function askToDelete(db: Database, { name, createdAt, members }: Role, action: string, here: string): Promise<PluginPage> {
   const [grants, thresholds] = await Promise.all([grantsOf(db, "role", name), listThresholds(db)]);
   const threshold = thresholds.find(({ role }) => role === name);
   return deletePage({
@@ -63,7 +63,7 @@ async function askToDelete(db: Database, { name, members }: Role, action: string
       ...grantLosses(grants, permissionName),
     ],
     action,
-    fields: { name },
+    fields: { name, created: createdAt },
     label: "Delete role",
     cancel: `${here}#sv-dashboard-roles`,
   });
@@ -94,7 +94,7 @@ export function peoplePanel({ vaults, paths }: PeopleOptions): DashboardPanel {
         search ? searchPeople(db, search).then((results) => ({ query: search, results })) : undefined,
         check(query, context, vaults(context)),
       ]);
-      const deletable = roles.filter(({ members }) => canWriteSite && (isAdmin || !members.some(({ promoted }) => promoted))).map(({ name }) => name);
+      const deletable = roles.filter(({ members }) => canWrite && canWriteSite && (isAdmin || !members.some(({ promoted }) => promoted))).map(({ name }) => name);
       // A role already gone, or one this viewer can't delete, shows the panel as it is.
       const role = roles.find(({ name }) => name === query.get("delete") && deletable.includes(name));
       if (role) return askToDelete(db, role, `${base}/role/delete/`, panelPath(context));
@@ -188,8 +188,12 @@ export async function peopleRoute(request: Request, path: string, context: Serve
     const name = field("name").toLowerCase();
     if (name === ADMIN_ROLE) return failure(400, "admin_role", "The admin role is set in the site's config and can't be deleted.");
     const to = (status: PeopleStatus) => back(context, url, status, { name }, "roles");
-    if (await deleteRole(db, actor, name, { earned: session.account.roles.includes(ADMIN_ROLE) })) return to("role-deleted");
-    return to(await roleExists(db, name) ? "role-delete-earned" : "role-delete-unknown");
+    const createdAt = field("created");
+    if (await deleteRole(db, actor, { name, createdAt }, { earned: session.account.roles.includes(ADMIN_ROLE) })) return to("role-deleted");
+    const role = (await listRoles(db)).find((listed) => listed.name === name);
+    // The role the page listed is gone; another took its name since.
+    if (role && role.createdAt !== createdAt) return to("role-delete-replaced");
+    return to(role ? "role-delete-earned" : "role-delete-unknown");
   }
 
   const role = field("role");

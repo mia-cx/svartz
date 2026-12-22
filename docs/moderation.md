@@ -46,7 +46,7 @@ Moderation doesn't call GitHub, so a submission or commit report is checked by f
 
 ## The Reports panel
 
-`/-/dashboard/moderation/reports/` lists the open reports, oldest first, each with what it's about as the site knows it now (the page's title, the comment and who wrote it, the account's name, a link to the pull request or commit on GitHub) and the reader's reason. **Closed** lists resolved and dismissed reports with who closed them and when. Moderators never see who sent a report.
+`/-/dashboard/moderation/reports/` lists the open reports, oldest first, each with what it's about as the site knows it now (the page's title, the comment and who wrote it, the account's name, a link to the pull request or commit on GitHub) and the reader's reason. **Closed** lists resolved and dismissed reports, 100 at a time, with who closed them and when. Moderators never see who sent a report.
 
 - **Resolve** closes a report that was right, once something was done about it. **Dismiss** closes one that needs nothing. A report closes once, even when two moderators click at the same moment: the second is told someone was first, and the audit log holds only the first.
 - **Hide comment** hides the reported comment through annotations, for a moderator who holds `annotations:comments:delete` on its page. It stays in the report, marked hidden. A hide commits in one transaction with its audit entry, so it needs annotations to keep its comments in the accounts database, `annotations({ database: { env: "SVARTZ_DB" } })`, as the example above does; with another binding the panel doesn't offer it.

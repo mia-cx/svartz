@@ -98,6 +98,22 @@ describe("the Submissions panel", () => {
     expect(returned).toContain("#43");
   });
 
+  // Proves a retarget the mirror never heard of is learned the first time GitHub is asked: Close is refused once, and
+  // from then on the site no longer takes the submission for one it can close.
+  it("learns of a retarget it missed when Close is refused", async () => {
+    const site = await seeded();
+    const pull = site.github.pulls.get(guide.number)!;
+    site.github.pulls.set(guide.number, { ...pull, json: { ...pull.json, base: { ...pull.json.base, ref: "release" } } });
+    expect(text(await site.page("mod", REVIEW_PANEL))).toContain("#43");
+
+    const refused = await site.request("/wiki/_svartz/submissions/close/", {
+      method: "POST", headers: { cookie: site.sessions.mod, origin: ORIGIN }, body: new URLSearchParams({ number: "43", returnTo: REVIEW_PANEL }),
+    });
+
+    expect(refused.status).toBe(404);
+    expect(text(await site.page("mod", REVIEW_PANEL))).not.toContain("#43");
+  });
+
   // Proves the detail: the conversation, GitHub's diff with a form to comment on any line, the page rendered at the
   // head through the build's Markdown steps, and the forms that decide it, Close among them for the site's own.
   it("shows a submission's diff, rendered page and decisions", async () => {

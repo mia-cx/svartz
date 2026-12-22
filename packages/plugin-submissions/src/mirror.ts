@@ -354,6 +354,11 @@ export function writeRetarget({ db, scope }: Mirror, pull: PullRecord): Statemen
     .bind(pull.baseRef, pull.updatedAt, scope, pull.number, pull.updatedAt);
 }
 
+/** That GitHub just said pull request `number` targets `base`, for a row whose own delivery was lost or came before retargets were kept. */
+export function writeBase({ db, scope }: Mirror, number: number, base: string): Statement {
+  return db.prepare("UPDATE submissions_pulls SET base_ref = ? WHERE scope = ? AND number = ?").bind(base, scope, number);
+}
+
 /**
  * SQL true when pull request `p`, of the scope bound as `?1`, targets the content branch: the configured one, bound as
  * `branch`, else the default branch as deliveries or a poll last named it. While neither is known, every one does.

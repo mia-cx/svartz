@@ -103,6 +103,8 @@ const seen = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#(\d+);/g
 const text = (page: PluginPage | undefined) => seen(page?.html ?? "");
 const auditLog = async (db: Database) => (await db.prepare("SELECT actor_handle, action, target, detail FROM auth_audit ORDER BY id").bind().all()).results
   .map((row) => ({ ...row, detail: JSON.parse(row.detail as string) }));
+/** When role `name` was created, as the confirmation's form sends it. */
+const created = async (db: Database, name = "editors") => String((await db.prepare("SELECT created_at FROM auth_roles WHERE name = ?").bind(name).all()).results[0]?.created_at ?? "");
 const grant = (route: Site["post"], cookies: string[], fields: Record<string, string>) =>
   route("grant", cookies, { "actor-type": "account", scope: "vault:notes", path: "", value: "allow", ...fields });
 
@@ -209,7 +211,8 @@ describe("People & permissions", () => {
     expect(text(asks)).toBe("Dashboard Delete role editors? Deleted with it 1 member @reader Reputation threshold 5 points Grant: allow Delete any entry On the whole site Delete role Cancel");
     expect(await auditLog(db)).toEqual(before);
 
-    const deleted = await tour.post("role/delete", admin, { name: "editors" });
+    const shown = await created(db);
+    const deleted = await tour.post("role/delete", admin, { name: "editors", created: shown });
 
     expect(deleted.headers.get("location")).toBe(`${PANEL}?status=role-deleted&name=editors#sv-dashboard-roles`);
     expect(await tour.ask(reader, "guestbook:entries:delete")).toBe(false);
@@ -218,7 +221,15 @@ describe("People & permissions", () => {
       actor_handle: "root", action: "auth:role:delete", target: "editors", detail: { members: 1, threshold: 5, grants: ["allow guestbook:entries:delete on site"] },
     }]);
     expect(await kept()).toEqual(ledger);
-    expect((await tour.post("role/delete", admin, { name: "editors" })).headers.get("location")).toMatch(/status=role-delete-unknown/);
+    expect((await tour.post("role/delete", admin, { name: "editors", created: shown })).headers.get("location")).toMatch(/status=role-delete-unknown/);
+
+    // A role made again under the name is another one: the old confirmation leaves it, and nobody has earned it yet.
+    const manager = await signUp(tour, 3, "manager");
+    await grant(tour.post, admin, { actor: "manager", permission: "auth:grants:write", scope: "site" });
+    await tour.post("role", manager, { name: "editors" });
+    await tour.post("member", manager, { role: "editors", handle: "reader" });
+    expect((await tour.post("role/delete", admin, { name: "editors", created: shown })).headers.get("location")).toMatch(/status=role-delete-replaced/);
+    expect((await tour.post("role/delete", manager, { name: "editors", created: await created(db) })).headers.get("location")).toMatch(/status=role-deleted/);
   });
 
   // Proves the refusals: never the built-in admin role; only whoever may change grants on the whole site; and a role
@@ -242,7 +253,7 @@ describe("People & permissions", () => {
     expect((await tour.post("role/delete", admin, { name: "admin" })).status).toBe(400);
     expect((await tour.post("role/delete", vaultOnly, { name: "editors" })).status).toBe(403);
     expect((await tour.post("role/delete", admin, { name: "editors" }, "https://evil.test")).status).toBe(403);
-    expect((await tour.post("role/delete", manager, { name: "editors" })).headers.get("location")).toMatch(/status=role-delete-earned/);
+    expect((await tour.post("role/delete", manager, { name: "editors", created: await created(db) })).headers.get("location")).toMatch(/status=role-delete-earned/);
     for (const cookies of [vaultOnly, manager]) expect((await tour.page(PANEL, cookies))?.html).not.toContain("Delete role");
 
     expect(await auditLog(db)).toEqual(before);

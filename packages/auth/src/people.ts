@@ -3,6 +3,7 @@
  * changes to them. Every change runs in one batch with its audit entry, so neither lands without the other.
  */
 import { auditDeletion, auditIfChanged, auditStatement, type AuditEntry } from "./audit";
+import { earned as earnedRole } from "./reputation";
 import { ADMIN_ROLE, heldRoles } from "./session";
 import type { Grant, GrantValue } from "./permissions";
 import type { Database } from "./store";
@@ -63,20 +64,22 @@ export async function searchPeople(db: Database, query: string): Promise<Person[
 /** A stored role and the accounts that hold it, each with whether reputation gave it to them. */
 export interface Role {
   readonly name: string;
+  /** ISO 8601. Tells it from another role that takes its name once it is deleted. */
+  readonly createdAt: string;
   readonly members: readonly { readonly handle: string; readonly name: string; readonly promoted: boolean }[];
 }
 
 /** Every stored role, by name, with its members by handle. */
 export async function listRoles(db: Database): Promise<Role[]> {
   const [roles, members] = await db.batch([
-    db.prepare("SELECT name FROM auth_roles ORDER BY name"),
-    db.prepare(`SELECT m.role, a.handle, a.name, EXISTS (SELECT 1 FROM auth_reputation_promotions p
-        WHERE p.account_id = m.account_id AND p.role = m.role) AS promoted
+    db.prepare("SELECT name, created_at FROM auth_roles ORDER BY name"),
+    db.prepare(`SELECT m.role, a.handle, a.name, ${earnedRole("m.account_id", "m.role")} AS promoted
       FROM auth_role_members m JOIN auth_accounts a ON a.id = m.account_id ORDER BY a.handle`),
   ]);
   const rows = members!.results as Array<{ role: string; handle: string; name: string; promoted: number }>;
-  return (roles!.results as Array<{ name: string }>).map(({ name }) => ({
+  return (roles!.results as Array<{ name: string; created_at: string }>).map(({ name, created_at }) => ({
     name,
+    createdAt: created_at,
     members: rows.filter((row) => row.role === name).map(({ handle, name: display, promoted }) => ({ handle, name: display, promoted: promoted === 1 })),
   }));
 }
@@ -171,12 +174,12 @@ export async function removeMember(db: Database, actor: Actor, role: string, per
  * Delete role `name` with its members, grants and reputation threshold, recording how many and which in one entry. The
  * log's earlier entries about it, and which accounts reputation gave it to, stay. With `earned` false, only a role
  * nobody holds through reputation, whatever the caller read before: `false`, changing nothing, otherwise, and when
- * there is no such role, as there never is for `admin`.
+ * no role of that name was created at `createdAt`, as when it was deleted and made again since the caller read it.
  */
-export async function deleteRole(db: Database, actor: Actor, name: string, { earned }: { readonly earned: boolean }): Promise<boolean> {
-  const promoted = `SELECT 1 FROM auth_role_members m JOIN auth_reputation_promotions p ON p.account_id = m.account_id AND p.role = m.role WHERE m.role = ?1`;
-  const allowed = `EXISTS (SELECT 1 FROM auth_roles WHERE name = ?1) AND (?2 = 1 OR NOT EXISTS (${promoted}))`;
-  const values = [name, earned ? 1 : 0];
+export async function deleteRole(db: Database, actor: Actor, { name, createdAt }: Pick<Role, "name" | "createdAt">, { earned }: { readonly earned: boolean }): Promise<boolean> {
+  const promoted = `SELECT 1 FROM auth_role_members m WHERE m.role = ?1 AND ${earnedRole("m.account_id", "m.role")}`;
+  const allowed = `EXISTS (SELECT 1 FROM auth_roles WHERE name = ?1 AND created_at = ?3) AND (?2 = 1 OR NOT EXISTS (${promoted}))`;
+  const values = [name, earned ? 1 : 0, createdAt];
   const remove = (from: string) => db.prepare(`DELETE FROM ${from} AND ${allowed}`).bind(...values);
   const [recorded] = await db.batch([
     // First, while what it counts is still there. Each statement checks the same condition, so all of them run or none.

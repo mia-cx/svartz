@@ -394,7 +394,7 @@ A role is a named actor: give it grants, and every account that holds it gets th
 
 **Delete role** on People & permissions first lists what goes with the role: its members, its grants and its [reputation threshold](#thresholds). Deleting it takes all of that in one transaction with an `auth:role:delete` entry, which keeps the counts, the threshold and each grant. The audit log's earlier entries stay, and so does every account's reputation. It needs `auth:grants:write` on the whole site. A role someone holds through reputation only an admin can delete, as only an admin can take it from them. `admin` can't be deleted.
 
-A role created later under the same name starts empty. Reputation still gives each account each role at most once, by name, so it doesn't promote anyone it gave the old role to.
+A role created later under the same name starts empty. Reputation still gives each account each role at most once, by name, so it doesn't promote anyone it gave the old role to. Someone added to the new role by hand hasn't earned it, so anyone who manages roles can take it from them.
 
 ### Groups
 
@@ -420,7 +420,7 @@ Linking is as sensitive as granting: it decides who controls those pages. It nee
 
 #### Deleting a group
 
-A moderator deletes a group, such as one made for spam, with **Delete group** on the [Groups panel](#groups-panel), which first lists what goes with it: its members, open invitations, links and grants. All of it goes in one transaction with an `auth:group:delete` entry, which keeps the display name, the owners, the counts, and each link and grant. The audit log's earlier entries stay. The name is free again, and a new group that takes it gets nothing the old one held.
+A moderator deletes a group, such as one made for spam, with **Delete group** on the [Groups panel](#groups-panel), which first lists what goes with it: its members, open invitations, links and grants. All of it goes in one transaction with an `auth:group:delete` entry, which keeps the display name, the owners, the counts, and each link and grant. The audit log's earlier entries stay. The name is free again, and a new group that takes it gets nothing the old one held. A confirmation still open from before deletes only the group it showed, never one that took its name; a role's works the same.
 
 A group belongs to the whole site, so deleting one needs `auth:group-links:write` on the site, not on one vault. One that holds grants also needs `auth:grants:write` on the site.
 
