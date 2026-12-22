@@ -6,7 +6,7 @@ import type { ChangeSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { CustomInput, FormField, FormInput } from "@svartz/core";
 import type { LinkTarget } from "./api";
-import { encode, Frontmatter, isBlank, readsTyped, toSource, valueAt, type Path } from "./frontmatter";
+import { addRecord, encode, Frontmatter, isBlank, toSource, valueAt, type Path } from "./frontmatter";
 import { REMOVE_ICON } from "./icons";
 import { entryName, mistakesOf, PAGE_LINK } from "./page-form";
 import { linkTo, nameOf, pageCalled, pagePicker, type PagePicker } from "./page-picker";
@@ -19,8 +19,11 @@ interface Slot {
   readonly path: () => Path;
   /** The keys of the fields before it, which a new key goes after. */
   readonly before: readonly string[];
-  /** Writes the first value of a record that isn't in the note yet, as `source`. Answers whether it did. */
-  readonly start?: (source: string) => boolean;
+  /**
+   * Writes the first value of a record that isn't in the note yet, and answers whether it did. `source` is the value as
+   * YAML, inside brackets or not.
+   */
+  readonly start?: (source: (flow: boolean) => string) => boolean;
 }
 
 /** What a field's row needs of its input. */
@@ -121,12 +124,10 @@ export class FieldForm {
   /** Put `text` in the note as the reader types it. `typed` text is a number or a date, which needs no quotes. */
   #type(slot: Slot, text: string, typed = false) {
     if (!text.trim()) return this.#write((frontmatter) => frontmatter.blank(slot.path()));
-    if (slot.start?.(encode(text.trim(), "", { flow: this.#read()?.inFlow(slot.path()), typed }))) return;
+    if (slot.start?.((flow) => encode(text.trim(), "", { flow, typed }))) return;
     this.#write((frontmatter) => {
       const path = slot.path();
-      const quote = frontmatter.quote(path);
-      const plain = typed || (!quote && readsTyped(frontmatter.source(path)));
-      return frontmatter.set(path, encode(text.trim(), quote, { flow: frontmatter.inFlow(path), typed: plain }), slot.before);
+      return frontmatter.set(path, encode(text.trim(), frontmatter.quote(path), { flow: frontmatter.inFlow(path), typed }), slot.before);
     });
   }
 
@@ -302,7 +303,7 @@ export class FieldForm {
       input.value = "";
       if (!link) return;
       const flow = `[${encode(link, "", { flow: true })}]`;
-      if (!slot.start?.(flow)) this.#write((frontmatter) => frontmatter.toList(slot.path()));
+      if (!slot.start?.(() => flow)) this.#write((frontmatter) => frontmatter.toList(slot.path()));
       else return shown();
       this.#write((frontmatter) => {
         const path = slot.path();
@@ -365,15 +366,14 @@ export class FieldForm {
       const remove = make("button", { type: "button", className: "sv-action", textContent: "Remove entry" });
       const entry: Entry = { element, remove, at };
       entries.push(entry);
-      const start = (key: string, source: string) => {
+      const start = (key: string, source: (flow: boolean) => string) => {
         if (entry.at !== undefined) return false;
-        this.#write((frontmatter) => frontmatter.toList(slot.path()));
         for (const other of entries) if (other.at === "alone") other.at = 0;
         // After the entries that show before it, whichever was filled in first.
         const place = entries.slice(0, entries.indexOf(entry)).filter(({ at }) => at !== undefined).length;
         for (const other of entries) if (typeof other.at === "number" && other.at >= place) other.at++;
         entry.at = place;
-        this.#write((frontmatter) => frontmatter.insertRecord(slot.path(), place, key, source, slot.before));
+        this.#write(() => [addRecord(this.view.state.doc, this.view.state.lineBreak, slot.path(), place, key, source, slot.before)]);
         return true;
       };
       const raw = at === undefined ? undefined : valueAt(this.#read()?.values, pathOf(entry));
@@ -385,11 +385,12 @@ export class FieldForm {
       }
       remove.addEventListener("click", () => {
         const { at: place } = entry;
-        if (place !== undefined) {
-          this.#write((frontmatter) => (place === "alone" ? frontmatter.remove(slot.path()) : frontmatter.removeItem(slot.path(), place)));
-          for (const other of entries) if (typeof other.at === "number" && typeof place === "number" && other.at > place) other.at--;
-        }
         entries.splice(entries.indexOf(entry), 1);
+        if (place !== undefined) {
+          // The entries below move up first: writing brings every row's path up to date.
+          for (const other of entries) if (typeof other.at === "number" && typeof place === "number" && other.at > place) other.at--;
+          this.#write((frontmatter) => (place === "alone" ? frontmatter.remove(slot.path()) : frontmatter.removeItem(slot.path(), place)));
+        }
         element.remove();
         name();
         add.focus();
@@ -431,7 +432,7 @@ export class FieldForm {
       disabled: this.#disabled,
       onchange: (next) => {
         if (isBlank(next)) this.#write((frontmatter) => frontmatter.remove(slot.path()));
-        else if (!slot.start?.(toSource(next, this.#read()?.inFlow(slot.path())))) {
+        else if (!slot.start?.((flow) => toSource(next, flow))) {
           this.#write((frontmatter) => frontmatter.set(slot.path(), toSource(next, frontmatter.inFlow(slot.path())), slot.before));
         }
         const invalid = check();

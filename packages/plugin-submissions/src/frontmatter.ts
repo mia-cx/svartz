@@ -3,7 +3,7 @@
  * Values are read by the build's own parser, so the editor never disagrees with the site. Where each sits in the text
  * comes from a parser that keeps positions, so an edit replaces one value and leaves every other byte alone.
  */
-import type { ChangeSpec, Text } from "@codemirror/state";
+import { ChangeSet, type ChangeSpec, type Text } from "@codemirror/state";
 import { extractFrontmatter } from "@svartz/plugins/routes";
 import { isMap, isScalar, isSeq, parseDocument, type Node, type Pair, type Scalar, type YAMLMap, type YAMLSeq } from "yaml";
 import { frontmatterEnd } from "./live-preview";
@@ -205,6 +205,14 @@ export class Frontmatter {
     return this.changes([{ from: dash, to: dash, insert: `- ${entry}\n${this.indentOf(dash)}` }]);
   }
 
+  /** Where each entry of the list at `path`, or the one value that stands for a list, is in the document. */
+  entries(path: Path): { readonly from: number; readonly to: number }[] {
+    const node = this.nodeAt(path);
+    if (!node) return [];
+    const spans = isSeq(node) ? node.items.map((item, index) => [this.dash(node, index), this.itemEnd(node, index), item as Node] as const) : [[node.range![0], this.endOf(node), node] as const];
+    return spans.map(([from, to, item]) => ({ from: this.start + (isSeq(node) && !node.flow ? from : item.range![0]), to: this.start + Math.max(to, this.endOf(item)) }));
+  }
+
   private changes(edits: readonly Edit[]): ChangeSpec[] {
     return edits.map(({ from, to, insert }) => ({ from: this.start + from, to: this.start + to, insert: insert.replaceAll("\n", this.lineBreak) }));
   }
@@ -358,4 +366,17 @@ export class Frontmatter {
     const { pair } = this.pairAt(path);
     return pair ? this.indentOf(pair.key.range![0]) : "";
   }
+}
+
+/**
+ * Put a new record in the list at `path`, as {@link Frontmatter.insertRecord} does, after making a list of a single
+ * value there. `source` writes the record's first value, inside brackets or not as that list turns out to need.
+ */
+export function addRecord(doc: Text, lineBreak: string, path: Path, index: number, key: string, source: (flow: boolean) => string, before: readonly string[] = []): ChangeSet {
+  const list = ChangeSet.of(Frontmatter.read(doc, lineBreak)?.toList(path) ?? [], doc.length, lineBreak);
+  const listed = list.apply(doc);
+  const frontmatter = Frontmatter.read(listed, lineBreak);
+  if (!frontmatter) return ChangeSet.empty(doc.length);
+  const value = source(frontmatter.inFlow([...path, 0]));
+  return list.compose(ChangeSet.of(frontmatter.insertRecord(path, index, key, value, before), listed.length, lineBreak));
 }

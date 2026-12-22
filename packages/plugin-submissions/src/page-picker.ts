@@ -15,10 +15,19 @@ export function pageCalled(text: string, notes: readonly LinkTarget[]): LinkTarg
 }
 
 const folderOf = ({ path }: LinkTarget) => path.slice(0, Math.max(path.lastIndexOf("/"), 0));
-const isShared = ({ title }: LinkTarget, notes: readonly LinkTarget[]) => notes.filter((other) => other.title.toLowerCase() === title.toLowerCase()).length > 1;
+/** The other pages with `page`'s title. */
+const namesakes = (page: LinkTarget, notes: readonly LinkTarget[]) => notes.filter((other) => other !== page && other.title.toLowerCase() === page.title.toLowerCase());
+
+/** What tells `page` from the others: its folder, or its file where that doesn't, and its name in links when its title is another. */
+function detailOf(page: LinkTarget, notes: readonly LinkTarget[]): string {
+  const others = namesakes(page, notes);
+  if (others.some((other) => folderOf(other) === folderOf(page))) return page.path.replace(/\.md$/i, "");
+  if (others.length > 0) return folderOf(page) || "Top level";
+  return page.title === page.link.slice(page.link.lastIndexOf("/") + 1) ? "" : page.link;
+}
 
 /** What to call `page` in the form: its title, or the name links use where another page has the same title. */
-export const nameOf = (page: LinkTarget, notes: readonly LinkTarget[]): string => (isShared(page, notes) ? page.link : page.title);
+export const nameOf = (page: LinkTarget, notes: readonly LinkTarget[]): string => (namesakes(page, notes).length > 0 ? page.link : page.title);
 
 /** What a link to `text` holds: the page of that name, or the name without what a link can't hold. */
 export function linkTo(text: string, notes: readonly LinkTarget[]): string {
@@ -80,7 +89,7 @@ export function pagePicker(input: HTMLInputElement, endpoint: string, suggested:
     list.replaceChildren(...shown.map((page, index) => {
       const option = Object.assign(document.createElement("li"), { id: `${list.id}-${index}`, textContent: page.title });
       option.setAttribute("role", "option");
-      const detail = isShared(page, notes) ? folderOf(page) || "Top level" : page.title === page.link.slice(page.link.lastIndexOf("/") + 1) ? "" : page.link;
+      const detail = detailOf(page, notes);
       if (detail) option.append(" ", Object.assign(document.createElement("span"), { textContent: detail }));
       // The input keeps its focus through a click.
       option.addEventListener("mousedown", (event) => event.preventDefault());

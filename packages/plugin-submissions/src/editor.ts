@@ -15,7 +15,7 @@
  * live, and the panel reopened on the same page says how the reader's last edit is doing above everything else.
  */
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { Compartment, EditorState, type Extension } from "@codemirror/state";
+import { ChangeSet, Compartment, EditorState, MapMode, type Extension, type Text } from "@codemirror/state";
 import { EditorView, keymap, placeholder } from "@codemirror/view";
 import type { BrowserScriptContext, PageForms } from "@svartz/core";
 import { openSignIn } from "@svartz/auth/browser";
@@ -519,6 +519,9 @@ export function openEditor({ target, endpoint, base, mountContent, forms, pathna
   const editable = new Compartment();
   let view: EditorView | undefined;
   let original = "";
+  /** The source as it opened, and every change to it since; none once a draft took its place. */
+  let openedDoc: Text | undefined;
+  let since: ChangeSet | undefined;
   /**
    * The {@link Draft.sourceHash} of what the source holds: the loaded source's, or a restored draft's, so a draft
    * restored over a newer source still warns when it is offered again.
@@ -594,13 +597,14 @@ export function openEditor({ target, endpoint, base, mountContent, forms, pathna
    * mistake the page already had when it opened isn't theirs, so it holds nothing up.
    */
   function mistakes(): Pick<Mistake, "label" | "message" | "path">[] {
-    if (!view || !forms) return [];
+    if (!view || !forms || !openedDoc) return [];
+    const opened = { doc: openedDoc, ...(since && { moved: (place: number) => since!.mapPos(place, 1, MapMode.TrackDel) }) };
     const partial = [...source.querySelectorAll<HTMLInputElement>("[data-field] input")].filter(({ validity }) => validity.badInput).map((input) => {
       const row = input.closest<HTMLElement>("[data-field]")!;
       return { path: JSON.parse(row.dataset.field!), label: row.querySelector("label")!.textContent!, message: row.querySelector(".svartz-submissions-mistake")!.textContent! };
     });
     const typedInto = new Set(partial.map(({ path }) => JSON.stringify(path)));
-    return [...partial, ...forms.newMistakes(view.state.sliceDoc(), original, forms.forms).filter(({ path }) => !typedInto.has(JSON.stringify(path)))];
+    return [...partial, ...forms.newMistakes(view.state, opened, forms.forms).filter(({ path }) => !typedInto.has(JSON.stringify(path)))];
   }
 
   /** Whether the error says what the reader got wrong in the form. */
@@ -903,6 +907,7 @@ export function openEditor({ target, endpoint, base, mountContent, forms, pathna
           ...(target.kind === "new" ? [placeholder("Write the page in Markdown.")] : []),
           EditorView.updateListener.of((update) => {
             if (!update.docChanged) return;
+            since = since?.compose(update.changes);
             refreshPreview();
             if (type) forms!.showType(type, update.state.sliceDoc(), forms!.forms);
             if (phase !== "editing") return;
@@ -916,6 +921,8 @@ export function openEditor({ target, endpoint, base, mountContent, forms, pathna
         ],
       }),
     });
+    openedDoc = view.state.doc;
+    since = ChangeSet.empty(openedDoc.length);
     if (type) forms!.showType(type, markdown, forms!.forms);
     present();
     refreshPreview();
@@ -924,6 +931,7 @@ export function openEditor({ target, endpoint, base, mountContent, forms, pathna
   /** The draft's fields, in place of the panel's. Saved at once, so a sign-in draft no longer reopens the panel. */
   function restore({ markdown, note: text, ...rest }: Draft) {
     view?.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: markdown } });
+    since = undefined;
     note.value = text;
     if (rest.kind === "edit") {
       sourceHash = rest.sourceHash;

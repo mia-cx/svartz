@@ -3,9 +3,9 @@
  * values: whatever an edit doesn't name keeps its value, and every comment on a line of its own stays. Seeded, so a
  * failure repeats; the message shows the note before and after.
  */
-import { EditorState } from "@codemirror/state";
+import { EditorState, type ChangeSpec } from "@codemirror/state";
 import { expect, it } from "vitest";
-import { encode, Frontmatter, readValues } from "../src/frontmatter";
+import { addRecord, encode, Frontmatter, readValues } from "../src/frontmatter";
 
 /** Mulberry32. */
 function randomFrom(seed: number) {
@@ -85,7 +85,7 @@ it.each([1, 2, 3])("keeps everything an edit doesn't name (seed %i)", (seed) => 
     const order = pick([[], ["a"], ["a", "b", "c"]]);
 
     /** Each kind of edit: its changes, once the same is done to `expected`. */
-    const kinds: Record<string, (() => ReturnType<Frontmatter["set"]>) | false | undefined> = {
+    const kinds: Record<string, (() => ChangeSpec) | false | undefined> = {
       set: () => {
         const name = pick(["type", "one", "last", "list", "recs"]);
         expected[name] = word;
@@ -121,11 +121,15 @@ it.each([1, 2, 3])("keeps everything an edit doesn't name (seed %i)", (seed) => 
         delete wantedRecs[index]![key];
         return frontmatter.remove(["recs", index, key]);
       }),
-      insertRecord: Array.isArray(recs) && (() => {
-        const index = Math.floor(random() * (recs.length + 1));
-        wantedRecs.splice(index, 0, { [key]: word });
-        return frontmatter.insertRecord(["recs"], index, key, encode(word, "", { flow: frontmatter.inFlow(["recs", 0]) }));
-      }),
+      // Into a list, or after a value that wasn't one yet.
+      addRecord: () => {
+        const name = pick(["recs", "one", "alone", "last"]);
+        const held = expected[name];
+        const entries = Array.isArray(held) ? held : held === undefined || held === null ? [] : [held];
+        const index = Math.floor(random() * (entries.length + 1));
+        expected[name] = entries.toSpliced(index, 0, { [key]: word });
+        return addRecord(doc, "\n", [name], index, key, (flow) => encode(word, "", { flow }));
+      },
       dropRecord: Array.isArray(recs) && (() => {
         const index = at(recs);
         wantedRecs.splice(index, 1);
@@ -144,7 +148,7 @@ it.each([1, 2, 3])("keeps everything an edit doesn't name (seed %i)", (seed) => 
       },
     };
     const kind = pick(Object.keys(kinds).filter((name) => kinds[name]));
-    const changes = (kinds[kind] as () => ReturnType<Frontmatter["set"]>)();
+    const changes = (kinds[kind] as () => ChangeSpec)();
     const after = EditorState.create({ doc: before }).update({ changes }).state.sliceDoc();
     const read = readValues(after) as Fields | undefined;
     const context = `${kind} ${key} ${word}\n${before}\n=>\n${after}`;

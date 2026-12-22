@@ -3,6 +3,7 @@
  * they were written in, and a picker for the type. Loaded with the editor on a site whose theme has page types.
  */
 import type { FormField, FormInput, PageForms } from "@svartz/core";
+import type { EditorState, Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { encode, Frontmatter, isBlank, readValues, valueAt, type Path } from "./frontmatter";
 
@@ -55,22 +56,26 @@ interface Before {
 const listOf = (raw: unknown): unknown[] => (isBlank(raw) ? [] : [raw].flat());
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
 
-/**
- * Each of `entries` with the one it was when the page opened, wherever it has moved: the same one unchanged, else the
- * next that changed. One without is new.
- */
-function sinceOpened(entries: readonly unknown[], before: readonly unknown[]): (Before | undefined)[] {
-  const left = [...before];
-  const take = (index: number): Before | undefined => (index < 0 || index >= left.length ? undefined : { raw: left.splice(index, 1)[0] });
-  const unchanged = entries.map((entry) => take(left.findIndex((other) => same(entry, other))));
-  return unchanged.map((found) => found ?? take(0));
+/** Finds, for each of the entries of the field at `path`, the one it was among those `before`. One without is new. */
+type Pairing = (path: Path, entries: readonly unknown[], before: readonly unknown[]) => (Before | undefined)[];
+
+/** Pairs what is the same on both sides, whatever its place, then the rest as `find` says: its place in `before`. */
+function paired(entries: readonly unknown[], before: readonly unknown[], find: (index: number, free: ReadonlySet<number>) => number | undefined): (Before | undefined)[] {
+  const free = new Set(before.keys());
+  const take = (at: number | undefined): Before | undefined => (at !== undefined && free.delete(at) ? { raw: before[at] } : undefined);
+  const unchanged = entries.map((entry) => take([...free].find((at) => same(entry, before[at]))));
+  return unchanged.map((found, index) => found ?? take(find(index, free)));
 }
+
+/** Without a history, the changed entries pair up in their order. */
+const inOrder: Pairing = (_, entries, before) => paired(entries, before, (_index, free) => [...free][0]);
 
 /**
  * The mistakes in `raw`, the value of `field` at `path`, that weren't in what the field held `before`. A value the page
- * came with isn't the reader's mistake, nor is a gap, even when they change something beside it.
+ * came with isn't the reader's mistake, nor is a gap, even when they change something beside it. `pair` says which
+ * entry was which.
  */
-export function mistakesOf(field: FormField, raw: unknown, path: Path, before?: Before, label = field.label): Mistake[] {
+export function mistakesOf(field: FormField, raw: unknown, path: Path, before?: Before, pair = inOrder, label = field.label): Mistake[] {
   const { input } = field;
   if (isBlank(raw)) {
     if (!field.required || (before && isBlank(before.raw))) return [];
@@ -78,7 +83,7 @@ export function mistakesOf(field: FormField, raw: unknown, path: Path, before?: 
   }
   if (input.type === "records") {
     const entries = [raw].flat();
-    const opened = sinceOpened(entries, listOf(before?.raw));
+    const opened = pair(path, entries, listOf(before?.raw));
     return entries.flatMap((entry: unknown, index) => {
       const at = Array.isArray(raw) ? [...path, index] : path;
       const was = opened[index];
@@ -89,30 +94,51 @@ export function mistakesOf(field: FormField, raw: unknown, path: Path, before?: 
       const entryLabel = `${label}, ${entryName(input.fields, entry) ?? `entry ${index + 1}`}`;
       return input.fields.flatMap((inner) => {
         const held = was && { raw: valueAt(was.raw, [inner.name]) };
-        return mistakesOf(inner, (entry as Record<string, unknown>)[inner.name], [...at, inner.name], held, `${entryLabel}: ${inner.label}`);
+        return mistakesOf(inner, (entry as Record<string, unknown>)[inner.name], [...at, inner.name], held, pair, `${entryLabel}: ${inner.label}`);
       });
     });
   }
   if (input.type === "page" && input.several) {
     // Each on its own: one the page came with doesn't make the reader's additions to the list a mistake.
     const items = [raw].flat();
-    const opened = sinceOpened(items, listOf(before?.raw));
+    const opened = paired(items, listOf(before?.raw), () => undefined);
     return items.flatMap((item, index) =>
-      field.problem([item]) === undefined || same(item, opened[index]?.raw) ? [] : [{ path, label, message: `“${isBlank(item) ? "" : plain(item)}” isn't a link to a page. Remove it, then add the page.` }]);
+      field.problem([item]) === undefined || opened[index] ? [] : [{ path, label, message: `“${isBlank(item) ? "" : plain(item)}” isn't a link to a page. Remove it, then add the page.` }]);
   }
   const problem = before && same(raw, before.raw) ? undefined : field.problem(raw);
   return problem === undefined ? [] : [{ path, label, message: MESSAGES[input.type] ?? problem }];
 }
 
-/** The mistakes in `markdown` that aren't in `original`, the page as it opened; blank for a new page. */
-export function newMistakes(markdown: string, original: string, forms: PageForms): Mistake[] {
-  const values = readValues(markdown);
-  const before = readValues(original);
+/** A page as it opened; empty for a new one. */
+export interface Opened {
+  readonly doc: Text;
+  /**
+   * Where a place in it is now, or `null` once what was there is gone. Absent after a draft took the page's place, which
+   * keeps no history.
+   */
+  readonly moved?: (place: number) => number | null;
+}
+
+/** The mistakes in `doc` that the page as it opened didn't have. */
+export function newMistakes({ doc, lineBreak }: Pick<EditorState, "doc" | "lineBreak">, opened: Opened, forms: PageForms): Mistake[] {
+  const values = readValues(doc.toString());
+  const before = readValues(opened.doc.toString());
   if (!values) {
     // The site can't build with properties it can't read, so breaking them is a mistake as a whole.
     return before ? [{ path: [], label: "Properties", message: "These can't be read. Check the lines between the two ---." }] : [];
   }
-  return forms.fields(values)?.flatMap((field) => mistakesOf(field, values[field.name], [field.name], original.trim() ? { raw: before?.[field.name] } : undefined)) ?? [];
+  const { moved } = opened;
+  /** Each entry is still the one it was while any of its first line is, wherever the lines around it went. */
+  const byPlace: Pairing = (path, entries, held) => {
+    const now = Frontmatter.read(doc, lineBreak)?.entries(path) ?? [];
+    const places = (Frontmatter.read(opened.doc, lineBreak)?.entries(path) ?? []).map(({ from, to }) => moved!(Math.min(from + 1, to)));
+    return paired(entries, held, (index) => {
+      const at = places.findIndex((place) => place !== null && now[index] && place >= now[index].from && place <= now[index].to);
+      return at < 0 ? undefined : at;
+    });
+  };
+  const isNew = opened.doc.toString().trim() === "";
+  return forms.fields(values)?.flatMap((field) => mistakesOf(field, values[field.name], [field.name], isNew ? undefined : { raw: before?.[field.name] }, moved ? byPlace : inOrder)) ?? [];
 }
 
 /** The type `markdown` says it has. */
