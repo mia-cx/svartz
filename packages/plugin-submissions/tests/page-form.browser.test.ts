@@ -266,11 +266,19 @@ it("leaves frontmatter it can't read as it is, for Source to put right", async (
 describe("closing the panel", () => {
   const drafts = () => Object.keys(localStorage).filter((key) => key.includes(":draft:")).map((key) => localStorage.getItem(key));
 
-  it("leaves no draft behind once the reader discards, whatever a field still held", async () => {
-    vi.stubGlobal("confirm", () => true);
+  it("asks before it discards what a field still held, and then leaves no draft behind", async () => {
+    const discard = vi.fn(() => false);
+    vi.stubGlobal("confirm", discard);
     await edit(ARTWORK);
     await input("Artists").fill("Newcomer");
     // The first closes the suggestions.
+    await userEvent.keyboard("{Escape}{Escape}");
+    expect(discard).toHaveBeenCalledOnce();
+    await expect.element(page.getByRole("button", { name: "Remove Newcomer" })).toBeVisible();
+    await expect.element(input("Artists")).toHaveFocus();
+
+    discard.mockReturnValue(true);
+    await input("Artists").fill("Another");
     await userEvent.keyboard("{Escape}{Escape}");
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
 

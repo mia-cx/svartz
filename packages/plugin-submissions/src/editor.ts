@@ -647,15 +647,23 @@ export function openEditor({ target, endpoint, base, mountContent, forms, upload
     error.hidden = false;
   }
 
+  /** Leave the field the reader is in, which writes what it holds to the note. Answers that field. */
+  function leaveField(): HTMLElement | undefined {
+    const field = document.activeElement;
+    if (!(field instanceof HTMLElement) || !dialog.contains(field)) return undefined;
+    field.blur();
+    return field;
+  }
+
   /**
    * Close the panel. Navigation keeps what the reader wrote; a dismissal has already decided its fate, so the page's
    * cleanup closing it again does nothing.
    */
   function close(keep = true) {
     if (!dialog.isConnected) return;
-    // A field writes to the note once the reader leaves it. Left in place, it would do so as the panel goes, and the
-    // autosave after that would bring back a discarded draft.
-    if (document.activeElement instanceof HTMLElement && dialog.contains(document.activeElement)) document.activeElement.blur();
+    // Left in its field, the reader's text would reach the note as the panel goes, and the autosave after that would bring
+    // back a discarded draft.
+    leaveField();
     if (keep) save();
     clearTimeout(autosave);
     clearTimeout(destinationTimer);
@@ -674,7 +682,11 @@ export function openEditor({ target, endpoint, base, mountContent, forms, upload
   /** Close on request, asking first when unsubmitted work would be lost. Ignored while sending. */
   function dismiss(): boolean {
     if (phase === "sending") return false;
-    if (phase !== "sent" && (typed() || (view && pendingUpload(view))) && !window.confirm(target.kind === "edit" ? "Discard your edit?" : "Discard this page?")) return false;
+    const field = leaveField();
+    if (phase !== "sent" && (typed() || (view && pendingUpload(view))) && !window.confirm(target.kind === "edit" ? "Discard your edit?" : "Discard this page?")) {
+      field?.focus();
+      return false;
+    }
     // The reader discarded what they wrote; a draft still on offer, or one the panel couldn't load the source for, stays.
     if (!unrestored) forget();
     close(false);
