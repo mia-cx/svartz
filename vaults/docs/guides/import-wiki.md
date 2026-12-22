@@ -32,7 +32,7 @@ Give it the wiki's address, or any page on it. The importer shows the licence th
 - Links between articles become wikilinks. A redirect becomes an alias of the article it leads to.
 - Categories become tags, except those the wiki hides.
 - Images, sound and video keep pointing at the source wiki.
-- A gallery becomes a `[!gallery]` callout with each caption under its image.
+- A gallery becomes a `[!gallery]` [[themes/wiki|callout]], with each caption as its image's alt text.
 - An infobox becomes its images and a table, where it sat in the article. Other templates keep what they showed.
 - A table that Markdown can't hold, such as one with merged cells, stays HTML. So does a table readers can fold.
 

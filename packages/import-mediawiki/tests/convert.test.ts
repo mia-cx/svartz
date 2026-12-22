@@ -88,9 +88,9 @@ const CASES: Record<string, { html: string; markdown: string }> = {
     html: '<p><a href="./Target"><img src="//files.example/a.png" width="20" alt="A"></a></p>',
     markdown: '<a href="../target/"><img src="https://files.example/a.png" alt="A" width="20"></a>\n',
   },
-  "a gallery": {
+  "a gallery, whose captions are its images' alt text": {
     html: `<ul class="gallery" typeof="mw:Extension/gallery"><li class="gallerycaption">Views</li><li class="gallerybox"><div class="thumb"><span typeof="mw:File">${file("a.png", 120)}</span></div><div class="gallerytext"><b>One</b><br>first</div></li></ul>`,
-    markdown: "> [!gallery] Views\n>\n> ![One first](https://files.example/a.png)\\\n> **One**\\\n> first\n",
+    markdown: "> [!gallery] Views\n>\n> ![One first](https://files.example/a.png)\n",
   },
   "sound": {
     html: '<p><span typeof="mw:File"><span><audio controls=""><source src="//files.example/a.ogg"></audio></span></span></p>',

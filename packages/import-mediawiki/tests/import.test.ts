@@ -44,7 +44,7 @@ describe("a recorded Miraheze wiki", () => {
     expect(await note("Falkland Islands")).toContain('aliases:\n  - "Islas Malvinas"\n  - "Falkland Islands / Islas Malvinas"\n');
     expect(await note("Nación Polarix")).toContain('aliases:\n  - "Nacion Polarix"\n');
     expect(await note("Frames")).toContain(
-      "#### Common\n\n> [!gallery]\n>\n> ![LGBT Pride](https://static.wikitide.net/wplacewiki/e/ed/Lgbt_flag_frame.png.png)\\\n> LGBT Pride\n",
+      "#### Common\n\n> [!gallery]\n>\n> ![LGBT Pride](https://static.wikitide.net/wplacewiki/e/ed/Lgbt_flag_frame.png.png)\n>\n> ![Lesbian Pride](",
     );
     // Seven paragraphs that each start with a dash.
     expect(await note("Golden Lotus")).toContain("\n- Japan – Hokkaido\n- Belize – Dangriga\n");
@@ -299,6 +299,15 @@ describe("requests", () => {
     const wiki = await smallWiki({ articles: {}, intercept: () => ({ body: "<h1>A shop</h1>" }) });
     await expect(run(wiki.address)).rejects.toBeInstanceOf(WikiNotFound);
   });
+});
+
+it("reports a link in a gallery's caption, which alt text can't hold", async () => {
+  const wiki = await smallWiki({ articles: {
+    One: '<ul class="gallery"><li class="gallerybox"><img src="//files.example/a.png" width="120"><div class="gallerytext">By <a rel="mw:WikiLink" href="./One">one</a></div></li></ul>',
+  } });
+  const { note } = await run(wiki.address);
+  expect(await note("One")).toContain("> ![By one](https://files.example/a.png)\n");
+  expect(await note("Import report")).toMatch(/## Links in gallery captions\n\n.+\n\n- By one, in \[\[One\]\]/);
 });
 
 it("turns categories into tags, except those the wiki hides", async () => {

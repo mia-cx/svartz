@@ -50,6 +50,7 @@ const FINDINGS: Record<Exclude<FindingKind, "held">, readonly [heading: string, 
   "raw-infobox": ["Infoboxes kept as wikitext", "The wiki wouldn't render their values, so links in them are still written its way."],
   "wiki-error": ["Errors on the wiki", "The wiki showed these messages inside articles, so the notes hold them too."],
   "html-table": ["Tables kept as HTML", "Markdown has no merged cells, coloured cells, or lists and captioned images inside a cell."],
+  "gallery-link": ["Links in gallery captions", "A gallery's captions are plain text, so these lost their links."],
   "left-out-article": ["Links to articles left out", "These links show as missing until the article comes over."],
   "unwritten-article": ["Links to articles nobody wrote", "They were red links on the wiki."],
 };

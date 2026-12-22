@@ -28,6 +28,8 @@ export type FindingKind =
   | "wiki-error"
   | "unwritten-article"
   | "left-out-article"
+  /** A link in a gallery's caption, which can only be text. */
+  | "gallery-link"
   /** A held article or file it linked to or showed. */
   | "held"
   /** A table Markdown can't hold, kept as HTML. */
@@ -461,7 +463,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
       : shown)];
   }
 
-  /** A gallery callout: each image is a paragraph, with its caption under it and as its alt text. */
+  /** A gallery callout, which shows each image's alt text as its caption. Sound and video have theirs beside them. */
   function gallery(node: Element): ElementContent[] {
     const items = node.children.filter(isElement).filter((child) => child.tagName === "li");
     const titleNode = items.find((item) => hasClass(item, "gallerycaption"));
@@ -472,7 +474,11 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
       if (!file) missingFile(item);
       const label = caption.length > 0 ? captionText(caption) : "";
       const shown = file ? media({ ...file, properties: { ...file.properties, alt: label, width: ICON_WIDTH } }, true) : [];
-      const line = [...shown, ...(shown.length > 0 && caption.length > 0 ? [element("br", {}, [])] : []), ...caption];
+      const isImage = shown.length > 0 && file?.tagName === "img";
+      if (isImage && captionNode && findElement(captionNode, (child) => child.tagName === "a" && !findElement(child, isMedia))) {
+        found("gallery-link", label);
+      }
+      const line = isImage ? shown : [...shown, ...(shown.length > 0 && caption.length > 0 ? [element("br", {}, [])] : []), ...caption];
       return line.length > 0 ? [element("p", {}, line)] : [];
     });
     if (images.length === 0) return [];
