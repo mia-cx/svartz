@@ -374,6 +374,23 @@ describe("canonical route allocation", () => {
     expect(ctx.files[0]!.content).toContain("```md\n[[missing]]\n```");
   });
 
+  it("resolves a link to a note's file in raw HTML from wherever the note is, without making it a graph edge", () => {
+    const link = (href: string) => `<a href="${href}">x</a>`;
+    const ctx = context([
+      note("cities/R&D's.md", "Target"),
+      note("sorted/links.md", `<table><tr><td>${["R&amp;D's.md#Early life", "cities/R&amp;D's.md", "Missing.md", "https://a.example/b.md", "/cities/r-and-d's.md"].map(link).join("")}</td></tr></table>\n\n\`${link("cities/R&D's.md")}\``),
+    ]);
+    parseFrontmatter().parseFrontmatter!.run(ctx);
+    allocateRoutesPlugin().allocateRoutes!.run(ctx);
+    resolveLinks().resolveLinks!.run(ctx);
+    const links = ctx.files.find((file) => file.path === "sorted/links.md")!;
+    const page = "../../cities/r-and-d&#39;s/";
+    expect(links.content).toBe(
+      `<table><tr><td>${[`${page}#early-life`, page, "Missing.md", "https://a.example/b.md", "/cities/r-and-d's.md"].map(link).join("")}</td></tr></table>\n\n\`${link("cities/R&D's.md")}\``,
+    );
+    expect(links.links).toEqual([]);
+  });
+
   it("rewrites only authored Markdown links and keeps code out of the graph", () => {
     const ctx = context([
       note("target.md", "Target"),

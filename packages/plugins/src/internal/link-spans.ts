@@ -80,6 +80,32 @@ export function mediaNames(markdown: string): Set<string> {
   return names;
 }
 
+const HTML_LINK = /(<a\b[^>]*?\shref\s*=\s*)(["'])(.*?)\2/gi;
+const NOTE_FILE = /\.(?:md|mdx|svx)$/i;
+const ENTITIES: Readonly<Record<string, string>> = { "&amp;": "&", "&quot;": '"', "&#39;": "'", "&apos;": "'" };
+
+/**
+ * Points each `<a href="Paris.md">` in raw HTML at the address `hrefOf` gives for the note, in build and preview. HTML
+ * is where a table goes that Markdown can't write, and its links have to survive a note moving as others do. Leaves a
+ * link that `hrefOf` can't place, one to another site, and one from the site's root, which is an address already.
+ */
+export function replaceHtmlNoteLinks(markdown: string, hrefOf: (target: string, section: string | undefined) => string | undefined): string {
+  if (!/<a\s[^>]*\.(?:md|mdx|svx)\b/i.test(markdown)) return markdown;
+  const spans: { start: number; end: number }[] = [];
+  visit(markdownParser.parse(markdown), "html", (node) => {
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (start !== undefined && end !== undefined) spans.push({ start, end });
+  });
+  return spans.reduceRight((content, { start, end }) =>
+    content.slice(0, start) + content.slice(start, end).replace(HTML_LINK, (raw, before: string, quote: string, value: string) => {
+      const [target = "", section] = value.replace(/&(?:amp|quot|apos|#39);/g, (entity) => ENTITIES[entity]!).split("#");
+      if (!NOTE_FILE.test(target) || target.startsWith("/") || /^[a-z][\w+.-]*:/i.test(target)) return raw;
+      const href = hrefOf(target, section || undefined);
+      return href === undefined ? raw : `${before}${quote}${href.replace(/[&"']/g, (char) => ({ "&": "&amp;", '"': "&quot;", "'": "&#39;" })[char]!)}${quote}`;
+    }) + content.slice(end), markdown);
+}
+
 function isEscaped(source: string, offset: number): boolean {
   let slashes = 0;
   for (let index = offset - 1; source[index] === "\\"; index -= 1) slashes += 1;

@@ -55,6 +55,11 @@ describe("renderPreview", () => {
     expect(html).toContain('<a href="/docs/wiki/people/ada-lovelace/">her</a>');
   });
 
+  it("links a note's file in raw HTML, as the build does", async () => {
+    expect(await render('<table><tr><td><a href="Ada Lovelace.md#Early life">her</a></td></tr></table>', { path: "Guide.md" }))
+      .toContain('<a href="/docs/wiki/people/ada-lovelace/#early-life">her</a>');
+  });
+
   it("links and embeds with an alias inside a table, where Obsidian escapes the pipe", async () => {
     const html = await render("| Who | Chart |\n| - | - |\n| [[Ada\\|the countess]] | ![[chart.png\\|A chart]] |\n");
 

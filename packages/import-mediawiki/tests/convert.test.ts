@@ -74,7 +74,7 @@ const CASES: Record<string, { html: string; markdown: string }> = {
   },
   "a table with merged cells stays HTML, with its links and footnotes working": {
     html: `<table class="wikitable" style="text-align:center"><tbody>\n\n<tr><th colspan="2">Both ==x==</th></tr>\n<tr><td>${link("./Target", "T")}</td><td>9${reference("1")}</td></tr></tbody></table>${references(["1", "Why"])}`,
-    markdown: '<table style="text-align:center"><tbody>\n<tr><th colspan="2">Both &#61;&#61;x&#61;&#61;</th></tr>\n<tr><td><a href="../target/">T</a></td><td>9<sup><a href="#user-content-fn-1">[1]</a></sup></td></tr></tbody>\n</table>\n\nNotes: [^1]\n\n[^1]: Why\n',
+    markdown: '<table style="text-align:center"><tbody>\n<tr><th colspan="2">Both &#61;&#61;x&#61;&#61;</th></tr>\n<tr><td><a href="Target.md">T</a></td><td>9<sup><a href="#user-content-fn-1">[1]</a></sup></td></tr></tbody>\n</table>\n\nNotes: [^1]\n\n[^1]: Why\n',
   },
   "a folded table can still be folded": {
     html: '<table class="wikitable mw-collapsible mw-collapsed"><caption>All of them</caption><tbody><tr><th>A</th></tr></tbody></table>',
@@ -86,7 +86,7 @@ const CASES: Record<string, { html: string; markdown: string }> = {
   },
   "an image that links to an article still does": {
     html: '<p><a href="./Target"><img src="//files.example/a.png" width="20" alt="A"></a></p>',
-    markdown: '<a href="../target/"><img src="https://files.example/a.png" alt="A" width="20"></a>\n',
+    markdown: '<a href="Target.md"><img src="https://files.example/a.png" alt="A" width="20"></a>\n',
   },
   "a gallery, whose captions are its images' alt text": {
     html: `<ul class="gallery" typeof="mw:Extension/gallery"><li class="gallerycaption">Views</li><li class="gallerybox"><div class="thumb"><span typeof="mw:File">${file("a.png", 120)}</span></div><div class="gallerytext"><b>One</b><br>first</div></li></ul>`,
@@ -110,7 +110,7 @@ const CASES: Record<string, { html: string; markdown: string }> = {
   },
   "an infobox inside a table that stays HTML gets its values and links": {
     html: `<table><tbody><tr><td colspan="2">${infobox({ place: "Paris" })}</td></tr><tr><td><aside class="portable-infobox"><div class="pi-data"><div class="pi-data-value">${link("./Target", "T")}</div></div></aside></td></tr></tbody></table>`,
-    markdown: '<table><tbody>\n<tr><td colspan="2"><p></p><div> <div> Small box </div> <div> Where </div> <div> <div> Place </div> <div> Paris </div> </div> <div> <div> Size </div> <div> unknown </div> </div> </div></td></tr>\n<tr><td><aside><div><div><a href="../target/">T</a></div></div></aside></td></tr></tbody>\n</table>\n',
+    markdown: '<table><tbody>\n<tr><td colspan="2"><p></p><div> <div> Small box </div> <div> Where </div> <div> <div> Place </div> <div> Paris </div> </div> <div> <div> Size </div> <div> unknown </div> </div> </div></td></tr>\n<tr><td><aside><div><div><a href="Target.md">T</a></div></div></aside></td></tr></tbody>\n</table>\n',
   },
   "terms, inline HTML, and formatting with blanks inside it": {
     html: "<dl><dt>Term</dt><dd>Meaning</dd></dl><p>H<sub>2</sub>O is<b> wet </b>and <s>dry</s><script>track()</script></p>",
