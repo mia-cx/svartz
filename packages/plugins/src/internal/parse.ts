@@ -22,18 +22,22 @@ const gfmParser = unified().use(remarkParse).use(remarkGfm);
 
 export { extractRawLinks, findLinkSpans, findRawLinkSpans, findWikilinkSpans, type PositionedLink } from "./link-spans";
 
+const TIMESTAMP = "tag:yaml.org,2002:timestamp";
+/** js-yaml's own type for dates. Its typings leave out the list that holds it. */
+const timestamp = (yaml.DEFAULT_SAFE_SCHEMA as unknown as {
+  readonly compiledImplicit: readonly { readonly tag: string; resolve(text: string | null): boolean; construct(text: string): Date }[];
+}).compiledImplicit.find(({ tag }) => tag === TIMESTAMP)!;
 /**
  * YAML as js-yaml reads it, except that an impossible date such as 2026-02-30 stays the text its author wrote, where
- * js-yaml's own type for dates rolls it over to March 2. That type reads every other date.
+ * js-yaml's own type rolls it over to March 2.
  */
 const FRONTMATTER_SCHEMA = new yaml.Schema({
   include: [yaml.DEFAULT_SAFE_SCHEMA],
   implicit: [
-    new yaml.Type("tag:yaml.org,2002:timestamp", {
+    new yaml.Type(TIMESTAMP, {
       kind: "scalar",
-      resolve: (text: string | null) =>
-        text !== null && /^\d{4}-\d/.test(text) && !hasImpossibleDay(text) && yaml.safeLoad(text) instanceof Date,
-      construct: (text: string) => yaml.safeLoad(text),
+      resolve: (text: string | null) => timestamp.resolve(text),
+      construct: (text: string) => (hasImpossibleDay(text) ? text : timestamp.construct(text)),
     }),
   ],
 });
@@ -139,9 +143,10 @@ export const countWords = (markdown: string): number => {
 };
 
 export const extractHeadings = (markdown: string): TocEntry[] => {
-  return headingEntries(markdown).map(({ depth, text, slug }) => ({ depth, text, slug }));
+  return headingEntries(markdown).filter(({ text }) => text).map(({ depth, text, slug }) => ({ depth, text, slug }));
 };
 
+/** Every heading, one without words included: it still ends the section before it. */
 function headingEntries(markdown: string): (TocEntry & { line: number })[] {
   const slugger = new GithubSlugger();
   const headings: (TocEntry & { line: number })[] = [];
@@ -150,7 +155,7 @@ function headingEntries(markdown: string): (TocEntry & { line: number })[] {
     const text = toString(node, { includeHtml: false, includeImageAlt: false })
       .replace(WIKI_EMBED, "")
       .replace(/\[\[([^\]|]*?)(?:\|([^\]]*))?\]\]/g, (_m, target, label) => label ?? target);
-    if (!text.trim() || !node.position) return;
+    if (!node.position) return;
     headings.push({ depth: node.depth, text: text.trim(), slug: slugger.slug(text), line: node.position.start.line - 1 });
   });
   return headings;
@@ -162,7 +167,7 @@ export const extractSectionMarkdown = (
 ): string | undefined => {
   const lines = markdown.split("\n");
   const headings = headingEntries(markdown);
-  const start = headings.findIndex(({ slug }) => slug === headingSlug);
+  const start = headings.findIndex(({ text, slug }) => text && slug === headingSlug);
   if (start < 0) return undefined;
   const end = headings.slice(start + 1).find(({ depth }) => depth <= headings[start]!.depth)?.line ?? lines.length;
   return lines.slice(headings[start]!.line, end).join("\n").trim();

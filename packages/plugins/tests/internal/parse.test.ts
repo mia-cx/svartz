@@ -76,6 +76,36 @@ Body content here.`;
     });
   });
 
+  // Proves only a value that is a date and nothing else is read as one: text that starts with a date may hold lines
+  // that mean something at the start of a YAML document. A date its author tags as one takes the same path.
+  it("reads tagged dates like any other, and leaves text that starts with a date alone", () => {
+    const { frontmatter } = extractFrontmatter([
+      "---",
+      "impossible: !!timestamp 2026-02-30",
+      "real: !!timestamp 2026-02-28",
+      "divided: 2026-02-28",
+      "  --- and on",
+      "ended: 2026-02-28",
+      "  ...",
+      "described: 2026-02-28",
+      "  ---",
+      "  the harbour opened",
+      "block: |-",
+      "  2026-02-28",
+      "  ...",
+      "---",
+      "",
+    ].join("\n"));
+    expect(frontmatter).toEqual({
+      impossible: "2026-02-30",
+      real: new Date("2026-02-28T00:00Z"),
+      divided: "2026-02-28 --- and on",
+      ended: "2026-02-28 ...",
+      described: "2026-02-28 --- the harbour opened",
+      block: "2026-02-28\n...",
+    });
+  });
+
   // Reading only the fields above such a line would publish a note marked private below it.
   it.each(["false", "- a", "just text", "title: Hello\n----\nprivate: true", "title: Hello\n...\nprivate: true", "title: ["])("throws on frontmatter that is no set of fields: %j", (source) => {
     expect(() => extractFrontmatter(`---\n${source}\n---\nBody.`)).toThrow();
@@ -164,6 +194,16 @@ describe("heading extraction", () => {
       { depth: 2, text: "Hello world", slug: "hello-world-2" },
     ]);
     expect(extractSectionMarkdown(markdown, "hello-world-1")).toBe("Hello world\n===========\n```md\n# Fake\n```\n## Hello world");
+  });
+
+  it("ends a section at a heading that holds only an image, which the contents list leaves out", () => {
+    for (const image of ["![Timeline](timeline.svg)", "![[timeline.svg]]"]) {
+      const markdown = `## Summary\n\nShort.\n\n## ${image}\n\nLong.\n\n## Costs`;
+      expect(extractSectionMarkdown(markdown, "summary")).toBe("## Summary\n\nShort.");
+      expect(extractHeadings(markdown).map(({ text }) => text)).toEqual(["Summary", "Costs"]);
+      // Nothing names such a heading, so no section starts there.
+      expect(extractSectionMarkdown(markdown, "")).toBeUndefined();
+    }
   });
 });
 
