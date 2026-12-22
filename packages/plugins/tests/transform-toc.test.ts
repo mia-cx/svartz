@@ -143,6 +143,7 @@ it("finds a heading beside one whose place an embedded note takes", async () => 
 });
 
 // Proves the ids read from a note's source, which every link relies on, are the ones its page has, however a heading is written.
+// Each seed builds and renders 60 notes, which can exceed Vitest's default timeout in CI.
 it.each([1, 2, 3])("reads the ids and words the page gives its headings from the source alone (seed %i)", async (seed) => {
   let state = seed;
   const random = () => {
@@ -174,7 +175,7 @@ it.each([1, 2, 3])("reads the ids and words the page gives its headings from the
     expect(find.headings(file.slug).map(({ id, text }) => ({ id, text: words(text) })), context).toEqual(page.map(({ id, text }) => ({ id: text ? id : undefined, text: words(text) })));
     expect(file.toc!.map(({ slug }) => slug || undefined), context).toEqual(page.filter(({ text }) => text).map(({ id }) => id));
   }
-});
+}, 60_000);
 
 /** The ids of the headings on the built page of `path`, its own and those of notes it embeds. */
 async function headingIds(files: ProcessedFile[], path = "Report.md") {
