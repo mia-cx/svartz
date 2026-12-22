@@ -494,6 +494,14 @@ describe("nothing private in git", () => {
     expect(await repo.note("A date")).toContain("Two");
   });
 
+  it("isn't stopped by the name of another wiki's note", async () => {
+    const first = await smallWiki({ articles: { "2026-12345": "<p>A date</p>" }, host: "other.example" });
+    const second = await smallWiki({ edits: [edit(1, "Paris", 1, "<p>P</p>", { user: "~2026-12345", temp: true })] });
+    const repo = await repository();
+    await importInto(repo, first.address);
+    expect(await importInto(repo, second.address)).toMatchObject({ written: 1 });
+  });
+
   it("stops before it writes anything when the vault's folder has an editor's address in its name", async () => {
     const wiki = await smallWiki({ edits: [edit(1, "Paris", 1, "<p>One</p>", { user: V4, anon: true })] });
     const repo = await repository();
@@ -505,14 +513,17 @@ describe("nothing private in git", () => {
     expect(await repo.git("for-each-ref")).toBe("");
   });
 
-  it("starts over when somebody without an account edited since the interruption", async () => {
-    const edits = [edit(2, "2026-12345", 1, "<p>A date</p>"), ...[1, 2, 3].map((n) => edit(1, "Paris", n, `<p>${n} 2026-12345</p>`))];
+  it.each([
+    ["edited", undefined], ["edited and another one's article went", "~2026-11111"],
+  ])("starts over when somebody without an account %s since the interruption", async (_what, other) => {
+    const edits = [edit(2, "2026-12345", 1, "<p>A date</p>"), edit(3, "Gone", 9, "<p>G</p>", other ? { user: other, temp: true } : {}), ...[1, 2, 3].map((n) => edit(1, "Paris", n, `<p>${n} 2026-12345</p>`))];
     let down = true;
-    const wiki = await smallWiki({ edits, intercept: ({ path: pathname }) => (down && pathname.endsWith("/revision/3/html")
+    const wiki = await smallWiki({ edits, intercept: ({ path: pathname }) => (down && pathname.endsWith("/revision/4/html")
       ? { status: 503, headers: { "retry-after": "999" }, body: "" } : undefined) });
     const repo = await repository();
     await expect(importInto(repo, wiki.address)).rejects.toThrow("busy");
     down = false;
+    if (other) edits[1]!.title = "User:Gone";
     edits.push(edit(1, "Paris", 5, "<p>5</p>", { user: "~2026-12345", temp: true }));
     await importInto(repo, wiki.address);
     expect(await repo.git("log", "--all", "--format=%s", "--name-only", "-p")).not.toContain("2026-12345");
@@ -585,14 +596,14 @@ describe("what isn't held", () => {
 
   it("keeps an address on the wiki only when it's known where that leads, and counts the others", async () => {
     const kept = [
-      "https://small.example/wiki/User:Ada", "https://small.example/images/a/ab/Map.png?20260101", "https://small.example/files/Map.png",
+      "https://small.example/wiki/User:Ada", "https://small.example/images/a/ab/Map.png?20260101",
       "https://elsewhere.example/wiki/Secret?curid=1",
     ];
     const dropped = [
       "https://small.example/index.php?title=Lyon", "https://small.example/index.php?titles=Lyon&oldid=99", "https://small.example/?curid=1", "HTTPS://Small.Example/w/x/1",
       "https://small.example/wiki/Lyon?next=https://small.example/api.php", "https://small.example/wiki/Nowhere", "https://small.example/wiki/Special:Diff/2",
       "https://small.example/rest.php/v1/page/Lyon", "https://archive.example/2026/https://small.example/wiki/Lyon",
-      "https://proxy.example/?to=https%253A%252F%252Fsmall%252Eexample%252Fwiki%252FLyon", "https://small.example/tool/Map.png?curid=1",
+      "https://proxy.example/?to=https%253A%252F%252Fsmall%252Eexample%252Fwiki%252FLyon", "https://small.example/tool/Map.png?curid=1", "https://small.example/files/a/ab/Map.png", "https://small.example/images/..%2Fwiki/Lyon",
       "https://proxy.example/?to=%FF%73mall.example/wiki/Lyon",
     ];
     const links = (addresses: string[]) => addresses.map((address) => `<a rel="mw:ExtLink" href="${address.replaceAll("&", "&amp;")}">x</a>`).join(" ");
@@ -604,7 +615,7 @@ describe("what isn't held", () => {
     const [text, table] = (await repo.note("Paris")).split("<table>");
     expect(text).toContain(`\n[[Lyon#Part|x]] x [x](https://small.example/wiki/Category:Places) [[Nobody|x]] ${kept.map((address) => `[x](${address})`).join(" ")} ${dropped.map(() => "x").join(" ")}\n`);
     expect([...table!.matchAll(/href="([^"]*)"/g)].map((match) => match[1])).toEqual(["https://small.example/wiki/Category:Places", ...kept]);
-    expect(report).toMatch(/## Links to the source wiki left out\n\n.+\n\n- \[\[Paris\]\], 13 links\n/);
+    expect(report).toMatch(/## Links to the source wiki left out\n\n.+\n\n- \[\[Paris\]\], 15 links\n/);
     // With nothing held, there's nothing to give away.
     const open = await imported(options, "[]");
     expect(await open.repo.note("Paris")).toContain(dropped[0]);
@@ -622,6 +633,18 @@ describe("what isn't held", () => {
       "Secret plan.pdf": "<p>S</p>", Paris: `<p>${[...files, ...pages].map((address) => `<a rel="mw:ExtLink" href="${address}">x</a>`).join(" ")}</p>`,
     } }, "[Secret plan.pdf]");
     expect(await repo.note("Paris")).toContain(`\n${files.map((address) => `[x](${address})`).join(" ")} ${pages.map(() => "x").join(" ")}\n`);
+  });
+
+  it.each(["/wiki/$1", "/$1"])("keeps the link to an upload that a held article has the name of, with articles at %s", async (articlePath) => {
+    const upload = "https://small.example/images/a/ab/Map.png";
+    const { repo } = await imported({ articlePath, files: ["Map.png"], articles: { "Map.png": "<p>S</p>", Paris: `<p>${link("./Map.png")} <a href="${upload}">y</a></p>` } }, "[Map.png]");
+    expect(await repo.note("Paris")).toContain(`\nx [y](${upload})\n`);
+  });
+
+  it.each(["/wiki/$1", "/$1"])("takes no held article for an upload because of its title, with articles at %s", async (articlePath) => {
+    const at = (query: string) => `https://small.example${articlePath.replace("$1", "a/ab/Plan.png")}${query}`;
+    const { repo } = await imported({ articlePath, articles: { "A/ab/Plan.png": "<p>S</p>", Paris: `<p><a href="${at("")}">x</a> <a href="${at("?20260101")}">x</a></p>` } }, "[A/ab/Plan.png]");
+    expect(await repo.note("Paris")).toContain("\nx x\n");
   });
 
   it("keeps its summary though a word in it holds a held name, and counts the ones that go", async () => {
@@ -812,6 +835,19 @@ describe("reruns", () => {
       expect(await repo.log("%an", "--", "vault/New Town.md")).toEqual(["Ada", "Mover"]);
       expect(await repo.note("New Town")).toContain('aliases:\n  - "Old Town"\n  - "Town"\n  - "Village"\n');
     }
+  });
+
+  it("give an article the names of the redirects that were there first, though it's a redirect today", async () => {
+    const wiki = await smallWiki({ edits: [
+      edit(1, "New Town", 1, "<p>N</p>"), edit(2, "Town", 2, redirectTo("Old Town"), { user: "Maker" }),
+      edit(3, "Old Town", 3, "<p>O</p>", { user: "Builder" }), edit(3, "Old Town", 4, redirectTo("New Town"), { user: "Mover" }),
+    ] });
+    const repo = await repository();
+    await importInto(repo, wiki.address);
+    const at = async (author: string, name: string) => repo.git("show", `${await repo.git("log", "--format=%H", `--author=${author}`)}:vault/${name}.md`);
+    expect(await at("Builder", "Old Town")).toContain('aliases:\n  - "Town"\n');
+    expect(await at("Builder", "New Town")).not.toContain("aliases");
+    expect(await repo.note("New Town")).toContain('aliases:\n  - "Old Town"\n  - "Town"\n');
   });
 
   it("keep the names of redirects to redirects when only their article is imported again", async () => {

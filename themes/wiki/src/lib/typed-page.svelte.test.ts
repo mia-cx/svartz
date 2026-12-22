@@ -105,6 +105,17 @@ it("renders a typed page's infobox with the type's labels, order and sections", 
 	expect(document.querySelector<HTMLElement>('.infobox .swatch')?.style.backgroundColor).toBe('rgb(237, 28, 36)');
 });
 
+it.each([{ type: 'artwork', status: 'griefed' }, { infobox: { rows: { Height: 9 } } }, { hatnote: 'For the sea, see Sea.' }])('leads with a description only when somebody wrote it, on a page with %o', async (properties) => {
+	const lead = () => page.getByText('A tide of red.', { exact: true });
+	show({ ...entry('art/Tide.md', 'Tide', { ...properties, description: 'A tide of red.' }), description: 'A tide of red.' });
+	await expect.element(lead()).toBeVisible();
+	// The build made this one from the first paragraph, which follows anyway.
+	document.body.replaceChildren();
+	show({ ...entry('art/Tide.md', 'Tide', { ...properties, subtitle: 'A tide of red.' }), description: 'A tide of red.', isDescriptionGenerated: true });
+	await expect.element(page.getByText('Body.')).toBeVisible();
+	expect(document.querySelector('.summary')).toBeNull();
+});
+
 it('shows invalid values and unknown fields as plain text, and prefers the type over a nested infobox', async () => {
 	show(entry('art/Tide.md', 'Tide', { type: 'artwork', status: 'gone', source: 'javascript:alert(1)', motto: '[[Mia]]', infobox: { rows: { Height: 9 } } }));
 	await expect.element(page.getByRole('complementary', { name: 'Summary of Tide' })).toBeVisible();

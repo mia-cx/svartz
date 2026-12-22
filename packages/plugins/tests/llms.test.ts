@@ -118,6 +118,7 @@ describe("Markdown copies for LLM agents", () => {
     expect(entry.properties).toEqual({ ...properties, category: "guide" });
     expect(entry.title).toBe(title);
     expect(entry.description).toBe(description);
+    expect(entry.isDescriptionGenerated ?? false).toBe(description === "Body text.");
     expect(asset("note.md")).toContain(`title: ${title}\n`);
     expect(asset("note.md")).toContain(`description: ${description}\n`);
     expect(asset("note.md")).toContain("category: guide\n");

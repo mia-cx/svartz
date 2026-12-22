@@ -92,6 +92,12 @@ describe('readPageTypes', () => {
 		]);
 	});
 
+	it("leaves out where an imported page came from", () => {
+		const { types } = readPageTypes([define({ fields: { role: { kind: 'text' } } })]);
+		const type = [...types.values()][0]!;
+		expect(readFields(type, { role: 'Baker', 'imported-from': 'https://wiki.example/index.php?curid=1&oldid=2' }).map(({ name }) => name)).toEqual(['role']);
+	});
+
 	it('refuses reserved metadata as field names and keeps the other fields', () => {
 		const reserved = ['title', 'notices', 'tags', 'aliases', 'order', 'type'];
 		const { types, problems } = readPageTypes([define({ fields: Object.fromEntries([...reserved, 'image'].map((name) => [name, { kind: 'media' }])) })]);
