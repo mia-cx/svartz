@@ -80,9 +80,9 @@ export async function startSite() {
   const blogBucket = await miniflare.getR2Bucket("BLOG_MEDIA");
   const secondBucket = await miniflare.getR2Bucket("MEDIA", "second");
 
-  /** Let `login`'s account hold `permission` on the wiki, as an admin grants it on the dashboard. */
-  const grant = (login: string, permission: string) => db.prepare(`INSERT INTO auth_grants (actor_type, actor_id, object, permission, value, updated_at)
-    SELECT 'account', id, 'vault:wiki', ?, 'allow', '2026-12-01T00:00:00.000Z' FROM auth_accounts WHERE handle = ?`).bind(permission, login).run();
+  /** Let `login`'s account hold `permission` on the wiki, or deny it, as an admin does on the dashboard. */
+  const grant = (login: string, permission: string, value: "allow" | "deny" = "allow") => db.prepare(`INSERT INTO auth_grants (actor_type, actor_id, object, permission, value, updated_at)
+    SELECT 'account', id, 'vault:wiki', ?, ?, '2026-12-01T00:00:00.000Z' FROM auth_accounts WHERE handle = ?`).bind(permission, value, login).run();
 
   /** Send the panel's form to `path` below the wiki's uploads as `cookie`'s account. */
   const post = (path: string, cookie: string, form: Record<string, string> = {}, origin = ORIGIN) =>
@@ -93,3 +93,8 @@ export async function startSite() {
 
   return { fetch, fetchSecond, secondBucket, signIn, upload, stored, keys, grant, post, audited, blogBucket, db, bucket: bucket as unknown as Bucket, dispose: () => miniflare.dispose() };
 }
+
+/** A sideways photo as a phone writes it, with where and with what it was taken. */
+export const photo = (): Promise<Buffer> =>
+  sharp({ create: { width: 400, height: 300, channels: 3, background: "teal" } }).jpeg()
+    .withExif({ IFD0: { Make: "PhoneCorp" }, IFD3: { GPSLatitudeRef: "N", GPSLatitude: "51/1 30/1 0/1" } }).withMetadata({ orientation: 6 }).toBuffer();

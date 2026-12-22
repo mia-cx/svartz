@@ -1,5 +1,7 @@
 /**
  * The `media` server plugin. Routes, under `<mount>/_svartz/media/`:
+ * - `GET` of the base itself answers `{ limits }`: the largest file of each kind the reader may upload, in megabytes, and
+ *   none for a guest or an account without `media:uploads:write`. The editor offers uploads by it.
  * - `PUT <sha-256>/`, with the file as the body, stores it for a signed-in account and answers `{ media }`: 201, or 200
  *   when the site already had it. It takes `media:uploads:write` on the vault, a session from `@svartz/auth`, an `Origin`
  *   header naming this site and a `Content-Length`, and each attempt spends one of the account's `uploadsPerHour`.
@@ -15,7 +17,7 @@
 import { ACCOUNTS_DATABASE_ENV, can, readSignIn, type Account } from "@svartz/auth/server";
 import { sameSitePath, type EnvReference, type ServerContext, type ServerModuleFactory } from "@svartz/core";
 import { parseMediaName, type MediaKind } from "@svartz/plugins/media";
-import { limitsFor, type RoleLimits } from "./limits";
+import { limitsFor, type KindLimits, type RoleLimits } from "./limits";
 import { DELETE_UPLOADS, WRITE_UPLOADS } from "./permissions";
 import { serveFile } from "./serve";
 import { findFiles, migrate, spendUpload, type Database } from "./store";
@@ -108,6 +110,12 @@ async function writer(request: Request, context: ServerContext, options: MediaSe
   return { account, storage };
 }
 
+/** What the reader may upload to the vault. */
+async function readerLimits(request: Request, context: ServerContext, options: MediaServerOptions): Promise<KindLimits> {
+  const { account } = await readSignIn(request, context.env);
+  return account && await can(account, WRITE_UPLOADS, { vault: context.vault.id }, context.env) ? limitsFor(account.roles, options.limits) : {};
+}
+
 async function upload(request: Request, context: ServerContext, options: MediaServerOptions, hash: string): Promise<Response> {
   const write = await writer(request, context, options, WRITE_UPLOADS, "upload");
   if (write instanceof Response) return write;
@@ -176,7 +184,12 @@ const mediaServer: ServerModuleFactory<MediaServerOptions, MediaData | undefined
   return {
     provides,
     async handle(request, context) {
-      const [, name, verb] = FILE_PATH.exec(new URL(request.url).pathname.slice(context.base.length)) ?? [];
+      const path = new URL(request.url).pathname.slice(context.base.length);
+      if (path === "/") {
+        if (request.method !== "GET") return failure(405, "method_not_allowed", "Use GET.", { allow: "GET" });
+        return Response.json({ limits: await readerLimits(request, context, options) }, { headers: { "cache-control": "no-store" } });
+      }
+      const [, name, verb] = FILE_PATH.exec(path) ?? [];
       if (name === undefined) return undefined;
       if (verb) {
         if (request.method !== "POST") return failure(405, "method_not_allowed", "Use POST.", { allow: "POST" });

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { mountBrowserScripts } from "../src/plugin/browser-scripts";
+import { mountBrowserScripts, type BrowserScriptContext } from "../src/plugin/browser-scripts";
 
 describe("browser script lifecycle", () => {
   it("mounts per route and disposes listeners in reverse order exactly once", async () => {
@@ -63,8 +63,21 @@ describe("browser script lifecycle", () => {
     await mountBrowserScripts(scripts, "/blog/one/");
     await mountBrowserScripts(scripts, "/docs/blog/two/", { base: "/docs" });
     expect(calls).toEqual([
-      ["/blog/one/", { provider: "google", tagId: "G-123" }, { base: "" }],
-      ["/docs/blog/two/", { provider: "google", tagId: "G-123" }, { base: "/docs" }],
+      ["/blog/one/", { provider: "google", tagId: "G-123" }, expect.objectContaining({ base: "" })],
+      ["/docs/blog/two/", { provider: "google", tagId: "G-123" }, expect.objectContaining({ base: "/docs" })],
     ]);
+  });
+
+  it("gives a script what another plugin's provides, and nothing for a plugin without it or not on the page", async () => {
+    let provided: BrowserScriptContext["provided"];
+    await mountBrowserScripts([
+      { id: "editor", load: async () => ({ mount: (_pathname: string, _options: unknown, context: BrowserScriptContext) => { provided = context.provided; } }) },
+      { id: "quiet", load: async () => ({ mount: () => {} }) },
+      { id: "files", options: { path: "/files" }, load: async () => ({ mount: () => {}, provides: ({ path }: { path: string }, { base }: BrowserScriptContext) => ({ root: base + path }) }) },
+    ], "/docs/one/", { base: "/docs" });
+
+    expect(await provided!("files")).toEqual({ root: "/docs/files" });
+    expect(await provided!("quiet")).toBeUndefined();
+    expect(await provided!("missing")).toBeUndefined();
   });
 });

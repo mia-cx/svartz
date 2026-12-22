@@ -48,8 +48,10 @@
   "devDependencies": {
     "@svartz/config": "workspace:*",
     "@types/node": "^22.0.0",
+    "@vitest/browser-playwright": "^4.1.12",
     "esbuild": "^0.27.3",
     "miniflare": "^4.20260305.0",
+    "playwright": "^1.58.2",
     "sharp": "^0.34.5",
     "tsup": "^8.0.0",
     "typescript": "^5.9.3",

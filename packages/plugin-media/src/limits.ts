@@ -11,8 +11,6 @@ export type RoleLimits = Readonly<Record<string, KindLimits>>;
 /** What each role may upload unless the `limits` option says otherwise: everyone images and GIFs, editors videos and PDFs too. */
 export const DEFAULT_LIMITS: RoleLimits = { "signed-in": { image: 10 }, editors: { video: 50, file: 20 } };
 
-export const MEGABYTE = 1024 * 1024;
-
 /** An account gets the largest limit any of its roles gives; `admin` gets the largest any role has. */
 export function limitsFor(roles: readonly string[], limits: RoleLimits): KindLimits {
   const held = roles.includes(ADMIN_ROLE)
