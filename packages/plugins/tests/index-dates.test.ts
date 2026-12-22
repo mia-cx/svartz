@@ -43,6 +43,21 @@ it("uses configured date precedence and keeps published_at independent", () => {
   expect(frontmatterFirst.index?.entries[0]?.modifiedAt.toISOString()).toBe("2020-02-01T00:00:00.000Z");
 });
 
+it("dates a published note by what `published_at` seems to say, though it would release no draft", () => {
+  const ctx = context();
+  Object.assign(ctx.files[0]!.frontmatter!, { published_at: "Wed, 01 Apr 2026 10:00:00 GMT" });
+  indexContent().indexContent!.run(ctx);
+  expect(ctx.index?.entries[0]?.publishedAt?.toISOString()).toBe("2026-04-01T10:00:00.000Z");
+});
+
+it("reads a publication date the vault's own way before any other", () => {
+  const ctx = context();
+  Object.assign(ctx.config.frontmatter, { dateFormat: "YYYY-DD-MM" });
+  Object.assign(ctx.files[0]!.frontmatter!, { published_at: "2026-03-04" });
+  indexContent().indexContent!.run(ctx);
+  expect(ctx.index?.entries[0]?.publishedAt?.toISOString()).toBe("2026-04-03T00:00:00.000Z");
+});
+
 it("indexes the custom publication date when published_at is blank", () => {
   const ctx = context(["frontmatter"]);
   Object.assign(ctx.config.frontmatter, { publishedField: "go_live" });

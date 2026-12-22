@@ -15,7 +15,7 @@ it("indexes ancestor folders and unique tags from published files", () => {
       discovery: { dateSources: ["filesystem"] },
     } as ResolvedConfig,
     files: [
-      { path: "Guides/index.md", slug: "guides", extension: ".md", content: "# Landing", frontmatter: { tags: ["docs", "docs"] }, inlineTags: ["docs", "topic/sub"] },
+      { path: "Guides/index.md", slug: "guides", extension: ".md", content: "# Landing", frontmatter: { tags: ["docs", "docs"] }, inlineTags: ["docs", "topic/sub", "topic/index"] },
       { path: "Guides/Deep/one.md", slug: "guides/deep/one", extension: ".md", content: "# One", frontmatter: { tags: ["docs", "100%", "#C#", "../"] } },
       { path: "Guides/Deep/two.md", slug: "guides/deep/two", extension: ".md", content: "# Two" },
     ],
@@ -32,6 +32,7 @@ it("indexes ancestor folders and unique tags from published files", () => {
     { slug: "100-percent", title: "100%", noteCount: 1, href: "/blog/tags/100-percent/" },
     { slug: "c-sharp", title: "C#", noteCount: 1, href: "/blog/tags/c-sharp/" },
     { slug: "docs", title: "docs", noteCount: 2, href: "/blog/tags/docs/" },
+    { slug: "topic/index-category", title: "topic/index", noteCount: 1, href: "/blog/tags/topic/index-category/" },
     { slug: "topic/sub", title: "topic/sub", noteCount: 1, href: "/blog/tags/topic/sub/" },
   ]);
   expect(ctx.index?.routes.folders).toContain("/blog/folders/guides/");
