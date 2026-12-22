@@ -1,0 +1,78 @@
+{
+ "batchcomplete": true,
+ "limits": {
+  "allcategories": 500
+ },
+ "query": {
+  "allcategories": [
+   {
+    "category": "Alliances",
+    "hidden": false
+   },
+   {
+    "category": "Cities",
+    "hidden": false
+   },
+   {
+    "category": "Conflicts",
+    "hidden": false
+   },
+   {
+    "category": "Cosmetics",
+    "hidden": false
+   },
+   {
+    "category": "Countries",
+    "hidden": false
+   },
+   {
+    "category": "Events",
+    "hidden": false
+   },
+   {
+    "category": "Factions",
+    "hidden": false
+   },
+   {
+    "category": "Pages with broken file links",
+    "hidden": false
+   },
+   {
+    "category": "Pages with script errors",
+    "hidden": false
+   },
+   {
+    "category": "Regions",
+    "hidden": false
+   },
+   {
+    "category": "Russian alliances",
+    "hidden": false
+   },
+   {
+    "category": "Wplace alliances",
+    "hidden": false
+   },
+   {
+    "category": "Wplace communities",
+    "hidden": false
+   },
+   {
+    "category": "Wplace conflicts",
+    "hidden": false
+   },
+   {
+    "category": "Wplace documentation",
+    "hidden": false
+   },
+   {
+    "category": "Wplace history",
+    "hidden": false
+   },
+   {
+    "category": "Wplace players",
+    "hidden": false
+   }
+  ]
+ }
+}

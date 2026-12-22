@@ -8,6 +8,7 @@ Run these commands through your project's package manager, for example `npx svar
 | Command | Flags | What it does |
 | --- | --- | --- |
 | `init` | `--no-install`, `--no-git`, `--yes`, and [[reference/cli#init\|the vault flags]] | Scaffold the current directory or integrate the current SvelteKit app. |
+| `import <wiki>` | `--vault <path>`, `--mapping <file>`, `--page <title>`, `--yes` | [[guides/import-wiki\|Import a MediaWiki wiki]] as a vault. Needs `@svartz/import-mediawiki`. |
 | `build` | `--config <path>`, `--vault <id>` | Build all configured vaults, or select one standalone vault or the combined host. |
 | `build:all` | `--config <path>` | Build all configured vaults. |
 | `dev` | `--config <path>`, `--vault <id>`, `--host <host>`, `--port <port>` | Serve and rebuild content as it changes. |

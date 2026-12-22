@@ -57,6 +57,7 @@ import { writeVaultWranglerConfig } from "./wrangler-config";
 import { commandExecutable, initProject, packageManager } from "./init";
 import { DEFAULT_SCHEME, InitCancelledError, SCHEMES, TARGETS, THEMES, vaultsFromFlags, type InitFlags } from "./init-plan";
 import { askVaults } from "./init-prompts";
+import { importCommand, type ImportFlags } from "./import";
 import { withVaultBuildLock } from "./build-lock";
 import { settled, versionVaults, type VersionVault } from "./versions";
 
@@ -868,6 +869,17 @@ function createProgram(): Command {
       if (result.vaults.length > 1)
         console.log(`Run npx svartz dev --vault <id> to start a vault: ${result.vaults.map((vault) => vault.id).join(", ")}.`);
       else console.log(`Run ${result.packageManager} run ${script} to start the vault.`);
+    });
+
+  program
+    .command("import <wiki>")
+    .description("Import a MediaWiki wiki, such as one on Miraheze or wiki.gg, as a vault. Needs @svartz/import-mediawiki")
+    .option("--vault <path>", "The folder to write to. Notes already in it stay as they are", "vault")
+    .option("--mapping <file>", "A YAML file with the articles to skip and to hold")
+    .option("--page <title>", "Import this article alone; repeat for more", repeat, [])
+    .option("-y, --yes", "Accept the wiki's licence without being asked")
+    .action(async (wiki: string, flags: ImportFlags) => {
+      await importCommand(wiki, flags);
     });
 
   program

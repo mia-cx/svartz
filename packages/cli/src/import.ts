@@ -1,0 +1,78 @@
+/** `svartz import`: asks, shows progress and reports. The import itself is `@svartz/import-mediawiki`'s. */
+import { createRequire } from "node:module";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { confirm, isCancel } from "@clack/prompts";
+import type * as Importer from "@svartz/import-mediawiki";
+
+const IMPORTER = "@svartz/import-mediawiki";
+
+export interface ImportFlags {
+  readonly vault: string;
+  readonly mapping?: string;
+  readonly page: readonly string[];
+  readonly yes?: boolean;
+}
+
+/** The importer the project installed. It's a package of its own, so sites that never import don't carry it. */
+async function loadImporter(): Promise<typeof Importer> {
+  let entry: string;
+  try {
+    entry = createRequire(path.resolve("package.json")).resolve(IMPORTER);
+  } catch {
+    throw new Error(`Importing needs ${IMPORTER}. Install it in this project first, for example with "npm install -D ${IMPORTER}".`);
+  }
+  return import(pathToFileURL(entry).href) as Promise<typeof Importer>;
+}
+
+const count = (amount: number, noun: string) => `${amount} ${noun}${amount === 1 ? "" : "s"}`;
+
+/** What the importer is about to do and the licence it does it under, as shown before anything is written. */
+export function describeOffer(offer: Importer.ImportOffer, vault: string): string {
+  const { name, url } = offer.licence;
+  const left = [offer.held && `holds ${offer.held}`, offer.skipped && `skips ${offer.skipped}`].filter(Boolean);
+  return [
+    name || url
+      ? `${offer.wiki} publishes its articles under this licence:\n\n  ${[name, url].filter(Boolean).join("\n  ")}\n`
+      : `${offer.wiki} states no licence for its articles. Ask its admins before you publish them.\n`,
+    `${count(offer.articles, "article")} to import into ${vault}.${left.length > 0 ? ` The mapping file ${left.join(" and ")}.` : ""}`,
+  ].join("\n");
+}
+
+/** Imports `address` and says how it went. Sets a failing exit code when the wiki or the disk kept an article back. */
+export async function importCommand(address: string, flags: ImportFlags): Promise<void> {
+  const { importWiki } = await loadImporter();
+  const terminal = process.stdin.isTTY && process.stdout.isTTY;
+  const result = await importWiki({
+    address,
+    vault: path.resolve(flags.vault),
+    mapping: flags.mapping,
+    only: flags.page,
+    accept: async (offer) => {
+      console.log(describeOffer(offer, flags.vault));
+      if (flags.yes) return true;
+      if (!terminal) throw new Error("Nothing imported. Add --yes to accept the licence without being asked.");
+      const answer = await confirm({ message: "Import under this licence?" });
+      return !isCancel(answer) && answer;
+    },
+    onArticle: terminal
+      ? (title, index, total) => process.stdout.write(`\r\x1b[K[${index + 1}/${total}] ${title}`)
+      : undefined,
+  });
+  if (terminal) process.stdout.write("\r\x1b[K");
+  if (!result) {
+    console.log("Nothing imported.");
+    return;
+  }
+
+  console.log(`Imported ${count(result.written, "article")} into ${flags.vault}.`);
+  if (result.existing > 0) console.log(`${count(result.existing, "note")} already there, left unchanged.`);
+  if (result.nameTaken > 0) {
+    console.error(`${count(result.nameTaken, "article")} didn't come over: a note that isn't from this wiki has the name.`);
+  }
+  if (result.failed > 0) {
+    console.error(`${count(result.failed, "article")} didn't come over. Run the import again to retry.`);
+    process.exitCode = 1;
+  }
+  console.log(`What needs a look: ${path.relative(process.cwd(), result.report)}`);
+}

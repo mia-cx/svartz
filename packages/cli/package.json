@@ -63,6 +63,7 @@
     "svelte": "^5.58.0"
   },
   "devDependencies": {
+    "@svartz/import-mediawiki": "workspace:*",
     "@types/node": "^22.0.0",
     "@vitest/coverage-v8": "^4.1.12",
     "playwright": "^1.58.2",
