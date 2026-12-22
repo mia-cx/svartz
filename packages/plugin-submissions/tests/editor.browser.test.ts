@@ -1567,6 +1567,7 @@ describe("Rich text", () => {
   it.each([
     ["in the middle of a callout", "> [!note] Book\n> Intro\n> The ending\n> Outro\n", "> [!note] Book\n> Intro\n> > [!spoiler]\n> > The ending\n>\n> Outro\n"],
     ["below a nested quote", "> > Intro\n> The ending\n", "> > Intro\n>\n> > [!spoiler]\n> > The ending\n"],
+    ["above a quote that starts empty", "> Intro\n> The ending\n> >\n> > Outro\n", "> Intro\n> > [!spoiler]\n> > The ending\n>\n> >\n> > Outro\n"],
     ["at the start of a quote", "Intro\n\n> The ending\n", "Intro\n\n> [!spoiler]\n> > The ending\n"],
   ])("nests a spoiler around a line %s, hiding that line only", async (_, markdown, expected) => {
     await openRich(markdown, 1);
@@ -1581,6 +1582,82 @@ describe("Rich text", () => {
     const spoiler = body.querySelector('[data-callout="spoiler"]')!.closest("blockquote")!;
     expect(spoiler.textContent).toContain("The ending");
     expect(spoiler.textContent).not.toMatch(/Intro|Outro/);
+  });
+
+  // Callout wraps the cursor's line in a note. In a callout it removes that one, so there Spoiler wraps the selected line.
+  it.each([
+    ["Callout", "a line alone", "Line\n"],
+    ["Callout", "a paragraph's first line", "Line\nNext\n"],
+    ["Callout", "a paragraph's middle line", "Before\nLine\nNext\n"],
+    ["Callout", "a paragraph's last line", "Before\nLine\n"],
+    ["Callout", "a paragraph above another", "Line\n\nNext\n"],
+    ["Callout", "a line above an empty quoted line", "Line\n>\n> Next\n"],
+    ["Callout", "a line in CRLF", "Before\r\nLine\r\nNext\r\n"],
+    ["Callout", "a quote's first line", "> Line\n> Next\n"],
+    ["Callout", "a quote's middle line", "> Before\n> Line\n> Next\n"],
+    ["Callout", "a quote's last line", "> Before\n> Line\n"],
+    ["Callout", "a line of a quote without spaces", ">Before\n>Line\n>Next\n"],
+    ["Callout", "a quoted line below a deeper quote", "> > Before\n> Line\n> Next\n"],
+    ["Callout", "a quoted line above an empty one", "> Before\n> Line\n>\n> Next\n"],
+    ["Callout", "a quoted line above an empty deeper one", "> Before\n> Line\n> >\n> > Next\n"],
+    ["Callout", "a line of a quote in a quote", "> > Before\n> > Line\n> > Next\n"],
+    ["Spoiler", "a callout's first line", "> [!tip] Title\n> Line\n> Next\n"],
+    ["Spoiler", "a callout's middle line", "> [!tip]\n> Before\n> Line\n> Next\n"],
+    ["Spoiler", "a callout's last line", "> [!tip]\n> Before\n> Line\n"],
+    ["Spoiler", "a callout's line above an empty one", "> [!tip]\n> Line\n>\n> Next\n"],
+    ["Spoiler", "a callout's line above an empty deeper one", "> [!tip]\n> Line\n> >\n> > Next\n"],
+    ["Spoiler", "a line of a callout in a callout", "> [!tip]\n> > [!note]\n> > Before\n> > Line\n> > Next\n"],
+  ])("gives the text back exactly when %s wraps %s and Callout unwraps it", async (wrap, _, markdown) => {
+    await openRich(markdown, 1);
+    await userEvent.click(lineWith("Line")!);
+    const callout = toolbar().getByRole("button", { name: "Callout", exact: true });
+    if (wrap === "Callout") {
+      await callout.click();
+    } else {
+      await userEvent.keyboard("{Home}{Shift>}{End}{/Shift}");
+      await insertCallout(wrap);
+    }
+    await expect.poll(() => lineWith(wrap === "Callout" ? "Note" : "Spoiler")).toBeDefined();
+    await expect.element(callout).toHaveAttribute("aria-pressed", "true");
+    await callout.click();
+
+    expect(await sendFromSource()).toBe(markdown);
+  });
+
+  it("unwraps what it wrapped when the selection reaches the start of the next line", async () => {
+    await openRich("Line\nNext\n", 1);
+    await userEvent.keyboard("{Home}{Shift>}{ArrowDown}{/Shift}");
+    const callout = toolbar().getByRole("button", { name: "Callout", exact: true });
+    await callout.click();
+    await expect.element(callout).toHaveAttribute("aria-pressed", "true");
+    await callout.click();
+
+    expect(await sendFromSource()).toBe("Line\nNext\n");
+  });
+
+  it.each([["One", "Two"], ["Two", "One"]])("unwraps two neighbouring lines wrapped apart, %s then %s, without joining their callouts", async (first, second) => {
+    await openRich("One\nTwo\n", 1);
+    const callout = toolbar().getByRole("button", { name: "Callout", exact: true });
+    for (const line of ["One", "Two"]) {
+      await userEvent.click(lineWith(line)!);
+      await callout.click();
+    }
+    await userEvent.click(lineWith(first)!);
+    await callout.click();
+    await expect.element(callout).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(lineWith(second)!);
+    await expect.element(callout).toHaveAttribute("aria-pressed", "true");
+    await callout.click();
+
+    expect(await sendFromSource()).toBe("One\nTwo\n");
+  });
+
+  it("keeps the blank lines the author wrote around a callout it takes apart", async () => {
+    await openRich("> Before\n>\n> > [!note] Title\n> > Line\n>\n> Next\n", 1);
+    await userEvent.click(lineWith("Line")!);
+    await toolbar().getByRole("button", { name: "Callout", exact: true }).click();
+
+    expect(await sendFromSource()).toBe("> Before\n>\n> Title\n> Line\n>\n> Next\n");
   });
 
   it("leaves out the line a selection only reaches the start of", async () => {

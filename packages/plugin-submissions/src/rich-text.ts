@@ -14,6 +14,8 @@ import {
   EditorSelection,
   EditorState,
   Prec,
+  StateEffect,
+  StateField,
   Transaction,
   findClusterBreak,
   type ChangeSpec,
@@ -363,16 +365,47 @@ function toggleList(view: EditorView, kind: ListKind) {
   });
 }
 
-/** The callout the main selection is in: a blockquote whose first line names a type. */
+const QUOTE_MARK = String.raw`[ \t]*>[ \t]?`;
+/** The first `depth` quote marks that open `line`, or undefined when it has fewer. */
+const quoteMarks = (line: Line, depth: number) => new RegExp(`^(?:${QUOTE_MARK}){${depth}}`).exec(line.text)?.[0];
+const quoteDepth = (state: EditorState, line: Line) => prefixOf(state, line).quotes.replace(/[^>]/g, "").length;
+const isBlank = (line: Line) => !line.text.replace(/^(?:[ \t]*>)+/, "").trim();
+
+/** The innermost callout that holds the cursor or every selected line: a quote whose own first line names a type. */
 function calloutAt(state: EditorState): SyntaxNode | undefined {
-  const { head } = state.selection.main;
-  for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(head, -1); node; node = node.parent) {
-    if (node.name === "Blockquote" && CALLOUT.test(state.doc.lineAt(node.from).text)) return node;
+  const { main } = state.selection;
+  const lines = selectedLines(state);
+  const first = lines[0]!;
+  // Blank lines at a selection's end may be the ones beside the callout.
+  const last = lines.filter((line) => !isBlank(line)).at(-1) ?? first;
+  // A selection may start before the line's quote marks, where only the outer quotes are.
+  const pos = main.empty ? main.head : Math.max(main.from, first.from + prefixOf(state, first).quotes.length);
+  for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, -1); node; node = node.parent) {
+    if (
+      node.name === "Blockquote" && node.to >= last.from &&
+      CALLOUT.test(state.sliceDoc(node.from, state.doc.lineAt(node.from).to))
+    ) return node;
   }
   return undefined;
 }
 
-const quoteDepth = (state: EditorState, line: Line) => prefixOf(state, line).quotes.replace(/[^>]/g, "").length;
+/** A blank line that wrapping put above or below a callout: a position in it, and its side of that callout. */
+interface Separator {
+  readonly pos: number;
+  readonly side: "above" | "below";
+}
+const separatorsAdded = StateEffect.define<readonly Separator[]>();
+/**
+ * The blank lines that wrapping put beside callouts, so that taking one apart removes its own, not the author's or a
+ * neighbouring callout's: in the text they look alike.
+ */
+const separators = StateField.define<readonly Separator[]>({
+  create: () => [],
+  update(value, tr) {
+    const kept = tr.docChanged ? value.map(({ pos, side }) => ({ pos: tr.changes.mapPos(pos), side })) : value;
+    return tr.effects.reduce((all, effect) => (effect.is(separatorsAdded) ? [...all, ...effect.value] : all), kept);
+  },
+});
 
 /** Put the selected lines in a callout of `type`, nested in any quote or callout that they carry on from. */
 function wrapInCallout(view: EditorView, type: string) {
@@ -386,38 +419,63 @@ function wrapInCallout(view: EditorView, type: string) {
   const quotes = "> ".repeat(depth);
   /** A blank line in the quotes around the callout, which keeps the lines beside it out of it. */
   const blank = quotes.trimEnd();
-  const changes: ChangeSpec[] = [
-    { from: first.from, insert: `${above > depth ? blank + state.lineBreak : ""}${quotes}> [!${type}]${state.lineBreak}` },
-  ];
-  for (const line of lines) {
-    const outer = new RegExp(`^(?:[ \\t]*>[ \\t]?){${depth}}`).exec(line.text)![0];
-    changes.push({ from: line.from + outer.length, insert: "> " });
-  }
-  // Markdown reads a paragraph's next line as more of the callout, whatever its own quote marks.
   const below = last.number < doc.lines ? doc.line(last.number + 1) : undefined;
-  if (below?.text.replace(/^(?:[ \t]*>)+/, "").trim()) changes.push({ from: last.to, insert: state.lineBreak + blank });
+  const separateAbove = above > depth;
+  // Markdown reads a paragraph's next line as more of the callout, whatever its own quote marks, and an empty line too
+  // when it is quoted as deep.
+  const separateBelow = below !== undefined && (!isBlank(below) || quoteDepth(state, below) > depth);
+
+  const changes = state.changes([
+    { from: first.from, insert: `${separateAbove ? blank + state.lineBreak : ""}${quotes}> [!${type}]${state.lineBreak}` },
+    ...lines.map((line) => ({ from: line.from + quoteMarks(line, depth)!.length, insert: "> " })),
+    ...(separateBelow ? [{ from: last.to, insert: state.lineBreak + blank }] : []),
+  ]);
+  const added: Separator[] = [
+    ...(separateAbove ? [{ pos: changes.mapPos(first.from, -1), side: "above" as const }] : []),
+    ...(separateBelow ? [{ pos: changes.mapPos(last.to, 1), side: "below" as const }] : []),
+  ];
+  view.dispatch({ changes, effects: separatorsAdded.of(added), userEvent: "input.format" });
+}
+
+/** Take `callout` apart into the lines it holds, in the quotes around it: the inverse of {@link wrapInCallout}. */
+function unwrapCallout(view: EditorView, callout: SyntaxNode) {
+  const { state } = view;
+  const { doc } = state;
+  const first = doc.lineAt(callout.from);
+  const last = doc.lineAt(callout.to);
+  let outer = 0;
+  for (let node = callout.parent; node; node = node.parent) if (node.name === "Blockquote") outer++;
+
+  const marker = callout.from + /^[ \t]*>[ \t]*\[![\w-]+\][+-]?[ \t]*/.exec(state.sliceDoc(callout.from, first.to))![0].length;
+  // A callout without a title leaves no line behind.
+  const wholeLine = marker === first.to && first.number < doc.lines && !state.sliceDoc(first.from, callout.from).replace(/[ \t>]/g, "");
+  const changes: ChangeSpec[] = [wholeLine ? { from: first.from, to: first.to + 1 } : { from: callout.from, to: marker }];
+  for (let number = first.number + 1; number <= last.number; number++) {
+    const line = doc.line(number);
+    const around = quoteMarks(line, outer)?.length;
+    // A line may run on without the callout's mark. Indentation before it can be a list's, and stays.
+    const mark = around === undefined ? undefined : /^([ \t]*)>[ \t]?/.exec(line.text.slice(around));
+    if (mark) changes.push({ from: line.from + around! + mark[1]!.length, to: line.from + around! + mark[0].length });
+  }
+
+  const isSeparator = (line: Line, side: Separator["side"]) =>
+    isBlank(line) && state.field(separators).some((added) => added.side === side && line.from <= added.pos && added.pos <= line.to);
+  if (first.number > 1) {
+    const above = doc.line(first.number - 1);
+    if (isSeparator(above, "above")) changes.push({ from: above.from, to: above.to + 1 });
+  }
+  if (last.number < doc.lines) {
+    const below = doc.line(last.number + 1);
+    if (isSeparator(below, "below")) changes.push({ from: below.from - 1, to: below.to });
+  }
   view.dispatch({ changes, userEvent: "input.format" });
 }
 
-/** Put the selected lines in a note callout, or take the callout the cursor is in apart into plain lines. */
+/** Put the selected lines in a note callout, or take the callout they are in apart into plain lines. */
 function toggleCallout(view: EditorView) {
-  const { state } = view;
-  const callout = calloutAt(state);
-  if (!callout) return wrapInCallout(view, "note");
-  const changes: ChangeSpec[] = [];
-  for (let number = state.doc.lineAt(callout.from).number; number <= state.doc.lineAt(callout.to).number; number++) {
-    const line = state.doc.line(number);
-    const quote = /^[ \t]*>[ \t]?/.exec(line.text)?.[0].length ?? 0;
-    if (line.from !== callout.from) {
-      changes.push({ from: line.from, to: line.from + quote });
-      continue;
-    }
-    const type = /^[ \t]*\[![\w-]+\][+-]?[ \t]*/.exec(line.text.slice(quote))?.[0].length ?? 0;
-    // A callout without a title leaves no line behind.
-    const end = quote + type === line.text.length && number < state.doc.lines ? line.to + 1 : line.from + quote + type;
-    changes.push({ from: line.from, to: end });
-  }
-  view.dispatch({ changes, userEvent: "input.format" });
+  const callout = calloutAt(view.state);
+  if (callout) unwrapCallout(view, callout);
+  else wrapInCallout(view, "note");
 }
 
 /** The top-level block the cursor is in or beside, or undefined on a blank line between blocks. */
@@ -812,6 +870,7 @@ export function richText(): Extension {
     keepOutOfSyntax,
     // After keepOutOfSyntax, so it runs first: transaction filters run last to first.
     openBody,
+    separators,
     chrome,
     Prec.high(keymap.of([
       { key: "Mod-b", run: runTool("bold") },
