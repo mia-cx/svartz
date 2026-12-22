@@ -53,7 +53,7 @@ A file is recorded once for the whole site, so taking it down reaches every vaul
 
 The build, the editor's Split preview, Live Preview and Rich text all show references alike. In a page's [Markdown copy](discovery.md#markdown-for-llm-agents), videos and PDFs are links. An embed in code, in raw HTML or behind a backslash stays as written.
 
-A note's `socialImage`, `image` and `cover` take `media:<hash>.png` as well, and so does the wiki theme's infobox `image`. In a `.svx` note, only the Markdown forms work, not raw HTML.
+A note's `socialImage`, `image` and `cover` take `media:<hash>.png` as well, and so do the wiki theme's infobox `image` and a page type's `media` fields, which show images only. In a `.svx` note, only the Markdown forms work, not raw HTML.
 
 A theme or plugin that takes a file in its own field reads it with `parseMediaReference` from `@svartz/plugins/media`, which gives the file's kind and size, and `assetHref` from `@svartz/ui`, which gives its URL.
 

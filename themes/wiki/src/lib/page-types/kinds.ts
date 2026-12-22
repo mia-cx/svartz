@@ -3,6 +3,7 @@
  * names the pages and files the value refers to. The build and the browser editor both run these, so nothing here
  * imports Svelte, Node, or `@svartz/ui`. How a kind looks is in `components/fields`, keyed by the kind's name.
  */
+import { parseMediaReference } from '@svartz/plugins/media';
 import type { BadgeHue } from '@svartz/ui';
 
 export type Properties = Readonly<Record<string, unknown>>;
@@ -219,13 +220,14 @@ const url: FieldKind<string> = {
 
 const SCHEME = /^[a-z][a-z\d+.-]*:/i;
 
-/** An image: a web address, or an attachment by name. */
+/** An image: a web address, an upload (`media:<hash>.png`), or an attachment by name. */
 const media: FieldKind<string> = {
 	name: 'media',
 	describe: () => 'The web address of an image',
 	parse(raw) {
 		const address = webAddress(raw);
 		if (address) return ok(address);
+		if (typeof raw === 'string' && parseMediaReference(raw.trim())?.kind === 'image') return ok(raw.trim());
 		return typeof raw === 'string' && !SCHEME.test(raw.trim()) && !raw.trim().startsWith('//')
 			? ok(raw.trim())
 			: expected('the web address of an image', raw);

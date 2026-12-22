@@ -1390,6 +1390,9 @@ importers:
       '@svartz/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@svartz/plugins':
+        specifier: workspace:*
+        version: link:../../packages/plugins
       '@svartz/theme-minimal':
         specifier: workspace:*
         version: link:../minimal
@@ -1400,9 +1403,6 @@ importers:
       '@svartz/plugin-annotations':
         specifier: workspace:*
         version: link:../../packages/plugin-annotations
-      '@svartz/plugins':
-        specifier: workspace:*
-        version: link:../../packages/plugins
       '@svartz/theme-blog':
         specifier: workspace:*
         version: link:../blog
