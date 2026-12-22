@@ -10,12 +10,14 @@ import { toString } from "mdast-util-to-string";
 import remarkParse from "remark-parse";
 import { parse as parseToml } from "smol-toml";
 import { unified } from "unified";
-import { visit } from "unist-util-visit";
+import { SKIP, visit } from "unist-util-visit";
+import remarkGfm from "./gfm";
 
 const FRONTMATTER_OPEN_REGEX = /^(---|\+\+\+)\s*\r?\n/;
 const FRONTMATTER_BLOCK_REGEX = /^(---|\+\+\+)\s*\r?\n([\s\S]*?)\r?\n\1\s*(?:\r?\n|$)/;
 const TEMPLATER_TAG_REGEX = /<%[\s\S]*?%>/g;
 const markdownParser = unified().use(remarkParse);
+const gfmParser = unified().use(remarkParse).use(remarkGfm);
 
 export { extractRawLinks, findLinkSpans, findRawLinkSpans, findWikilinkSpans, type PositionedLink } from "./link-spans";
 
@@ -71,12 +73,19 @@ const sentenceSegmenter = new Intl.Segmenter("en", { granularity: "sentence" });
 /** `![[diagram.png]]`: an embed shows a file, so it gives a description no words. */
 const WIKI_EMBED = /!\[\[[^\]]*\]\]/g;
 
-/** The first paragraph's text: top-level prose first, else one in a list or callout, else the whole body. */
+/** The first paragraph's text: top-level prose first, else one in a list or callout, else a table's cells. */
 function firstParagraph(markdown: string): string {
-  const tree = markdownParser.parse(markdown.replace(/<!--[\s\S]*?-->|%%[\s\S]*?%%/g, " "));
+  // GFM, so tables and footnotes are what they are instead of prose with marks in it.
+  const source = markdown.replace(/<!--[\s\S]*?-->|%%[\s\S]*?%%/g, " ");
+  const tree = gfmParser.parse(source);
   // `toString` drops a hard break, which would join the sentences on either side of it.
   visit(tree, "break", (_node, index, parent) => {
     if (parent && index !== undefined) parent.children[index] = { type: "text", value: " " };
+  });
+  // A mark whose footnote is missing is no footnote to the parser, and still no word. An escaped one is text.
+  visit(tree, "text", (node) => {
+    if (source.slice(node.position?.start.offset, node.position?.end.offset).includes("\\[^")) return;
+    node.value = node.value.replace(/\[\^[^\]\s]+\]/g, "");
   });
   const text = (node: Parameters<typeof toString>[0]) => toString(node, { includeHtml: false, includeImageAlt: false })
     .replace(WIKI_EMBED, "")
@@ -85,12 +94,14 @@ function firstParagraph(markdown: string): string {
     .replace(/\s+/g, " ")
     .trim();
   const paragraphs: string[] = [];
-  visit(tree, "paragraph", (node) => {
-    const value = text(node);
-    if (value) paragraphs.push(value);
+  const cells: string[] = [];
+  visit(tree, (node) => {
+    if (node.type === "footnoteDefinition") return SKIP;
+    if (node.type === "paragraph" || node.type === "tableCell") (node.type === "paragraph" ? paragraphs : cells).push(text(node));
   });
   const topLevel = tree.children.find((node) => node.type === "paragraph" && text(node));
-  return (topLevel && text(topLevel)) ?? paragraphs[0] ?? stripMarkdownToText(markdown.replace(WIKI_EMBED, " "));
+  const words = (topLevel && text(topLevel)) || paragraphs.find(Boolean) || cells.filter(Boolean).join(" ");
+  return words || stripMarkdownToText(markdown.replace(WIKI_EMBED, " ").replace(/^\[\^[^\]]+\]:.*$|\[\^[^\]]+\]/gm, ""));
 }
 
 /** A note's description from its first paragraph, cut at a sentence boundary. */

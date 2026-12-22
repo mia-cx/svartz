@@ -220,6 +220,9 @@ export const indexContent = definePlugin(() => ({
           typeof fmDesc === "string" && fmDesc.length > 0
             ? fmDesc
             : extractDescription(file.content);
+        // What this holds is back to what the note says itself, without what `core:transform-description` filled in.
+        const writtenDescription = properties[fm.descriptionField];
+        const isDescriptionGenerated = !(typeof writtenDescription === "string" && writtenDescription.length > 0);
         const plainTextContent = stripMarkdownToText(file.content);
 
         const sources = ctx.config.discovery?.dateSources ?? ["frontmatter", "git", "filesystem"];
@@ -259,6 +262,7 @@ export const indexContent = definePlugin(() => ({
           tags,
           aliases,
           description,
+          ...(isDescriptionGenerated && { isDescriptionGenerated }),
           // Protected notes never get a plain-text copy; emit-discovery writes one for each href set here.
           // The encrypted and hidden properties match what the feed and sitemap leave out, and a host route keeps its URL.
           ...(ctx.config.discovery?.llms?.enabled && !file.protection && !frontmatter.encrypted && !frontmatter.hidden &&
