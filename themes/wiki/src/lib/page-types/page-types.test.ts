@@ -267,6 +267,33 @@ describe('a type that extends another', () => {
 		expect(types.get('conflict')!.fields.map(({ name }) => name)).toEqual(['starts', 'kind', 'outcome', 'sides']);
 	});
 
+	it("keeps the parent's records when it leaves out all their fields, and says how to leave out the whole", () => {
+		const { types, problems } = readPageTypes([
+			define({ fields: { moves: { kind: 'records', required: true, fields: { on: { kind: 'date' }, to: { kind: 'text' } } } } }),
+			define({ defines: 'mural', extends: 'artwork', fields: { moves: { label: 'Journeys', fields: { on: false, to: false } } } }, 'types/Mural.md'),
+			define({ defines: 'poster', fields: { moves: { kind: 'records', fields: { on: false } } } }, 'types/Poster.md')
+		]);
+		expect(problems).toEqual([
+			{ path: 'types/Mural.md', field: 'moves', message: "leaves out every field of its records; to leave out all of it, set it to `false` instead; the parent type's settings are used" },
+			{ path: 'types/Poster.md', field: 'moves', message: expect.stringMatching(/its field "on", which is left out with `false`, but it isn't inherited/) },
+			{ path: 'types/Poster.md', field: 'moves', message: expect.stringMatching(/^records need `fields`.*shown as text/) }
+		]);
+		const [moves] = types.get('mural')!.fields;
+		expect(moves).toMatchObject({ label: 'Journeys', required: true });
+		expect(moves!.kind.fields!(moves!.settings).map(({ name }) => name)).toEqual(['on', 'to']);
+	});
+
+	it('can relabel records whose parent type left out one of their fields', () => {
+		const { types, problems } = readPageTypes([
+			define({ fields: { moves: { kind: 'records', fields: { on: { kind: 'date' }, to: { kind: 'text' } } } } }),
+			define({ defines: 'mural', extends: 'artwork', fields: { moves: { fields: { on: false } } } }, 'types/Mural.md'),
+			define({ defines: 'fresco', extends: 'mural', fields: { moves: { label: 'Journeys' } } }, 'types/Fresco.md')
+		]);
+		expect(problems).toEqual([]);
+		const [moves] = types.get('fresco')!.fields;
+		expect([moves!.label, moves!.kind.fields!(moves!.settings).map(({ name }) => name)]).toEqual(['Journeys', ['to']]);
+	});
+
 	it("keeps the parent's hint, or gives its own", () => {
 		const { types, problems } = readPageTypes([
 			define({ fields: { where: { kind: 'url', hint: 'Press Share' }, size: { kind: 'text', hint: 'In pixels' }, note: { kind: 'text', hint: '' } } }),

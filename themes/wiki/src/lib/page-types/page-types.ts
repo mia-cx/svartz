@@ -165,7 +165,8 @@ function readField(name: string, written: unknown, parent: FieldDefinition | und
 	const inherited = parent?.kind === kind ? parent : undefined;
 	const settings = kind.settings?.(raw, {
 		inherited: inherited?.settings,
-		readFields: (fields, from) => readRecordFields(fields, from, kinds, (field, message) => report(`has a mistake in its field "${field}", which ${message}`)),
+		// The parent's own map is in `from` already: read again, a field it leaves out would be missing there.
+		readFields: (fields, from) => readRecordFields(from && fields === parent?.raw.fields ? {} : fields, from, kinds, (field, message) => report(`has a mistake in its field "${field}", which ${message}`)),
 		report
 	});
 	if (settings && !settings.ok) {
