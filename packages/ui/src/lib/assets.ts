@@ -13,8 +13,10 @@ export function assetHref(
 	if (/^[a-z]+:\/\//i.test(name)) return name;
 	const byPath = new Map(vault.assets.map((asset) => [asset.path.toLowerCase(), asset.path]));
 	const basename = (path: string) => path.slice(path.lastIndexOf('/') + 1).toLowerCase();
+	const base = `file:///${note.path}`;
+	if (!URL.canParse(name, base)) return undefined;
 	// URL resolution normalises `./` and `../` against the note's folder.
-	const resolved = new URL(name, `file:///${note.path}`).pathname.slice(1);
+	const resolved = new URL(name, base).pathname.slice(1);
 	let relative = resolved;
 	try {
 		relative = decodeURIComponent(resolved);
@@ -26,5 +28,6 @@ export function assetHref(
 		byPath.get(relative.toLowerCase()) ??
 		byPath.get(name.replace(/^\/+/, '').toLowerCase()) ??
 		(named.length === 1 ? named[0]!.path : undefined);
-	return path ? `${vault.routes.mountPath}/${path}` : undefined;
+	// Asset paths are file names as written, so `Map #2.png` needs encoding to stay one file.
+	return path ? `${vault.routes.mountPath}/${path.split('/').map(encodeURIComponent).join('/')}` : undefined;
 }
