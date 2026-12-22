@@ -3,13 +3,21 @@
 	import type { RegionProps } from '@svartz/theme-minimal/runtime';
 	import { formatDate, isoDate, noteDate } from '@svartz/ui';
 	import CategoryLink from '../components/CategoryLink.svelte';
-	import { wikiRoutes } from '../wiki.js';
+	import { ARTICLE_RENDERER, articleLists, wikiRoutes } from '../wiki.js';
 
 	let { shell }: RegionProps = $props();
 
 	const entry = $derived(shell.currentHref === shell.homeHref ? undefined : shell.entry);
 	const categoriesHref = $derived(`${shell.vault.routes.mountPath}/${wikiRoutes(shell.themeConfig).tags}/`);
-	const linksHere = $derived(entry ? (shell.vault.note(entry.slug)?.backlinks ?? []) : []);
+	// The pages in the article's own lists are right above, so they aren't repeated.
+	const listed = $derived(
+		new Set(
+			entry && shell.page?.renderer?.id === ARTICLE_RENDERER
+				? articleLists(entry, shell.vault, shell.themeConfig).flatMap(({ groups }) => groups.flatMap(({ pages }) => pages))
+				: []
+		)
+	);
+	const linksHere = $derived(entry ? (shell.vault.note(entry.slug)?.backlinks ?? []).filter((note) => !listed.has(note)) : []);
 	const edited = $derived(entry ? noteDate(entry) : undefined);
 </script>
 

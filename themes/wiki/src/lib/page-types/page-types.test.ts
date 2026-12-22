@@ -346,6 +346,8 @@ describe('categories', () => {
 
 	it('files nothing under a value left blank or that its kind refuses', () => {
 		expect(categories({ status: 'gone', alliances: [] })).toEqual([]);
+		expect(categories({ restorations: ['twice', 7] })).toEqual([]);
+		expect(categories({ restorations: ['twice', { by: '[[Osu]]' }] })).toEqual(['Restored artworks', 'Restored by Osu']);
 	});
 
 	it('reports a pattern it cannot use', () => {

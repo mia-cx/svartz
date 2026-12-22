@@ -1,9 +1,10 @@
 /** Typed pages through the real pipeline, from parsing frontmatter to the index. */
-import { runStages, type ProcessedFile } from '@svartz/core';
+import { createVaultView, mergeProtectedIndex, runStages, type Index, type ProcessedFile, type ProtectedGroupPayload } from '@svartz/core';
 import { createCorePlugins } from '@svartz/plugins';
 import { afterEach, expect, it, vi } from 'vitest';
 import { extensions } from '../index.js';
 import { contextOf, note, type BuildOptions } from '../pipeline.test.harness.js';
+import { articleLists } from '../wiki.js';
 
 /** Afresh for each build, which parses the file in place. */
 const placeType = () =>
@@ -227,4 +228,71 @@ it("keeps a hand-written category at one address when another page's field chang
 it('adds to the categories another plugin gave a page', async () => {
 	const { index } = await build([artworkType(), { ...note('Tide.md', 'type: artwork\nstatus: griefed'), categories: ['Featured'] }]);
 	expect(index.tags.map(({ slug }) => slug)).toEqual(['featured', 'griefed-artworks']);
+});
+
+/** The lists on the page `slug`, as titles, under the deployment base a site may have. */
+function listsOn(index: Index, slug: string) {
+	const vault = createVaultView(index, 'wiki', '/base');
+	return articleLists(vault.note(slug)!.entry, vault).map(({ title, groups }) => [title, groups.flatMap(({ pages }) => pages.map((page) => page.title))]);
+}
+
+it('lists published pages only, and a protected one once the reader has unlocked it', async () => {
+	vi.stubEnv('WIKI_STAFF', 'secret');
+	const { index, ctx, warnings } = await build(
+		[
+			note('types/Alliance.md', 'defines: alliance\nnavboxes:\n  - { title: Artworks, from: artwork, via: alliance }\n  - { title: All artworks, from: artwork }\n  - { title: Colours, from: colour }'),
+			note('types/Artwork.md', 'defines: artwork\nfields: { alliance: { kind: link } }'),
+			note('types/Mural.md', 'defines: mural\nextends: artwork'),
+			note('types/Colour.md', 'defines: colour'),
+			note('Osu.md', 'type: alliance\naliases: [Circle]'),
+			note('Tide.md', 'title: Tide\ntype: artwork\nalliance: "[[Osu]]"'),
+			note('Wall.md', 'title: Wall\ntype: mural\nalliance: "[[Circle]]"'),
+			note('Essay.md', '', 'About [[Osu]].'),
+			note('Draft.md', 'title: Draft\ntype: artwork\nalliance: "[[Osu]]"\ndraft: true'),
+			note('Private.md', 'title: Private\ntype: artwork\nalliance: "[[Osu]]"\nprivate: true'),
+			note('Vault.md', 'title: Vault\ntype: artwork\nalliance: "[[Osu]]"\npassword_group: staff'),
+			note('Hidden.md', 'title: Hidden\ntype: artwork\nalliance: "[[Osu]]"\npassword_group: staff\nhide_locked: true')
+		],
+		{ passwordGroups: { staff: { env: 'WIKI_STAFF' } }, meta: { 'svartz:protectionReady': true } }
+	);
+	expect(warnings).toEqual([]);
+	expect(listsOn(index, 'osu')).toEqual([['Artworks', ['Tide', 'Wall']], ['All artworks', ['Tide', 'Wall']]]);
+	const entries = (ctx.meta.get('svartz:protectedEntries') as Map<string, Index['entries']>).get('staff')!;
+	const listed = entries.filter(({ slug }) => slug === 'vault');
+	const unlocked = { entries, search: listed.map(({ slug }) => ({ slug })), graph: { vault: ['osu'] } } as unknown as ProtectedGroupPayload;
+	expect(listsOn(mergeProtectedIndex(index, [unlocked]), 'osu')).toEqual([['Artworks', ['Tide', 'Vault', 'Wall']], ['All artworks', ['Tide', 'Vault', 'Wall']]]);
+});
+
+it('warns about a list with a mistake, on a type and on a page, and still builds', async () => {
+	const { warnings } = await build([
+		note('types/Place.md', 'defines: place\nfields: { ruler: { kind: link } }\nnavboxes:\n  - { title: Places, from: plaec }'),
+		note('Atlas.md', 'navboxes:\n  - { title: Rulers, from: place, via: king }')
+	]);
+	expect(warnings).toEqual([
+		'[svartz:theme-wiki] Atlas.md: field "navboxes" has a mistake in "Rulers": `via` names "king", which isn\'t a field of "place"',
+		expect.stringMatching(/types\/Place\.md: field "navboxes" has a mistake in "Places": `from` names the page type "plaec"/)
+	].sort((left) => (String(left).includes('types') ? 1 : -1)));
+});
+
+it('gives a category called Index an address of its own', async () => {
+	const type = note('types/Note.md', 'defines: note\nfields:\n  topic: { kind: text, category: "Research notes / {value}" }\n  shelf: { kind: text, category: "{value}" }');
+	const { index } = await build([type, note('A.md', 'type: note\ntopic: Index\nshelf: Index'), note('B.md', 'tags: [Research notes, Research notes / Index]')]);
+	const hrefs = index.tags.map(({ href }) => href);
+	expect(index.tags.map(({ title, noteCount }) => [title, noteCount]).sort()).toEqual([['Index', 1], ['Research notes / Index', 2], ['Research notes', 1]]);
+	expect(new Set([...hrefs, '/tags/']).size).toBe(4);
+});
+
+it("doesn't head a group with a locked page's title", async () => {
+	vi.stubEnv('WIKI_STAFF', 'secret');
+	const { index } = await build(
+		[
+			note('types/Artwork.md', 'defines: artwork\nfields: { alliance: { kind: link } }'),
+			note('All.md', 'navboxes: [{ title: Artworks, from: artwork, groupBy: alliance }]'),
+			note('Tide.md', 'title: Tide\ntype: artwork\nalliance: "[[osu]]"'),
+			note('osu.md', 'title: Secret name\npassword_group: staff')
+		],
+		{ passwordGroups: { staff: { env: 'WIKI_STAFF' } }, meta: { 'svartz:protectionReady': true } }
+	);
+	const vault = createVaultView(index, 'wiki');
+	expect(articleLists(vault.note('all')!.entry, vault).flatMap(({ groups }) => groups.map(({ heading }) => heading))).toEqual(['Osu']);
 });

@@ -1,26 +1,29 @@
 <!--
 	The article renderer's body, for a note with a page type, an `infobox`, a
-	`hatnote` or `notices`: the article head with the page actions beside the
-	title, the hatnote, the notices, then the note with its infobox floated beside
-	it. Narrow columns put the infobox first. A page type's own page lists its
-	fields below its body, and a notice's own page the pages that carry it.
+	`hatnote`, `notices` or `navboxes`: the article head with the page actions
+	beside the title, the hatnote, the notices, then the note with its infobox
+	floated beside it. Narrow columns put the infobox first. A page type's own page
+	lists its fields below its body, and a notice's own page the pages that carry
+	it. The lists that fill themselves come last.
 -->
 <script lang="ts">
 	import '../article.css';
 	import type { RendererProps } from '@svartz/theme-minimal/runtime';
 	import { assetHref, DescText } from '@svartz/ui';
-	import { infoboxContent, type Article } from '../wiki.js';
+	import { articleLists, infoboxContent, type Article } from '../wiki.js';
 	import ArticleHead from './ArticleHead.svelte';
 	import FieldTable from './FieldTable.svelte';
 	import Infobox from './Infobox.svelte';
 	import NoticeList from '../notices/NoticeList.svelte';
 	import Notices from '../notices/Notices.svelte';
+	import PageLists from './PageLists.svelte';
 
 	let { shell, data, entry, summary, actions, content }: RendererProps<Article> = $props();
 
 	const infobox = $derived(infoboxContent(data, entry, (name) => assetHref(shell.vault, entry, name)));
-	/** With only notices, it reads as the plain note it was, which shows no description. */
+	/** With only notices or lists of its own, it reads as the plain note it was, which shows no description. */
 	const plain = $derived(!data.fields && !data.infobox && !data.hatnote && !data.defines);
+	const lists = $derived(articleLists(entry, shell.vault, shell.themeConfig));
 </script>
 
 <div class="article wiki-prose">
@@ -32,6 +35,7 @@
 	{@render content()}
 	{#if data.defines}<FieldTable type={data.defines} vault={shell.vault} />{/if}
 	{#if data.definesNotice}<NoticeList notice={data.definesNotice} vault={shell.vault} />{/if}
+	{#if lists.length > 0}<PageLists {lists} current={entry.href} />{/if}
 </div>
 
 <style>

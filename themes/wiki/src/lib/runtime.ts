@@ -18,11 +18,11 @@ import PageHead from './shell/PageHead.svelte';
 import Rail from './shell/Rail.svelte';
 import WikiFrame from './shell/WikiFrame.svelte';
 import WikiHeader from './shell/WikiHeader.svelte';
-import { pageRole, readArticle } from './wiki.js';
+import { ARTICLE_RENDERER, pageRole, readArticle } from './wiki.js';
 
-/** A note with a page type, an `infobox`, a `hatnote` or `notices` renders as a wiki article, in any composed site. */
+/** A note with a page type, an `infobox`, a `hatnote`, `notices` or `navboxes` renders as a wiki article, in any composed site. */
 const infobox = definePageRenderer({
-	id: 'infobox',
+	id: ARTICLE_RENDERER,
 	detect: (properties, entry, site) => readArticle(properties, pageRole({ path: entry.path, properties }, site)),
 	body: Article
 });

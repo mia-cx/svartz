@@ -46,6 +46,8 @@ export interface FieldKind<Value = unknown, Settings = unknown> {
 	links?(value: Value): readonly PageLink[];
 	/** The vault attachment the value names, if it names one. */
 	attachment?(value: Value): string | undefined;
+	/** The values a field can hold, in order, when they are a fixed set. Lists group and sort pages in that order. */
+	options?(settings: Settings): readonly string[];
 	/** For a kind that holds records: the fields each record has. */
 	fields?(settings: Settings): readonly FieldDefinition[];
 	/** For a kind that holds records: each one. Their links, files and mistakes count as the page's. */
@@ -210,7 +212,8 @@ const choice: FieldKind<string, ChoiceSettings> = {
 	parse(raw, { options }) {
 		const value = plainText(raw);
 		return isScalar(raw) && options.has(value) ? ok(value) : expected(`one of ${[...options.keys()].join(', ')}`, raw);
-	}
+	},
+	options: ({ options }) => [...options.keys()]
 };
 
 const colour: FieldKind<string> = {
