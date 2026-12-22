@@ -93,6 +93,27 @@ describe('the pages of a list', () => {
 	});
 });
 
+describe('order', () => {
+	const release = (title: string, version?: number) => entry(title, { type: 'colour', index: version });
+	const pages = [release('Second', 2), release('Blank'), release('Tied B', 10), release('Tied A', 10), release('First', 1)];
+	const shown = (over: Record<string, unknown>) => entry('Releases', { navboxes: [{ title: 'Releases', from: 'colour', sortBy: 'index', ...over }] });
+
+	it.each([
+		['descending', ['Tied A', 'Tied B', 'Second', 'First', 'Blank']],
+		['ascending', ['First', 'Second', 'Tied A', 'Tied B', 'Blank']]
+	])('is %s, with blank values last and equal ones by title', (order, titles) => {
+		expect(lists(shown({ order }), pages)).toEqual([['Releases', [[undefined, titles]]]]);
+	});
+
+	it('orders pages within their groups, not the groups', () => {
+		const artwork = (title: string, status: string, pixels: number) => entry(title, { type: 'artwork', status, pixels });
+		const all = entry('All', { navboxes: [{ title: 'Artworks', from: 'artwork', groupBy: 'status', sortBy: 'pixels', order: 'descending' }] });
+		expect(lists(all, [artwork('Small', 'griefed', 1), artwork('Large', 'griefed', 9), artwork('New', 'in progress', 5)])).toEqual([
+			['Artworks', [['In progress', ['New']], ['Griefed', ['Large', 'Small']]]]
+		]);
+	});
+});
+
 describe('groups', () => {
 	it("follow the choice's options, with pages that lack one last", () => {
 		const artwork = (title: string, status?: string) => entry(title, { type: 'artwork', community: '[[Pact]]', status });
@@ -160,10 +181,15 @@ describe('a mistake', () => {
 	it.each([
 		['groupBy', 'state', /`groupBy` names "state", which isn't a field of "artwork"; it is ignored/],
 		['sortBy', 'state', /`sortBy` names "state"/],
-		['groupBy', ['status'], /`groupBy` must name a field/]
+		['groupBy', ['status'], /`groupBy` must name a field/],
+		['order', 'descending', /`order` needs a `sortBy`; it is ignored/]
 	])('keeps the list, less a bad %s', (key, value, message) => {
 		expect(problems(list({ [key]: value }))).toEqual([expect.stringMatching(message)]);
 		expect(lists(entry('Pact', { navboxes: list({ [key]: value }) }), [entry('Tide', { type: 'artwork', community: '[[Pact]]' })])).toEqual([['Artworks', [[undefined, ['Tide']]]]]);
+	});
+
+	it('keeps a list ascending when its order is neither', () => {
+		expect(problems(list({ sortBy: 'pixels', order: 'newest' }))).toEqual([expect.stringMatching(/`order` must be ascending or descending, got "newest"; it is ignored/)]);
 	});
 
 	it("can't group by a field that holds several values", () => {

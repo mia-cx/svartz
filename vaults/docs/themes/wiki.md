@@ -128,7 +128,7 @@ fields:
   rarity: { kind: choice, options: [common, rare], category: "{value} items" }
 ```
 
-A page with `rarity: rare` joins "Rare items". The category is the tag `rare-items`, so a page with `tags: [rare-items]` or `tags: [Rare items]` is on the same category page. In a wiki whose page types give categories, every tag with a space in it is read as a title like this. A tag without spaces keeps its spelling, so `c++` and `c#` stay apart. In a `link` or `links` field, `{value}` is the title of each page it links to. A `records` field takes a `category` without `{value}`; the fields in it can use either.
+A page with `rarity: rare` joins "Rare items". The category is the tag `rare-items`, so a page with `tags: [rare-items]` or `tags: [Rare items]` is on the same category page. In a wiki whose page types give categories, every tag with a space in it is read as a title like this. So the first time one of your types uses `category`, the tags with spaces your wiki already has get new addresses: `/tags/old maps/` becomes `/tags/old-maps/`. A tag without spaces keeps its spelling, so `c++` and `c#` stay apart. In a `link` or `links` field, `{value}` is the title of each page it links to. A `records` field takes a `category` without `{value}`; the fields in it can use either.
 
 ### Extending a page type
 
@@ -178,13 +178,14 @@ navboxes:
 | `where` | The value a field must have, or a list of values: `{ rarity: [uncommon, rare] }`. With several fields, a page needs all of them. |
 | `groupBy` | Groups pages by a field. A choice's groups follow the order of its options, and pages without a value come last. |
 | `sortBy` | Orders pages by a field, lowest or earliest first. Without it, they go by title. |
+| `order` | `descending` puts the highest or latest `sortBy` first, as for releases. The default is `ascending`. Pages without a value come last either way. |
 
 - A page is in a list once, however many of its links lead here. An empty list doesn't show.
 - A list opens and closes. One with more than 50 pages starts closed, as do its groups.
 - A page in a list isn't repeated under "What links here".
 - A type inherits the lists of the type it extends. A list with the same `title` replaces the inherited one, and a page's own list replaces its type's.
 - Unpublished pages are never listed. A password-protected page is listed only for a reader who has unlocked it.
-- A mistake prints a build warning. One in `title`, `from`, `via` or `where` leaves the list out, and one in `groupBy` or `sortBy` only leaves that out.
+- A mistake prints a build warning. One in `title`, `from`, `via` or `where` leaves the list out, and one in `groupBy`, `sortBy` or `order` only leaves that out.
 
 Set `theme.typesFolder` to keep page types in another folder. The nested `infobox:` block above still suits a one-off page. A page with both uses its type and prints a warning.
 

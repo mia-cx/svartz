@@ -53,6 +53,8 @@ export interface PageList {
 	readonly where: ReadonlyMap<string, ReadonlySet<string>>;
 	readonly groupBy?: ListField;
 	readonly sortBy?: ListField;
+	/** Whether the highest or latest `sortBy` leads. Groups keep their own order, and blank values stay last. */
+	readonly descending: boolean;
 }
 
 /** What a list reads of a page: an index entry, or anything as full. */
@@ -120,7 +122,12 @@ function readList(raw: unknown, types: PageTypes, report: (problem: string) => v
 		if (definitions.some(holdsSeveral)) return ignore(`names "${name}", which can hold several values`);
 		return { name, label: definitions[0].label, options: [...new Set(definitions.flatMap(({ kind, settings }) => kind.options?.(settings) ?? []))] };
 	};
-	return { title, from, via: via as string[], where, groupBy: readField('groupBy'), sortBy: readField('sortBy') };
+	const { order } = raw;
+	if (!isEmpty(order)) {
+		if (order !== 'ascending' && order !== 'descending') report(`\`order\` must be ascending or descending, got "${plainText(order)}"; it is ignored`);
+		else if (isEmpty(raw.sortBy)) report('`order` needs a `sortBy`; it is ignored');
+	}
+	return { title, from, via: via as string[], where, groupBy: readField('groupBy'), sortBy: readField('sortBy'), descending: order === 'descending' };
 }
 
 function readLists(raw: unknown, types: PageTypes, report: (problem: string) => void): PageList[] {
@@ -189,7 +196,7 @@ export interface ListContext {
  * has `via`, or all of them. A page is in it once. One whose value is blank or unreadable comes last.
  */
 export function fillList<Page extends ListedPage>(list: PageList, candidates: readonly Page[], { href, types, titleAt }: ListContext): ListGroup<Page>[] {
-	const { from, via, where, groupBy, sortBy } = list;
+	const { from, via, where, groupBy, sortBy, descending } = list;
 	const hrefOf = (page: Page, raw: string) => page.links.find((link) => link.raw === raw)?.href ?? undefined;
 	const titleOf = (page: Page): TitleOf => ({ raw }) => titleAt?.(hrefOf(page, raw) ?? '');
 	const leadsHere = (page: Page) => ({ definition, result }: FieldValue) =>
@@ -217,7 +224,7 @@ export function fillList<Page extends ListedPage>(list: PageList, candidates: re
 	});
 
 	const ordered = listed.sort((left, right) => {
-		if (sortBy && left.order && right.order) return compareValues(sortBy, left.order.value, right.order.value) || compareTitles(left.page, right.page);
+		if (sortBy && left.order && right.order) return compareValues(sortBy, left.order.value, right.order.value) * (descending ? -1 : 1) || compareTitles(left.page, right.page);
 		return Number(!left.order) - Number(!right.order) || compareTitles(left.page, right.page);
 	});
 	if (!groupBy) return ordered.length > 0 ? [{ pages: ordered.map(({ page }) => page) }] : [];
