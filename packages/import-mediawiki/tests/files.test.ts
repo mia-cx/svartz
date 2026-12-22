@@ -557,6 +557,33 @@ describe("a picture in an infobox field", () => {
   });
 });
 
+describe("versions that came and went between two imports", () => {
+  const setUpMap = async () => {
+    const uploads = { "Map.png": [upload(1, "first")] }, edits = [edit(1, "Paris", 2, figure("Map.png"))];
+    const site = await setUp({ uploads, edits });
+    const { site: files } = storage();
+    const run = () => site.run({ files });
+    await run();
+    return { uploads, edits, run, credit: async (uploader: string) => (await site.note("File credits")).split("\n").find((line) => line.includes(` by ${uploader}, `)) };
+  };
+
+  it("are each credited, and only the last one in the article that shows it", async () => {
+    const { uploads, run, credit } = await setUpMap();
+    uploads["Map.png"].push(upload(5, "second", { user: "Linus" }), upload(6, "third", { user: "Margaret" }));
+    await run();
+    expect(await credit("Linus")).toMatch(/, 5 March 2026\.$/);
+    expect(await credit("Margaret")).toMatch(/, 6 March 2026\. Shown in \[\[Paris\]\]\.$/);
+  });
+
+  it("are credited in no article that dropped the file since", async () => {
+    const { uploads, edits, run, credit } = await setUpMap();
+    uploads["Map.png"].push(upload(5, "second", { user: "Linus" }));
+    edits.push(edit(1, "Paris", 8, "<p>No map</p>"));
+    await run();
+    expect(await credit("Linus")).toMatch(/, 5 March 2026\.$/);
+  });
+});
+
 describe("two files with the same content", () => {
   const twins = () => ({ "Ada's.png": [upload(1, "same", { user: "Ada" })], "Grace's.png": [upload(1, "same")] });
   const credit = (name: string, note: string) => new RegExp(`\\n- \\[${name}\\.png\\]\\S+ by \\w+, 1 March 2026\\. Shown in \\[\\[${note}\\]\\]\\.\\n`);

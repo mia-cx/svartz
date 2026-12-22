@@ -130,8 +130,8 @@ export class FileMove {
   readonly unclear: Map<string, { readonly reason: string; readonly pages: Set<number> }>;
   /** The versions each article shows whose text this import filled in, by its page. */
   private readonly shown = new Map<number, Set<string>>();
-  /** The versions that notes from earlier imports got in place of another, by page. */
-  private readonly gained = new Map<number, Set<string>>();
+  /** The last version of each file that a note from an earlier import got, by its page and the file's name. */
+  private readonly gained = new Map<number, Map<string, string>>();
   /** What came over in this run. */
   readonly brought = { count: 0, bytes: 0 };
   private readonly known: Map<string, string>;
@@ -251,6 +251,7 @@ export class FileMove {
   /** An article's words as they were at `time`, with every place filled in. */
   fill(words: NoteWords, page: number, time: number) {
     this.shown.set(page, new Set());
+    this.gained.delete(page);
     return changeWords(words, (text) => this.fillText(text, page, time));
   }
 
@@ -276,7 +277,8 @@ export class FileMove {
   /** Whether an article shows a version, by the text this import wrote; undefined for a note it left as it was. */
   shows({ file, version }: PlacedFile, page: number): boolean | undefined {
     const key = versionKey(file.name, version.at);
-    return this.gained.get(page)?.has(key) || this.shown.get(page)?.has(key);
+    const gained = this.gained.get(page)?.get(file.name);
+    return gained === undefined ? this.shown.get(page)?.has(key) : gained === key;
   }
 
   /** Versions of other files with the same content. */
@@ -293,7 +295,7 @@ export class FileMove {
   replace(text: string, page: number, { file, version }: FileUpdate) {
     return Effect.gen(this, function* () {
       const reference = yield* this.reference(file, version, page);
-      this.gained.set(page, (this.gained.get(page) ?? new Set()).add(versionKey(file.name, version.at)));
+      this.gained.set(page, (this.gained.get(page) ?? new Map()).set(file.name, versionKey(file.name, version.at)));
       const written = reference ?? this.job.clean(version.url);
       const newest = file.versions.at(-1)!.url;
       const earlier = file.versions.filter(({ at }) => at < version.at)
