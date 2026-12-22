@@ -1142,6 +1142,23 @@ describe("Split", () => {
     open.mockRestore();
   });
 
+  // Proves a rename shows before it's published: a notice in the preview names the page as the draft titles it.
+  it.each([
+    ["the draft's own title", "title: \"Ada's guide\"", undefined, "Ada's guide"],
+    ["the published title when the draft has none", "tags: [a]", undefined, "Guide"],
+    ["the field the vault keeps titles in", "title: Not this\nname: This", "name", "This"],
+  ])("titles the preview with %s", async (_case, frontmatter, titleField, expected) => {
+    const titles: Array<string | undefined> = [];
+    const view = { render: (_html: string, shown?: { title?: string }) => void titles.push(shown?.title), destroy: () => {} };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+      url.includes("/links/") ? Response.json({ ...LINKS, titleField }) : Response.json({ markdown: `---\n${frontmatter}\n---\n\nBody.\n`, sha: SOURCE_SHA, destination: "pull-request" })));
+    // The editor loads an endpoint's links once, so each case is a site of its own.
+    unmount = mount("/docs/wiki/guide/", { ...OPTIONS, endpoint: `/wiki/_svartz/submissions-${expected.length}` }, { base: "/docs", mountContent: async () => view });
+    await page.getByRole("button", { name: "Edit" }).click();
+    await page.getByRole("radio", { name: "Split" }).click();
+    await expect.poll(() => titles.at(-1)).toBe(expected);
+  });
+
   // Proves a content component that names its page, as a wiki's notices do, names the previewed one and not the one behind the editor.
   it("titles the preview as the page it shows: the published page's title, or a new page's own", async () => {
     const titles: Array<string | undefined> = [];

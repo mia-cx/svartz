@@ -109,6 +109,13 @@ function fieldOf(doc: Text, property: Property): Field {
   return list ? { kind: "list", ...list, indent } : yaml;
 }
 
+/** The text of the note's top-level property `key`; `undefined` when it's missing, blank, or anything the build doesn't read as text. */
+export function textProperty(doc: Text, key: string): string | undefined {
+  const property = readProperties(doc)?.properties.find((candidate) => candidate.key === key);
+  const field = property && fieldOf(doc, property);
+  return field?.kind === "text" && !field.typed ? field.text || undefined : undefined;
+}
+
 /** What follows `key:` for `value` typed into `field`'s input, with `lineBreak` between lines. */
 function valueSource(field: Field, value: string, lineBreak: string): string {
   if (field.kind === "text") return value ? ` ${encode(value, field.quote, false, field.typed)}` : "";

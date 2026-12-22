@@ -132,7 +132,7 @@ describe("submissions build", () => {
       folders: ["", "people", "tools"],
       links: expect.any(Array),
       // What the Split preview resolves and routes links by, as the build does.
-      preview: { linkResolution: "closest", mountPath: "/wiki", tagsRoute: "tags", attachments: [], sharedNames: [] },
+      preview: { linkResolution: "closest", mountPath: "/wiki", tagsRoute: "tags", attachments: [], sharedNames: [], titleField: "title" },
     });
     expect(ctx.compiler?.browserResources.get("submissions")?.options).toEqual({
       endpoint: "/wiki/_svartz/submissions",

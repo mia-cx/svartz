@@ -351,6 +351,7 @@ export function submissions(options: SubmissionsOptions) {
           // Only what the site serves, so an unpublished or protected file's name never leaves the build.
           attachments: publishedAttachments(ctx).map((file) => file.path),
           sharedNames: sharedAttachmentNames(ctx),
+          titleField: ctx.config.frontmatter.titleField,
         };
         compiler.serverData.set(PLUGIN_ID, {
           commit: checkout.commit, pages, routes, aliases, aliasesField, vaultRoot: root, folders, links, preview,
