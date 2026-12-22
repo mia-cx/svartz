@@ -301,6 +301,10 @@ it("keeps the words of a comment that nothing closes out of the search text, aft
   expect(stripMarkdownToText("Before.\n\n<!-- a -> b\n\nNot ready yet.")).toBe("Before.");
 });
 
+it("keeps the words between two tags that each hold a backtick", () => {
+  expect(stripMarkdownToText('<b title="a ` key">One</b> tide `code` table. <b title="a ` key">Two</b>')).toBe("One tide table. Two");
+});
+
 it("keeps the words after a comment that only an example opens", () => {
   expect(stripMarkdownToText("Before.\n\n```html\n<!--\n```\n\nTide tables. <!-- a --> Later.")).toBe("Before. Tide tables. Later.");
 });
@@ -358,9 +362,10 @@ describe("long TOML properties", () => {
     ["dates whose names are written another way", (count) => lines(count, (index) => `"\\u0064ate${index}" = 2026-02-30`)],
     ["lines that look like the property", (count) => `text = """\n${lines(count, () => "at = 1 = 2")}\n"""\nat = 2026-02-30`],
     ["equals signs in one line", (count) => `text = "at ${"= ".repeat(count * 300)}"\nat = 2026-02-30`],
-  ])("take about as much longer as they have more %s", (_, block) => {
+  ])("take about as much longer as they have more %s", { retry: 2 }, (_, block) => {
     const [short, long] = [block(SHORT), block(SHORT * TIMES)];
-    // In turns, and the quickest of each, since a busy machine only ever adds to it.
+    // In turns, and the quickest of each, since a busy machine only ever adds to it. It may be busy for all of them, so
+    // the test may run again: what takes the square takes it every time.
     const rounds = Array.from({ length: 6 }, () => [time(short), time(long)] as const);
     const [quickest, slower] = [Math.min(...rounds.map(([time]) => time)), Math.min(...rounds.map(([, time]) => time))];
     // Reading every part again for each other part would make it the square, 64.
