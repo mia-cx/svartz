@@ -103,6 +103,17 @@ describe('the pages of a list', () => {
 		expect(shown('huge')).toEqual([]);
 	});
 
+	it('are filtered by the types that give the field a plain value, when another holds a link in it', () => {
+		const over = {
+			frame: { extends: 'cosmetic', fields: { style: { kind: 'choice', options: ['gilded', 'plain'] } } },
+			badge: { extends: 'cosmetic', fields: { style: { kind: 'link' } } }
+		};
+		const pages = [entry('Crown', { type: 'frame', style: 'gilded' }), entry('Star', { type: 'badge', style: '[[gilded]]' })];
+		const navboxes = [{ title: 'Gilded', from: 'cosmetic', where: { style: 'gilded' } }];
+		expect(lists(entry('Gold', { navboxes }), pages, over)).toEqual([['Gilded', [[undefined, ['Crown']]]]]);
+		expect(listProblems({ path: 'Gold.md', properties: { navboxes } }, readPageTypes(definitions(over)).types)).toEqual([]);
+	});
+
 	it('appear once, however many of its links and fields lead to the page', () => {
 		const navboxes = [{ title: 'Events', from: 'community-event', via: ['participants', 'belligerents'] }];
 		const war = entry('North war', { type: 'conflict', participants: ['[[Osu]]', '[[Osu|them]]'], belligerents: [{ communities: '[[Osu]]' }] });
@@ -186,6 +197,8 @@ describe('a mistake', () => {
 		['a field the type lacks', list({ via: 'comunity' }), /`via` names "comunity", which isn't a field of "artwork"/],
 		['a misspelled key', [{ title: 'Artworks', from: 'artwork', wher: { status: 'griefed' } }], /^has a mistake in "Artworks": has the unknown key "wher"; the keys are title, from, via/],
 		['a blank field', list({ via: null }), /`via` is blank; leave it out to list every page/],
+		['a blank filter', list({ where: null }), /`where` is blank; leave it out to list every page/],
+		['a filter of nothing', list({ where: {} }), /`where` is blank/],
 		['a field without links', list({ via: 'pixels' }), /`via` names "pixels", which holds no links/],
 		['a value no page can have', list({ where: { status: 'gone' } }), /`where` asks for a "status" that .* expected one of/],
 		['a filter without a value', list({ where: { status: null } }), /`where` needs a value for "status"/],

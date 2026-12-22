@@ -214,7 +214,7 @@ export function mountGraph(
 		dragged.fx = dragged.fy = null;
 		dragged = undefined;
 		simulation.alphaTarget(0);
-		if (!moved) options.onOpen(released.href);
+		if (!moved && released.href) options.onOpen(released.href);
 	};
 
 	const onPointerLeave = () => {

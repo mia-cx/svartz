@@ -1,13 +1,13 @@
 <!-- Below a post: its tags, then the previous and next pages in reading order. -->
 <script lang="ts">
 	import type { RegionProps } from '@svartz/theme-minimal/runtime';
-	import { tagHrefFor } from '@svartz/ui';
+	import { tagPageHref } from '@svartz/ui';
 	import { postOf } from '../blog.js';
 
 	let { shell }: RegionProps = $props();
 
 	const post = $derived(postOf(shell));
-	const tagHref = $derived(tagHrefFor(shell.vault));
+	const tagHref = $derived(tagPageHref(shell.vault));
 	const adjacent = $derived(shell.chrome.pageNav && (shell.previous || shell.next));
 </script>
 

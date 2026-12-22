@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { count, tagHrefFor, type ThemePageProps } from '@svartz/ui';
+	import { count, tagPageHref, type ThemePageProps } from '@svartz/ui';
 	import ListHeader from '../components/ListHeader.svelte';
 	import PageList from '../components/PageList.svelte';
 
@@ -9,4 +9,4 @@
 </script>
 
 <ListHeader title="Folders" summary="Found {count(vault.folders.length, 'folder')}." />
-<PageList notes={[]} folders={topLevel} tagHref={tagHrefFor(vault)} />
+<PageList notes={[]} folders={topLevel} tagHref={tagPageHref(vault)} />

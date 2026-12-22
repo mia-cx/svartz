@@ -1,5 +1,5 @@
 import type { ShellState } from '@svartz/theme-minimal/runtime';
-import { themeSettings, type SettingsLink } from '@svartz/ui';
+import { listingHref, themeSettings, type SettingsLink } from '@svartz/ui';
 import type { BlogThemeConfig } from './manifest.js';
 
 type Properties = Readonly<Record<string, unknown>>;
@@ -69,11 +69,10 @@ export function headerLinks(shell: Pick<ShellState, 'themeConfig' | 'vault'>): r
 	const { navLinks } = themeSettings(shell.themeConfig);
 	if (navLinks.length > 0) return navLinks;
 	const routes = (shell.themeConfig as BlogThemeConfig | undefined)?.routes;
-	const mount = shell.vault.routes.mountPath;
 	return [
-		{ label: 'Archive', href: `${mount}/${routes?.feed ?? 'feed'}/` },
-		{ label: 'Tags', href: `${mount}/${routes?.tags ?? 'tags'}/` }
-	];
+		{ label: 'Archive', href: listingHref(shell.vault, routes?.feed ?? 'feed') },
+		{ label: 'Tags', href: listingHref(shell.vault, routes?.tags ?? 'tags') }
+	].filter((link): link is SettingsLink => link.href !== undefined);
 }
 
 const MONTH = new Intl.DateTimeFormat('en-US', { month: 'long', timeZone: 'UTC' });

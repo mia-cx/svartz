@@ -101,10 +101,12 @@
 		drawer = !drawer;
 		await tick();
 		if (!drawer) return;
-		// The filter first, else the first control the drawer shows; hidden ones can't take focus.
-		const controls = [...document.querySelectorAll<HTMLElement>(`${DRAWER} input, ${DRAWER} a, ${DRAWER} button`)];
-		const visible = controls.filter((control) => control.checkVisibility());
-		(visible.find((control) => control instanceof HTMLInputElement) ?? visible[0])?.focus();
+		// The filter first, else the first control the drawer shows: a browser gives a hidden one no focus.
+		const controls = [...document.querySelectorAll<HTMLElement>(`${DRAWER} input`), ...document.querySelectorAll<HTMLElement>(`${DRAWER} :is(a, button)`)];
+		controls.find((control) => {
+			control.focus();
+			return document.activeElement === control;
+		});
 	}
 
 	function onkeydown(event: KeyboardEvent) {

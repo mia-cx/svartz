@@ -1,8 +1,5 @@
 import { getContext, setContext } from 'svelte';
 
-/** Whether a callout's title is only the type's own name, which the pipeline fills in when the author wrote none. */
-export const isUntitled = (type: string, title = '') => title.trim().toLowerCase() === type;
-
 type OpenImage = (thumbnail: HTMLButtonElement) => void;
 
 const GALLERY = Symbol('gallery');

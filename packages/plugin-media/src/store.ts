@@ -145,6 +145,19 @@ export async function findFile(db: Database, hash: string): Promise<StoredFile |
   };
 }
 
+/**
+ * What the site has of the files with these SHA-256s: whether each was taken down, and the key bucket `bucket` serves it
+ * from. It only reads, so a database without this store's tables has nothing.
+ */
+export async function findCopies(db: Database, bucket: string | undefined, hashes: readonly string[]): Promise<{ hash: string; removed: boolean; key?: string }[]> {
+  const { results: tables } = await db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'media_copies'").all();
+  if (tables.length === 0) return [];
+  const { results } = await db.prepare(`SELECT f.hash, f.removed_at IS NOT NULL AS removed, c.key FROM media_files f
+      LEFT JOIN media_copies c ON c.hash = f.hash AND c.bucket = ?1 WHERE f.hash IN (SELECT value FROM json_each(?2))`).bind(bucket ?? "", JSON.stringify(hashes))
+    .all<{ hash: string; removed: number; key: string | null }>();
+  return results.map(({ hash, removed, key }) => ({ hash, removed: removed === 1, ...key !== null && { key } }));
+}
+
 /** What a moderator is told about a file. */
 export interface FileDetails extends Omit<StoredFile, "copies" | "size"> {
   /** The id of the account that uploaded it. */

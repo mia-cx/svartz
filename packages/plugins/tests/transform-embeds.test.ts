@@ -88,6 +88,20 @@ describe("note embeds", () => {
     expect(source.content).not.toContain("Not embedded");
   });
 
+  // Proves an embed shows the section its source link leads to: the page keeps the space beside a picture in the id, so
+  // these headings are `costs-` and `costs`. Only when no heading has the id does one that shows the same words count.
+  it.each([
+    ["the heading with the id", "## <em>Costs</em> ![Chart](chart.svg)\n\nIn a chart.\n\n## <em>Costs</em>\n\nIn words.", "In words.", "In a chart."],
+    ["the only heading with the words", "## Costs ![Chart](chart.svg)\n\nIn a chart.\n\n## Gains\n\nNone.", "In a chart.", "None."],
+  ])("transcludes %s when a heading has a picture beside its words", (_case, report, shown, other) => {
+    const source = note("home.md", "![[Report#Costs]]");
+    transformEmbeds().transformEmbeds!.run(context([source, note("Report.md", report)]));
+
+    expect(source.content).toContain('href="../Report/#costs"');
+    expect(source.content).toContain(shown);
+    expect(source.content).not.toContain(other);
+  });
+
   it("resolves an embed by physical basename when frontmatter slugs change the URLs", () => {
     const alpha = note("a/Setup Notes.md", "Alpha body.");
     alpha.frontmatter = { slug: "alpha" };

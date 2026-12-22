@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { getCompilerContributions, type PluginContext } from "@svartz/core";
 import { toHtml } from "hast-util-to-html";
+import { compile } from "mdsvex";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -72,6 +73,26 @@ describe("transformGfm", () => {
     ["a non-ASCII URL", "http://點看.com/维基_条目 好", "http://%E9%BB%9E%E7%9C%8B.com/%E7%BB%B4%E5%9F%BA_%E6%9D%A1%E7%9B%AE", "http://點看.com/维基_条目"],
   ])("keeps the whole destination of %s", async (_case, markdown, href, label) => {
     expect(await render(markdown)).toContain(`<a href="${href}">${label}</a>`);
+  });
+
+  // Proves the same for `.svx` notes, which mdsvex reads with a Markdown parser of its own.
+  it.each([
+    ["the reported note", "http://example.com:9090，然后", `${link("http://example.com:9090")}，然后`],
+    ["Markdown after the punctuation", "http://a.com/x_y_z，**重要**", `${link("http://a.com/x_y_z")}，<strong>重要</strong>`],
+    ["two URLs with no space between", "http://a.com、https://b.com/c。", `${link("http://a.com")}、${link("https://b.com/c")}。`],
+    ["a www address in full-width parentheses", "（www.a.com）好", `（${link("www.a.com", "http://www.a.com")}）好`],
+    ["ASCII punctuation before the full-width kind", "(见 http://a.com/b(c))。好", `(见 ${link("http://a.com/b(c)")})。好`],
+    ["punctuation in a later word", "http://a.com/b 好，好", `${link("http://a.com/b")} 好，好`],
+    ["a Markdown link", "[这里](http://b.com/你，好)", link("这里", encodeURI("http://b.com/你，好"))],
+    ["an angle-bracket link", "<http://b.com/你，好>", link("http://b.com/你，好", encodeURI("http://b.com/你，好"))],
+    ["Svelte after the punctuation", "http://a.com，{1 + 1}", `${link("http://a.com")}，{1 + 1}`],
+  ])("reads %s in an .svx note as in any other", async (_case, markdown, html) => {
+    const ctx = makeCtx();
+    transformGfm().transformGfm!.run(ctx);
+    const remarkPlugins = getCompilerContributions(ctx).remarkPlugins as NonNullable<Parameters<typeof compile>[1]>["remarkPlugins"];
+    const { code } = (await compile(markdown, { extension: ".svx", remarkPlugins }))!;
+    // mdsvex breaks long tags over lines and marks links to other sites, which doesn't matter here.
+    expect(code.trim().replace(/\s+/g, " ").replace(/ rel="[^"]*" ?/g, "")).toBe(`<p>${html}</p>`);
   });
 
   // Proves a long paragraph parses in time that grows with its length, as remark-gfm's does: a scan or lookahead that

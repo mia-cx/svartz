@@ -138,13 +138,21 @@ describe("transformOfm", () => {
     expect(compileContent(await renderMarkdownTree(crlf, crlf.files[0]!.content))).toBe(expected);
   });
 
+  it("links no tag to a hidden note that holds its address, and still counts it", async () => {
+    const ctx = makeCtx("About #docs and #maps.\n");
+    ctx.files.push({ path: "tags/docs.md", slug: "tags/docs", extension: ".md", content: "Secret", protection: { group: "staff", hidden: true } });
+    transformOfm().transformOfm!.run(ctx);
+    expect(ctx.files[0]!.content).toMatch(/^About #docs and <a class="tag-link" href="[^"]*tags\/maps\/">#maps<\/a>\./);
+    expect(ctx.files[0]!.inlineTags).toEqual(["docs", "maps"]);
+  });
+
   it("uses the callout type as the default title and preserves open fold state", () => {
     const ctx = makeCtx("> [!important]+\n> Callout body\n");
 
     transformOfm().transformOfm!.run(ctx);
 
     expect(ctx.files[0]!.content).toContain(
-      '> <span class="callout-marker" data-callout="important" data-callout-fold="open" aria-hidden="true"></span> **Important**',
+      '> <span class="callout-marker" data-callout="important" data-callout-fold="open" data-callout-untitled="true" aria-hidden="true"></span> **Important**',
     );
   });
 
