@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { MEDIA, ORIGIN, png, sha256, startSite } from "./harness";
+import { BLOG_MEDIA, MEDIA, ORIGIN, png, sha256, startSite } from "./harness";
 
 let site: Awaited<ReturnType<typeof startSite>>;
 let ada: string;
@@ -46,6 +46,26 @@ describe("uploading", () => {
     expect(await site.stored()).toHaveLength(before + 1);
     const { results } = await site.db.prepare("SELECT hash FROM media_files WHERE hash = ?").bind(sha256(bytes)).all();
     expect(results).toHaveLength(1);
+  });
+
+  it("stores a file again where its bytes are missing: another vault's bucket, or one that lost it", async () => {
+    const bytes = await png();
+    const name = `${sha256(bytes)}.png`;
+    const served = async (media: string) => (await site.fetch(`${media}/${name}/`)).status;
+    await site.upload(bytes, ada);
+
+    expect(await served(BLOG_MEDIA)).toBe(404);
+    expect((await site.upload(bytes, ada, { media: BLOG_MEDIA })).status).toBe(200);
+    expect(await served(BLOG_MEDIA)).toBe(200);
+
+    await site.bucket.delete(name);
+    expect(await served(MEDIA)).toBe(404);
+    expect((await site.upload(bytes, ada)).status).toBe(200);
+    expect(await served(MEDIA)).toBe(200);
+
+    // One row for the site, so taking it down reaches every vault.
+    await site.db.prepare("UPDATE media_files SET removed_at = '2026-12-02T00:00:00.000Z' WHERE hash = ?").bind(sha256(bytes)).run();
+    expect([await served(MEDIA), await served(BLOG_MEDIA)]).toEqual([410, 410]);
   });
 
   it("takes a video larger than it holds in memory, from an account whose role may", async () => {

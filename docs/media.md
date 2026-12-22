@@ -31,6 +31,8 @@ Create the bucket with `wrangler r2 bucket create wiki-media`. Keep it private: 
 
 The vault needs `auth` with the [accounts database](auth.md#the-accounts-database) bound as `SVARTZ_DB`, and a Cloudflare target. The build fails, naming the vault, without `auth` or on a `node` target; without either binding, requests answer 503 and name the one that's missing. The plugin creates its tables in the accounts database on first use, all starting with `media_`.
 
+A file is recorded once for the whole site, so taking it down reaches every vault that shares the accounts database. Host vaults can share one bucket. With a bucket each, a file has to be uploaded to every vault that shows it.
+
 | Option | Value |
 | --- | --- |
 | `bucket` | The R2 binding, such as `{ env: "MEDIA" }`. Required. |
@@ -49,7 +51,9 @@ The vault needs `auth` with the [accounts database](auth.md#the-accounts-databas
 
 `<hash>` is the file's SHA-256 in lowercase hex. `#1200x800` is an image's size in pixels, which the page reserves so nothing moves when the image loads. An upload's answer includes the size in its `reference`, so whatever inserts that reference gets it. A reference without the size works too, but reserves no space: pages are built ahead of time, with no database to ask.
 
-The build, the editor's Split preview, Live Preview and Rich text all show references alike. A note's `socialImage`, `image` and `cover` take `media:<hash>.png` as well, and so does the wiki theme's infobox `image`. In a `.svx` note, only the Markdown forms work, not raw HTML.
+The build, the editor's Split preview, Live Preview and Rich text all show references alike. In a page's [Markdown copy](discovery.md#markdown-for-llm-agents), videos and PDFs are links. An embed in code, in raw HTML or behind a backslash stays as written.
+
+A note's `socialImage`, `image` and `cover` take `media:<hash>.png` as well, and so does the wiki theme's infobox `image`. In a `.svx` note, only the Markdown forms work, not raw HTML.
 
 A theme or plugin that takes a file in its own field reads it with `parseMediaReference` from `@svartz/plugins/media`, which gives the file's kind and size, and `assetHref` from `@svartz/ui`, which gives its URL.
 
@@ -68,7 +72,7 @@ SVG and HTML can run scripts, and uploads are served from the site's own origin,
 
 Every file is served with `X-Content-Type-Options: nosniff` and a `Content-Security-Policy` that allows no scripts, so a file with HTML hidden inside stays an image.
 
-Files are stored exactly as they were sent. A photo keeps its camera data, which can include where it was taken.
+Files are stored exactly as they were sent. A photo keeps its camera data, which can include the GPS position it was taken at. The editor's upload removes it before sending ([#485](https://github.com/mia-cx/svartz/issues/485), not built yet); a file sent any other way keeps it.
 
 ## Limits
 
@@ -110,7 +114,7 @@ Under `<base><mount>/_svartz/media/`. Failures answer `{ error, message }`, wher
 
 | Route | Does |
 | --- | --- |
-| `PUT <hash>/` | Stores the request's body and answers `{ media }`: 201, or 200 when the site already had the file. |
+| `PUT <hash>/` | Stores the request's body and answers `{ media }`: 201, or 200 when the site already knew the file. |
 | `GET <hash>.<extension>/` | Serves the file, whole or by range. |
 
 `<hash>` is the SHA-256 of the file being sent. Naming it first lets the site answer for a file it already has without reading it, and lets R2 check the bytes as they stream in, so a large video never sits in the Worker's memory. In a browser:

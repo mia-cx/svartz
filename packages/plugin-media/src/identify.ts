@@ -76,9 +76,12 @@ function webpSize(view: DataView): Size | undefined {
   }
 }
 
-/** The ISO media boxes from `start` to `end`: each one's type and where its content runs. */
+/** The most boxes read in one container. A real AVIF has a few dozen; a file made of nothing else has tens of thousands. */
+const MAX_BOXES = 1000;
+
+/** The first {@link MAX_BOXES} ISO media boxes from `start` to `end`: each one's type and where its content runs. */
 function* boxes(view: DataView, start: number, end: number): Generator<{ type: string; from: number; to: number }> {
-  for (let at = start; at + 8 <= end;) {
+  for (let at = start, read = 0; at + 8 <= end && read < MAX_BOXES; read++) {
     const length = view.getUint32(at);
     // 0 runs to the end of the file and 1 has a 64-bit length; no box read here is written either way.
     if (length < 8) return;
@@ -89,7 +92,10 @@ function* boxes(view: DataView, start: number, end: number): Generator<{ type: s
 
 /** An AVIF's size: the largest its properties list, since a tile, a thumbnail and the whole image each have one. */
 function avifSize(view: DataView): Size | undefined {
-  const find = (type: string, start: number, end: number) => [...boxes(view, start, end)].find((box) => box.type === type);
+  const find = (type: string, start: number, end: number) => {
+    for (const box of boxes(view, start, end)) if (box.type === type) return box;
+    return undefined;
+  };
   const meta = find("meta", 0, view.byteLength);
   const properties = meta && find("iprp", meta.from + 4, meta.to);
   const container = properties && find("ipco", properties.from, properties.to);

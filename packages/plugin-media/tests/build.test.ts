@@ -73,6 +73,43 @@ describe("a note that names uploads", () => {
     expect(contents("assets/page.md")).toContain(`![A mural](https://wiki.test${url(`${IMAGE}.png`)}) [Report](https://wiki.test${url(`${PDF}.pdf`)})`);
   });
 
+  it("writes videos and PDFs as links in its Markdown copy, however the note names them", async () => {
+    const { contents } = await build({
+      "page.md": `![The making of](media:${VIDEO}.mp4) ![](media:${PDF}.pdf) ![Report][r] ![A mural][m] [![Small](media:${IMAGE}.png)](media:${IMAGE}.png "Open")\n\n[r]: media:${PDF}.pdf\n[m]: media:${IMAGE}.png\n`,
+    });
+    const at = (name: string) => `https://wiki.test${url(name)}`;
+
+    expect(contents("assets/page.md")).toContain([
+      `[The making of](${at(`${VIDEO}.mp4`)})`, `[${PDF}.pdf](${at(`${PDF}.pdf`)})`, `[Report](${at(`${PDF}.pdf`)})`, "![A mural][m]",
+      `[![Small](${at(`${IMAGE}.png`)})](${at(`${IMAGE}.png`)} "Open")`,
+    ].join(" "));
+    expect(contents("assets/page.md")).toContain(`[m]: ${at(`${IMAGE}.png`)}`);
+  });
+
+  it("keeps references in code, prose and other URLs as written in its Markdown copy", async () => {
+    const lines = [
+      `Write \`![A mural](media:${IMAGE}.png)\`, naming it media:${IMAGE}.png.`,
+      `\`\`\`md\n![A mural](media:${IMAGE}.png#640x480)\n\`\`\``,
+      `[Proxy](https://proxy.test/?file=media:${IMAGE}.png)`,
+    ];
+    const { contents } = await build({ "page.md": `${lines.join("\n\n")}\n` });
+
+    for (const line of lines) expect(contents("assets/page.md")).toContain(line);
+  });
+
+  it("leaves embed syntax in an executable note's script, in raw HTML and behind a backslash alone", async () => {
+    const embed = `![[media:${IMAGE}.png|Photo]]`;
+    const { contents } = await build({
+      "page.svx": `<script>\n  const example = "${embed}";\n</script>\n\n${embed}\n`,
+      "html.md": `<div title="${embed}">\nPhoto\n</div>\n\n\\${embed}\n`,
+    });
+
+    expect(contents("pages/page.svelte")).toContain(`const example = "${embed}";`);
+    expect(contents("pages/page.svelte")).toContain(url(`${IMAGE}.png`));
+    expect(contents("pages/html.svelte")).toContain(`title="${embed}"`);
+    expect(contents("pages/html.svelte")).not.toContain("_svartz/media");
+  });
+
   it("leaves anything that isn't a stored file's name alone", async () => {
     const { contents } = await build({ "page.md": `![x](media:short.png) ![y](media:${IMAGE}.svg) ![z](media:${IMAGE}.png/../../auth)\n` });
 

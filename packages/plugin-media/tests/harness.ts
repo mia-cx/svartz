@@ -11,6 +11,8 @@ import type { Bucket, Database } from "../src/server";
 
 export const ORIGIN = "https://wiki.test";
 export const MEDIA = "/wiki/_svartz/media";
+/** The other vault's uploads, in a bucket of its own. */
+export const BLOG_MEDIA = "/blog/_svartz/media";
 const AUTH = "/wiki/_svartz/auth";
 
 export const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
@@ -29,7 +31,7 @@ export async function startSite() {
   let person = { id: 0, login: "" };
   const miniflare = new Miniflare({
     modules: true, script: bundle.outputFiles[0]!.text, compatibilityDate: "2026-01-01",
-    d1Databases: ["SVARTZ_DB"], r2Buckets: ["MEDIA"],
+    d1Databases: ["SVARTZ_DB"], r2Buckets: ["MEDIA", "BLOG_MEDIA"],
     bindings: { PRIVATE_SVARTZ_SESSION_SECRET: "test-secret-0123456789-abcdefghijklmnop", PRIVATE_GITHUB_SECRET: "fake-client-secret" },
     outboundService: (request) => new URL(request.url).hostname === "api.github.com"
       ? WorkerResponse.json({ ...person, name: person.login })
@@ -62,8 +64,8 @@ export async function startSite() {
   }
 
   /** Upload `bytes` as `cookie`'s account, naming their own hash unless told otherwise. */
-  const upload = (bytes: Uint8Array, cookie: string, { hash = sha256(bytes), headers = {} as Record<string, string> } = {}) =>
-    fetch(`${MEDIA}/${hash}/`, { method: "PUT", headers: { cookie, origin: ORIGIN, "content-length": String(bytes.byteLength), ...headers }, body: bytes });
+  const upload = (bytes: Uint8Array, cookie: string, { hash = sha256(bytes), headers = {} as Record<string, string>, media = MEDIA } = {}) =>
+    fetch(`${media}/${hash}/`, { method: "PUT", headers: { cookie, origin: ORIGIN, "content-length": String(bytes.byteLength), ...headers }, body: bytes });
 
   const stored = async () => (await bucket.list()).objects.map(({ key }) => key);
 

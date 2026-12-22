@@ -11,6 +11,8 @@ import { findFile, migrate, recordFile, type Database, type StoredFile } from ".
 export interface Bucket {
   put(key: string, value: ReadableStream | Uint8Array, options: { readonly sha256: string; readonly httpMetadata: { readonly contentType: string } }): Promise<unknown>;
   get(key: string, options: { readonly range?: { readonly offset: number; readonly length: number } }): Promise<{ readonly body: ReadableStream } | null>;
+  /** The object without its bytes, or `null` when there is none. */
+  head(key: string): Promise<unknown>;
   delete(key: string): Promise<void>;
 }
 
@@ -59,7 +61,7 @@ export type UploadRefusal =
   | "removed";
 
 export type UploadResult =
-  /** `created` is false when the site already had the file. */
+  /** `created` is false when the site already knew the file, even if this bucket lacked its bytes until now. */
   | { readonly media: Media; readonly created: boolean; readonly refused?: undefined }
   | { readonly refused: UploadRefusal; readonly message: string };
 
@@ -100,18 +102,14 @@ async function readUpTo(reader: ReadableStreamDefaultReader<Uint8Array>, enough:
   return { bytes: concat(chunks), ended: false };
 }
 
-/** Workers' identity stream of a stated length, the only kind of stream R2 takes besides a request's own body. */
+/**
+ * Workers' identity stream of a stated length, the only kind of stream R2 takes besides a request's own body. It fails
+ * when it gets more or fewer bytes.
+ */
 type FixedLength = new (bytes: number) => TransformStream<Uint8Array, Uint8Array>;
 
 /** Put a file whose first bytes are `head` and whose rest is still in `reader`, without holding it all in memory. */
-async function putStream(put: (body: ReadableStream | Uint8Array) => Promise<unknown>, head: Uint8Array, reader: ReadableStreamDefaultReader<Uint8Array>, bytes: number): Promise<void> {
-  const { FixedLengthStream } = globalThis as { FixedLengthStream?: FixedLength };
-  if (!FixedLengthStream) {
-    // Node, under `svartz dev` or in a script: no such stream, and memory to spare.
-    const rest = await readUpTo(reader, bytes);
-    await put(concat([head, rest.bytes]));
-    return;
-  }
+async function putStream(FixedLengthStream: FixedLength, put: (body: ReadableStream) => Promise<unknown>, head: Uint8Array, reader: ReadableStreamDefaultReader<Uint8Array>, bytes: number): Promise<void> {
   const { readable, writable } = new FixedLengthStream(bytes);
   const writer = writable.getWriter();
   const pump = async () => {
@@ -129,9 +127,10 @@ async function putStream(put: (body: ReadableStream | Uint8Array) => Promise<unk
 }
 
 /**
- * Store `upload` in `storage`, once however often it's sent. Everything is checked against the bytes: the type is read
- * from them, and R2 refuses any that don't hash to `upload.hash`. Permission is the caller's to check. The bytes go to
- * R2 before the row goes to D1, so a failure between the two leaves an object nothing serves, and a retry completes it.
+ * Store `upload` in `storage`, once per bucket however often it's sent. Everything is checked against the bytes: the
+ * type is read from them, and R2 refuses any that don't hash to `upload.hash`. Permission is the caller's to check. The
+ * bytes go to R2 before the row goes to D1, so a failure between the two leaves an object nothing serves, and a retry
+ * completes it.
  */
 export async function storeUpload({ database, bucket }: MediaStorage, upload: Upload): Promise<UploadResult> {
   await migrate(database);
@@ -140,9 +139,15 @@ export async function storeUpload({ database, bucket }: MediaStorage, upload: Up
   const reader = upload.body.getReader();
   try {
     const known = await findFile(database, hash);
-    if (known) return known.removed ? takenDown() : { media: mediaOf(known), created: false };
+    if (known?.removed) return takenDown();
+    // A file has one row for the whole site, but vaults may keep separate buckets, and a bucket can lose an object.
+    // Where this one lacks it, store it as if it were new.
+    if (known && await bucket.head(fileName(known))) return { media: mediaOf(known), created: false };
 
-    const { bytes: head, ended } = await readUpTo(reader, HEAD_BYTES);
+    // Node, under `svartz dev` or in a script, can't stream to R2, so there the whole file is read, and a byte more
+    // would show it's longer than it claims.
+    const { FixedLengthStream } = globalThis as { FixedLengthStream?: FixedLength };
+    const { bytes: head, ended } = await readUpTo(reader, FixedLengthStream ? HEAD_BYTES : bytes + 1);
     const identified = identify(head);
     if (!identified) return refuse("unsupported_type", "Upload a PNG, JPEG, GIF, WebP or AVIF image, an MP4 or WebM video, or a PDF.");
     const { type, kind } = MEDIA_TYPES[identified.extension];
@@ -150,12 +155,14 @@ export async function storeUpload({ database, bucket }: MediaStorage, upload: Up
     if (!limit) return refuse("type_not_allowed", `Your account can't upload ${PLURALS[kind]}.`);
     if (bytes > limit * MEGABYTE) return refuse("too_large", `Your account can upload ${PLURALS[kind]} of up to ${limit} MB.`);
     const mismatch = () => refuse("wrong_hash", "The file didn't arrive as it was sent. Try again.");
-    if (ended && head.byteLength !== bytes) return mismatch();
+    // Set when more of the file is still to come, which only a Worker leaves unread.
+    const Streaming = ended ? undefined : FixedLengthStream;
+    if (!Streaming && head.byteLength !== bytes) return mismatch();
 
     const file = { hash, bytes, ...identified };
     const put = (body: ReadableStream | Uint8Array) => bucket.put(fileName(file), body, { sha256: hash, httpMetadata: { contentType: type } });
     try {
-      await (ended ? put(head) : putStream(put, head, reader, bytes));
+      await (Streaming ? putStream(Streaming, put, head, reader, bytes) : put(head));
     } catch (error) {
       if (error instanceof Error && /checksum/i.test(error.message)) return mismatch();
       throw error;

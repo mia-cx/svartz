@@ -1,12 +1,15 @@
-/** The Worker the server tests run: the media plugin behind Svartz's real router, beside the real `auth` plugin. */
+/**
+ * The Worker the server tests run: the media plugin behind Svartz's real router, beside the real `auth` plugin. Two
+ * vaults, `/wiki` and `/blog`, share the accounts database as host vaults do, each with its own bucket.
+ */
 import { createServerHandle } from "@svartz/core";
 import { DEFAULT_LIMITS } from "../src/limits";
 import { PERMISSIONS } from "../src/permissions";
 import type { MediaServerOptions } from "../src/server";
 
-const handle = createServerHandle({
-  basePath: "/wiki",
-  vault: { id: "wiki", mountPath: "/wiki", site: { title: "Wiki" } },
+const vault = (id: string, bucket: string) => createServerHandle({
+  basePath: `/${id}`,
+  vault: { id, mountPath: `/${id}`, site: { title: id } },
   servers: [
     {
       // As config resolution registers it: eager, with the catalogue collected from this vault's plugins.
@@ -15,11 +18,13 @@ const handle = createServerHandle({
       load: () => import("@svartz/auth/server"),
       options: { providers: { github: { clientId: "fake-client-id", clientSecret: { env: "PRIVATE_GITHUB_SECRET" } } }, permissions: PERMISSIONS },
     },
-    { id: "media", load: () => import("../src/server"), options: { bucket: { env: "MEDIA" }, limits: DEFAULT_LIMITS, uploadsPerHour: 20 } satisfies MediaServerOptions },
+    { id: "media", load: () => import("../src/server"), options: { bucket: { env: bucket }, limits: DEFAULT_LIMITS, uploadsPerHour: 20 } satisfies MediaServerOptions },
   ],
 }, { privateEnv: {}, building: false, dev: false });
+const wiki = vault("wiki", "MEDIA");
+const blog = vault("blog", "BLOG_MEDIA");
 
 export default {
   fetch: (request: Request, env: Record<string, unknown>) =>
-    handle({ event: { request, url: new URL(request.url), getClientAddress: () => "203.0.113.7", platform: { env } }, resolve: async () => new Response("page") }),
+    (new URL(request.url).pathname.startsWith("/blog/") ? blog : wiki)({ event: { request, url: new URL(request.url), getClientAddress: () => "203.0.113.7", platform: { env } }, resolve: async () => new Response("page") }),
 };

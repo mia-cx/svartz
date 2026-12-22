@@ -41,3 +41,12 @@ it.each([
 ])("refuses %s", (_case, text) => {
   expect(identify(Buffer.from(text, "latin1"))).toBeUndefined();
 });
+
+it("gives up on an AVIF that hides its size behind thousands of boxes", async () => {
+  const avif = await picture().avif().toBuffer();
+  // The file type box, `free` boxes, then the rest of a real AVIF.
+  const start = avif.readUInt32BE(0);
+  const padding = Buffer.from("\0\0\0\x08free".repeat(20_000), "latin1");
+
+  expect(identify(Buffer.concat([avif.subarray(0, start), padding, avif.subarray(start)]))).toBeUndefined();
+});
