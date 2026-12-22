@@ -50,7 +50,7 @@ export function composeRuntimeTheme(
 	identity?: ThemeIdentity
 ): SvartzTheme {
 	const ordered = withMinimal(extensions, minimalExtension);
-	const composition: Composition = { primary: ordered[0]!, extensions: ordered };
+	const composition: Composition = { primary: ordered[0]!, extensions: ordered, themeConfig: config };
 	const components = Object.fromEntries(
 		[...ordered].reverse().flatMap((extension) => Object.entries(extension.components ?? {}).map(([name, component]) => [name, { default: component }]))
 	);

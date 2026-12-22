@@ -1,8 +1,7 @@
 import { defineTheme } from '@svartz/core';
-import type { MinimalThemeConfig } from '@svartz/theme-minimal';
 import { composeThemes, definePageRenderer, type ThemeExtension } from '@svartz/theme-minimal/runtime';
 import Article from './components/Article.svelte';
-import { wikiIdentity } from './manifest.js';
+import { wikiIdentity, type WikiThemeConfig } from './manifest.js';
 import AllPagesPage from './pages/AllPagesPage.svelte';
 import CategoryIndexPage from './pages/CategoryIndexPage.svelte';
 import CategoryPage from './pages/CategoryPage.svelte';
@@ -14,10 +13,14 @@ import PageHead from './shell/PageHead.svelte';
 import Rail from './shell/Rail.svelte';
 import WikiFrame from './shell/WikiFrame.svelte';
 import WikiHeader from './shell/WikiHeader.svelte';
-import { readArticle } from './wiki.js';
+import { pageRole, readArticle } from './wiki.js';
 
-/** A note with an `infobox` or a `hatnote` renders as a wiki article, in any composed site. */
-const infobox = definePageRenderer({ id: 'infobox', detect: readArticle, body: Article });
+/** A note with a page type, an `infobox` or a `hatnote` renders as a wiki article, in any composed site. */
+const infobox = definePageRenderer({
+	id: 'infobox',
+	detect: (properties, entry, site) => readArticle(properties, pageRole({ path: entry.path, properties }, site)),
+	body: Article
+});
 
 /** The wiki on theme-minimal's shell: its header, rail, article head and foot, article renderer, and list pages. */
 export const extensions: readonly ThemeExtension[] = [
@@ -40,7 +43,7 @@ export const extensions: readonly ThemeExtension[] = [
 ];
 
 /** Vite-bundled runtime manifest. */
-const theme = defineTheme((config?: MinimalThemeConfig) => composeThemes(extensions, config));
+const theme = defineTheme((config?: WikiThemeConfig) => composeThemes(extensions, config));
 
 export { theme };
 export default theme;

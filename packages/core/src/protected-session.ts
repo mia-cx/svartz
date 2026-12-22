@@ -14,8 +14,25 @@ export interface ProtectedGroupPayload {
   readonly bridgeImports: readonly string[];
 }
 
+/** Marks a date in the payload's JSON, which would otherwise come back as a string no reader can tell from a quoted one. */
+const DATE_KEY = "svartz:date";
+
+/** A group's payload as the bytes to seal. Dates in it, frontmatter's included, are dates again after unlocking. */
+export function encodeProtectedPayload(payload: ProtectedGroupPayload): Uint8Array {
+  return new TextEncoder().encode(JSON.stringify(payload, function (this: Record<string, unknown>, key, value: unknown) {
+    // `value` is already the date's JSON string here; the holder still has the date.
+    const written = this[key];
+    return written instanceof Date ? { [DATE_KEY]: written.getTime() } : value;
+  }));
+}
+
+function restoreDate(_key: string, value: unknown): unknown {
+  const time = value && typeof value === "object" ? (value as Record<string, unknown>)[DATE_KEY] : undefined;
+  return typeof time === "number" ? new Date(time) : value;
+}
+
 function parsePayload(bytes: Uint8Array): ProtectedGroupPayload {
-  const value: unknown = JSON.parse(new TextDecoder().decode(bytes));
+  const value: unknown = JSON.parse(new TextDecoder().decode(bytes), restoreDate);
   if (!value || typeof value !== "object") throw new Error("Invalid protected group payload");
   const payload = value as Partial<ProtectedGroupPayload>;
   if (
@@ -56,17 +73,6 @@ export class ProtectedSession {
   }
 }
 
-function restoreDates(entry: IndexEntry): IndexEntry {
-  const date = (value: Date | string | undefined): Date | undefined =>
-    typeof value === "string" ? new Date(value) : value;
-  return {
-    ...entry,
-    createdAt: date(entry.createdAt),
-    modifiedAt: date(entry.modifiedAt),
-    publishedAt: date(entry.publishedAt),
-  };
-}
-
 /** Merge only unlocked, listed group discovery into a browser-local vault index. */
 export function mergeProtectedIndex(index: Index, groups: readonly ProtectedGroupPayload[]): Index {
   if (groups.length === 0) return index;
@@ -75,7 +81,7 @@ export function mergeProtectedIndex(index: Index, groups: readonly ProtectedGrou
   const graph = new Map(Object.entries(index.graph).map(([slug, targets]) => [slug, new Set(targets)]));
   for (const group of groups) {
     const listed = new Set(group.search.map((document) => document.slug));
-    for (const entry of group.entries) if (listed.has(entry.slug)) entries.set(entry.slug, restoreDates(entry));
+    for (const entry of group.entries) if (listed.has(entry.slug)) entries.set(entry.slug, entry);
     for (const document of group.search) search.set(document.slug, document);
     for (const [slug, targets] of Object.entries(group.graph)) {
       const outgoing = graph.get(slug) ?? new Set<string>();

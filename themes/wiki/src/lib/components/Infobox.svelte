@@ -1,34 +1,28 @@
-<!-- The summary box beside a wiki article, from the note's `infobox` frontmatter. -->
+<!-- The summary box beside a wiki article, from its page type's fields or its `infobox` frontmatter. -->
 <script lang="ts">
-	import type { IndexEntry } from '@svartz/core';
-	import { wikilinkSegments } from '@svartz/ui';
-	import type { Infobox } from '../wiki.js';
+	import type { IndexEntry, VaultView } from '@svartz/core';
+	import type { InfoboxContent } from '../wiki.js';
+	import { fieldRenderers } from './fields/index.js';
 
-	let {
-		infobox,
-		title,
-		imageSrc,
-		entries
-	}: { infobox: Infobox; title: string; imageSrc?: string; entries: readonly IndexEntry[] } = $props();
+	let { infobox, entry, vault }: { infobox: InfoboxContent; entry: IndexEntry; vault: VaultView } = $props();
 </script>
 
-<aside class="infobox" aria-label="Summary of {title}">
-	<p class="infobox-title">{title}</p>
-	{#if imageSrc}
+<aside class="infobox" aria-label="Summary of {entry.title}">
+	<p class="infobox-title">{entry.title}</p>
+	{#if infobox.figure}
 		<figure>
-			<img src={imageSrc} alt={infobox.caption ?? ''} />
-			{#if infobox.caption}<figcaption>{infobox.caption}</figcaption>{/if}
+			<img src={infobox.figure.src} alt={infobox.figure.alt} />
+			{#if infobox.figure.caption}<figcaption>{infobox.figure.caption}</figcaption>{/if}
 		</figure>
 	{/if}
 	{#each infobox.sections as section, index (index)}
 		{#if section.heading}<p class="infobox-section sv-label">{section.heading}</p>{/if}
 		<dl>
-			{#each section.rows as [label, value] (label)}
+			{#each section.rows as { label, text, kind }, index (index)}
+				{@const Value = kind && fieldRenderers[kind.name]}
 				<dt>{label}</dt>
 				<dd>
-					{#each wikilinkSegments(value, entries) as segment, index (index)}
-						{#if segment.href}<a href={segment.href} data-sv-internal>{segment.text}</a>{:else}{segment.text}{/if}
-					{/each}
+					{#if kind && Value}<Value value={kind.value} settings={kind.settings} {label} {entry} {vault} />{:else}{text}{/if}
 				</dd>
 			{/each}
 		</dl>
@@ -61,7 +55,7 @@
 		margin: 0 0 var(--sv-space-3);
 	}
 
-	img {
+	figure img {
 		display: block;
 		inline-size: 100%;
 		block-size: auto;
@@ -95,11 +89,13 @@
 	}
 
 	dd {
+		min-inline-size: 0;
 		margin: 0;
+		overflow-wrap: anywhere;
 	}
 
 	/* Prose links, since the infobox sits outside the prose. */
-	dd a {
+	dd :global(a) {
 		color: var(--sv-ink);
 		text-decoration-line: underline;
 		text-decoration-color: var(--sv-accent);

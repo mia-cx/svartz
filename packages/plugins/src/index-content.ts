@@ -425,6 +425,10 @@ export const indexContent = definePlugin(() => ({
         folders,
         routes,
         assets: assetRecords,
+        metadataFields: [
+          fm.titleField, fm.descriptionField, fm.tagsField, fm.aliasesField,
+          fm.createdAtField, fm.updatedAtField, fm.publishedField,
+        ],
       };
 
       ctx.index = index;

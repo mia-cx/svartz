@@ -1,4 +1,18 @@
+import type { RendererSite } from '@svartz/theme-minimal/runtime';
 import { isRecord, newestFirst, noteDate, type ExplorerNode } from '@svartz/ui';
+import {
+	bySection,
+	definedBy,
+	pageTypeOf,
+	readFields,
+	readPageTypes,
+	sectionOf,
+	typesFolder,
+	type FieldValue,
+	type PageSource,
+	type PageType,
+	type PageTypes
+} from './page-types/index.js';
 
 type Properties = Readonly<Record<string, unknown>>;
 
@@ -66,17 +80,97 @@ export function readInfobox(properties: Properties): Infobox | undefined {
 export const readHatnote = (properties: Properties) =>
 	typeof properties.hatnote === 'string' ? properties.hatnote : undefined;
 
-/** What the article renderer adds to a note: its infobox and hatnote. */
+/** A note's part in the vault's page types: the type it is a page of, or the one it defines. */
+export interface PageRole {
+	readonly type?: PageType;
+	readonly defines?: PageType;
+}
+
+/** What the article renderer adds to a note: its infobox, hatnote, and page type's documentation. */
 export interface Article {
 	readonly infobox?: Infobox;
 	readonly hatnote?: string;
+	/** The fields a typed page sets, which make its infobox. */
+	readonly fields?: readonly FieldValue[];
+	/** The page type this note defines, whose fields it lists. */
+	readonly defines?: PageType;
 }
 
-/** The note's infobox and hatnote, or undefined when it has neither. */
-export function readArticle(properties: Properties): Article | undefined {
-	const infobox = readInfobox(properties);
+/** The note's article, or undefined for a plain note. A page's type decides its infobox, over a nested `infobox`. */
+export function readArticle(properties: Properties, { type, defines }: PageRole = {}): Article | undefined {
 	const hatnote = readHatnote(properties);
-	return infobox || hatnote ? { infobox, hatnote } : undefined;
+	if (type) return { hatnote, fields: readFields(type, properties) };
+	const infobox = readInfobox(properties);
+	return infobox || hatnote || defines ? { infobox, hatnote, defines } : undefined;
+}
+
+/** Each site's page types, read once: every page of the site asks for them. */
+const typesBySite = new WeakMap<RendererSite['entries'], PageTypes>();
+
+/** The note's part in the page types its site defines. */
+export function pageRole(page: PageSource, site: RendererSite | undefined): PageRole {
+	if (!site) return {};
+	let types = typesBySite.get(site.entries);
+	if (!types) typesBySite.set(site.entries, (types = readPageTypes(site.entries, { folder: typesFolder(site.themeConfig), metadataFields: site.metadataFields }).types));
+	return { type: pageTypeOf(page, types), defines: definedBy(page.path, types) };
+}
+
+/** One line of an infobox. */
+export interface InfoboxRow {
+	readonly label: string;
+	/** The value as plain text, shown when it has no `kind`. */
+	readonly text: string;
+	/** The field kind that renders the value. */
+	readonly kind?: { readonly name: string; readonly value: unknown; readonly settings: unknown };
+}
+
+/** An infobox ready to render, whichever frontmatter it came from. */
+export interface InfoboxContent {
+	readonly figure?: { readonly src: string; readonly alt: string; readonly caption?: string };
+	readonly sections: readonly { readonly heading?: string; readonly rows: readonly InfoboxRow[] }[];
+}
+
+/**
+ * The infobox for an article, or undefined when it has nothing to show. A typed page's first image leads the box, out
+ * of its row; the page's own top-level `image` leads otherwise, unless its type defines that field. `imageSrc` gives an image's URL, or undefined for a
+ * file the site doesn't publish.
+ */
+export function infoboxContent(
+	{ infobox, fields }: Article,
+	page: { readonly title: string; readonly properties: Properties },
+	imageSrc: (name: string) => string | undefined
+): InfoboxContent | undefined {
+	const image = infobox?.image ?? (fields?.some(({ name, definition }) => definition && name === 'image') ? undefined : scalar(page.properties.image));
+	const ownSrc = image ? imageSrc(image) : undefined;
+	if (infobox) {
+		const { caption } = infobox;
+		return {
+			figure: ownSrc ? { src: ownSrc, alt: caption ?? '', caption } : undefined,
+			sections: infobox.sections.map(({ heading, rows }) => ({
+				heading,
+				rows: rows.map(([label, value]) => ({ label, text: value, kind: { name: 'text', value, settings: undefined } }))
+			}))
+		};
+	}
+	if (!fields) return undefined;
+
+	const mediaSrc = ({ definition, result }: FieldValue) =>
+		definition?.kind.name === 'media' && result.ok ? imageSrc(String(result.value)) : undefined;
+	const lead = fields.find((field) => !field.definition?.section && mediaSrc(field));
+	const leadSrc = lead ? mediaSrc(lead) : ownSrc;
+	const rows = fields.filter((field) => field !== lead);
+	if (rows.length === 0 && !leadSrc) return undefined;
+	return {
+		figure: leadSrc ? { src: leadSrc, alt: page.title } : undefined,
+		sections: bySection(rows, sectionOf).map(({ heading, items }) => ({
+			heading,
+			rows: items.map(({ label, text, definition, result }) => ({
+				label,
+				text,
+				kind: definition && result.ok ? { name: definition.kind.name, value: result.value, settings: definition.settings } : undefined
+			}))
+		}))
+	};
 }
 
 /** The list pages' URL prefixes, from `theme.routes`; the pipeline reads the same keys. */

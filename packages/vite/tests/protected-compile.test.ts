@@ -1,6 +1,6 @@
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { deriveProtectionKey, openProtectedPayload, resolveProtectedBridgeImports, type PluginContext, type ProcessedFile, type ProtectedEnvelope } from "@svartz/core";
+import { deriveProtectionKey, openProtectedPayload, ProtectedSession, resolveProtectedBridgeImports, type PluginContext, type ProcessedFile, type ProtectedEnvelope } from "@svartz/core";
 import { expect, it, vi } from "vitest";
 import { build } from "vite";
 import { compileProtectedGraph } from "../src/protected-compile";
@@ -71,7 +71,10 @@ it("encrypts group code, metadata, and attachments without plaintext output", as
       note(root, "Note.svx", "<p>GROUP_BODY_SECRET</p>", "friends"),
       { path: "photo.png", sourcePath: join(vault, "photo.png"), slug: "photo.png", extension: ".png", content: "" },
     ]);
-    ctx.meta.set("svartz:protectedEntries", new Map([["friends", [{ slug: "Note", title: "GROUP_METADATA_SECRET" }]]]));
+    ctx.meta.set("svartz:protectedEntries", new Map([["friends", [{
+      slug: "Note", title: "GROUP_METADATA_SECRET", createdAt: new Date("2026-08-01"),
+      properties: { added: new Date("2026-08-01"), seen: [new Date("2026-08-02T10:00:00Z")], quoted: "2026-08-01T00:00:00.000Z" },
+    }]]]));
     ctx.meta.set("svartz:protectedAssetPaths", new Map([["friends", new Set(["photo.png"])]]));
     ctx.meta.set("svartz:protectedGroupTokens", new Map([["friends", "fixtureToken"]]));
 
@@ -93,6 +96,13 @@ it("encrypts group code, metadata, and attachments without plaintext output", as
       [id, `https://example.test/${encodeURIComponent(id)}.js`]));
     expect(resolveProtectedBridgeImports(payload, bridgeUrls)).not.toContain("svartz:bridge/");
     expect(payload.assets).toEqual([{ path: "photo.png", mimeType: "image/png", data: "AAEC/w==" }]);
+
+    // Unlocked frontmatter reads as it does on a public page: dates are dates, and a quoted one stays text.
+    const unlocked = await new ProtectedSession().unlock(envelope, "test-only-password", envelope.id);
+    expect(unlocked.entries[0]).toMatchObject({
+      createdAt: new Date("2026-08-01"),
+      properties: { added: new Date("2026-08-01"), seen: [new Date("2026-08-02T10:00:00Z")], quoted: "2026-08-01T00:00:00.000Z" },
+    });
 
     await emitProtectedGroupArtifacts(ctx, root);
     const written = await readFile(artifact.path, "utf8");

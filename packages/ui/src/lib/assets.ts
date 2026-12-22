@@ -1,3 +1,5 @@
+import { attachmentPath } from '@svartz/core';
+
 /**
  * The published URL of an attachment named in a note's frontmatter (`cover: hero.jpg`,
  * `image: portrait.svg`); external URLs pass through. Undefined when the vault didn't
@@ -11,20 +13,7 @@ export function assetHref(
 	name: string
 ): string | undefined {
 	if (/^[a-z]+:\/\//i.test(name)) return name;
-	const byPath = new Map(vault.assets.map((asset) => [asset.path.toLowerCase(), asset.path]));
-	const basename = (path: string) => path.slice(path.lastIndexOf('/') + 1).toLowerCase();
-	// URL resolution normalises `./` and `../` against the note's folder.
-	const resolved = new URL(name, `file:///${note.path}`).pathname.slice(1);
-	let relative = resolved;
-	try {
-		relative = decodeURIComponent(resolved);
-	} catch {
-		// A literal `%` in a filename isn't an escape; keep the path as written.
-	}
-	const named = vault.assets.filter((asset) => basename(asset.path) === basename(name));
-	const path =
-		byPath.get(relative.toLowerCase()) ??
-		byPath.get(name.replace(/^\/+/, '').toLowerCase()) ??
-		(named.length === 1 ? named[0]!.path : undefined);
-	return path ? `${vault.routes.mountPath}/${path}` : undefined;
+	const path = attachmentPath(vault.assets.map((asset) => asset.path), note.path, name);
+	// Asset paths are file names as written, so `Map #2.png` needs encoding to stay one file.
+	return path ? `${vault.routes.mountPath}/${path.split('/').map(encodeURIComponent).join('/')}` : undefined;
 }

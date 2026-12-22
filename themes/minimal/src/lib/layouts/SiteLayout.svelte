@@ -65,7 +65,7 @@
 	const pages = $derived(
 		new Map(
 			props.vault.entries.flatMap((entry) => {
-				const choice = choosePage(composition, entry, folderNotes(layout, layout.folderOf(entry.slug), entry));
+				const choice = choosePage(composition, entry, folderNotes(layout, layout.folderOf(entry.slug), entry), props.vault);
 				return choice ? [[entry, choice] as const] : [];
 			})
 		)
@@ -85,7 +85,7 @@
 		if (props.vault.entries.includes(entry)) return pages.get(entry);
 		// The folder records leave hidden notes out, so the note's file decides which folder notes cascade.
 		const folder = layout.folderOf(entry.slug) ?? physicalFolder(entry, props.vault.entries, layout.folderOf);
-		return choosePage(composition, entry, folderNotes(layout, folder, entry));
+		return choosePage(composition, entry, folderNotes(layout, folder, entry), props.vault);
 	});
 
 	let drawer = $state(false);

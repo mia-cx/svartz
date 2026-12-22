@@ -43,6 +43,10 @@
 			"svelte": "./dist/runtime.js",
 			"import": "./dist/runtime.js",
 			"default": "./dist/runtime.js"
+		},
+		"./page-types": {
+			"types": "./dist/page-types/index.d.ts",
+			"default": "./dist/page-types/index.js"
 		}
 	},
 	"peerDependencies": {
@@ -56,6 +60,7 @@
 	},
 	"devDependencies": {
 		"@svartz/plugin-annotations": "workspace:*",
+		"@svartz/plugins": "workspace:*",
 		"@svartz/theme-blog": "workspace:*",
 		"@svartz/theme-docs": "workspace:*",
 		"@sveltejs/kit": "^3.3.1",

@@ -28,9 +28,9 @@ describe('@svartz/theme-wiki manifests', () => {
 		expect(Object.keys(theme.components ?? {})).toEqual(expect.arrayContaining(['callout', 'codeBlock', 'link', 'embed']));
 	});
 
-	it('replaces the core syntax plugin at build time only', () => {
+	it('replaces the core syntax plugin and adds page types, at build time only', () => {
 		const plugins = createNodeTheme().pluginPreset?.plugins ?? [];
-		expect(plugins.map((plugin) => ('id' in plugin ? plugin.id : undefined))).toEqual(['core:transform-syntax']);
+		expect(plugins.map((plugin) => ('id' in plugin ? plugin.id : undefined))).toEqual(['core:transform-syntax', 'theme-wiki:page-types']);
 		expect(createRuntimeTheme().pluginPreset).toBeUndefined();
 	});
 });
