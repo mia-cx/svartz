@@ -105,7 +105,7 @@ export const pageStructuredData =
 		if (!entry || !article) return { article, breadcrumbs: shown };
 		const layout = folderLayout(vault.entries, vault.folders);
 		const folder = layout.folderOf(entry.slug) ?? physicalFolder(entry, vault.entries, layout.folderOf);
-		const choice = choosePage(composition, entry, folderNotes(layout, folder, entry));
+		const choice = choosePage(composition, entry, folderNotes(layout, folder, entry), vault.entries);
 		const theme = choice?.theme ?? primary;
 		return { article: theme.structuredData?.(article, { ...choice, theme, entry }) ?? article, breadcrumbs: shown };
 	};

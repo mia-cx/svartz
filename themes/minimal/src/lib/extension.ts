@@ -98,12 +98,20 @@ export interface RendererProps<T> extends RegionProps {
 export interface PageRenderer<T = unknown> {
 	readonly id: string;
 	/** The page's data when this renderer renders it, else `undefined`. Throw with a reason when its metadata is invalid. */
-	readonly detect: (properties: Properties, entry: IndexEntry) => T | undefined;
+	readonly detect: (properties: Properties, entry: IndexEntry, site?: RendererSite) => T | undefined;
 	/** The page's main column: its own header, then `children`. */
 	readonly body: Component<RendererProps<T>>;
 	/** Replaces the right column; without one, the page gets the theme's right column. */
 	readonly aside?: Component<RendererProps<T>>;
 	readonly explorerItem?: (data: T, entry: IndexEntry) => ExplorerItem;
+}
+
+/** The site a page belongs to, for a renderer whose choice depends on other pages, as a wiki's page types do. */
+export interface RendererSite {
+	/** Every published page. */
+	readonly entries: readonly IndexEntry[];
+	/** The vault's `theme` settings. */
+	readonly themeConfig: Properties;
 }
 
 /** Keeps a renderer's data type flowing from `detect` to its components. */

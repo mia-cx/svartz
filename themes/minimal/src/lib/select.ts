@@ -7,6 +7,8 @@ type Page = Pick<IndexEntry, 'slug' | 'path' | 'properties'>;
 export interface Composition {
 	readonly primary: ThemeExtension;
 	readonly extensions: readonly ThemeExtension[];
+	/** The vault's `theme` settings, for renderers. */
+	readonly themeConfig?: Readonly<Record<string, unknown>>;
 }
 
 export class ThemeSelectionError extends Error {
@@ -29,13 +31,15 @@ const themeKey = (page: Page | undefined) => {
  * The theme and renderer for a page. The page's own `theme:` wins, then the
  * nearest folder note's (`folderNotes`, nearest first), then whichever
  * renderer detects the page from its frontmatter. A page none of that picks is
- * a plain note in the primary theme, and gets `undefined`.
+ * a plain note in the primary theme, and gets `undefined`. `entries` are the
+ * site's pages, for renderers that read more than the page itself.
  *
  * Throws a `ThemeSelectionError` naming the page when `theme:` names a theme
  * the site doesn't compose, when two renderers detect the page, or when a
  * renderer rejects the page's metadata.
  */
-export function choosePage(composition: Composition, page: Page, folderNotes: readonly Page[] = []): PageChoice | undefined {
+export function choosePage(composition: Composition, page: Page, folderNotes: readonly Page[] = [], entries: readonly IndexEntry[] = []): PageChoice | undefined {
+	const site = { entries, themeConfig: composition.themeConfig ?? {} };
 	const where = page.path ?? page.slug;
 	const fail = (reason: string, cause?: unknown): never => {
 		throw new ThemeSelectionError(`[svartz:theme] "${where}" can't render: ${reason}`, { cause });
@@ -53,7 +57,7 @@ export function choosePage(composition: Composition, page: Page, folderNotes: re
 		for (const renderer of theme.renderers ?? []) {
 			let data: unknown;
 			try {
-				data = renderer.detect(page.properties, page as IndexEntry);
+				data = renderer.detect(page.properties, page as IndexEntry, site);
 			} catch (error) {
 				fail(`the ${renderer.id} renderer rejected its metadata: ${error instanceof Error ? error.message : String(error)}`, error);
 			}
