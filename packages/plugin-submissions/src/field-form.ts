@@ -402,7 +402,7 @@ export class FieldForm {
       });
       // One that was on its way when the form was last drawn.
       wait(tray.claim(slot.path(), place));
-      this.#uploads.push(() => tray.release(place, () => fieldPlace(view, slot.path(), slot.before)));
+      this.#uploads.push(() => tray.release(place, () => fieldPlace(view, this.site.forms, slot.path())));
       show();
     };
     this.#offers.push(offer);

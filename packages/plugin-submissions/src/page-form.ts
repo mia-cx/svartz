@@ -144,9 +144,9 @@ export function newMistakes({ doc, lineBreak }: Pick<EditorState, "doc" | "lineB
 
 /**
  * The field at `at` as a picture on its way finds it while no form shows: in its own entry, wherever that and the
- * entries around it have moved. `before` are the keys it goes after.
+ * entries around it have moved, for as long as the page's type has it.
  */
-export function fieldPlace(view: Pick<EditorView, "state" | "dispatch">, at: Path, before: readonly string[]): FieldPlace {
+export function fieldPlace(view: Pick<EditorView, "state" | "dispatch">, forms: PageForms, at: Path): FieldPlace {
   const read = () => Frontmatter.read(view.state.doc, view.state.lineBreak);
   const opened = read();
   /** The innermost entry around the field that is in the note, and how much of the path leads to it. */
@@ -187,14 +187,15 @@ export function fieldPlace(view: Pick<EditorView, "state" | "dispatch">, at: Pat
       const frontmatter = read();
       if (!frontmatter) return "unreadable";
       const path = find(frontmatter);
-      if (!path) return "gone";
+      const field = path && imageField(forms, frontmatter, path);
+      if (!field) return "gone";
       const around = valueAt(frontmatter.values, path.slice(0, -1));
       if (path.length > 1 && !isBlank(around) && (typeof around !== "object" || Array.isArray(around))) return "gone";
       const source = (flow: boolean) => encode(reference, "", { flow });
       const index = path.at(-2);
       const changes = typeof index === "number" && path.length - 1 > written
         ? addRecord(doc, lineBreak, path.slice(0, -2), index, String(path.at(-1)), source)
-        : frontmatter.set(path, source(frontmatter.inFlow(path)), before);
+        : frontmatter.set(path, source(frontmatter.inFlow(path)), field.before);
       view.dispatch({ changes, userEvent: "input.upload" });
       return "written";
     },
@@ -202,11 +203,8 @@ export function fieldPlace(view: Pick<EditorView, "state" | "dispatch">, at: Pat
   return place;
 }
 
-/** The blank field that takes a picture on the line at `pos`, as the note's page type has it. */
-export function pictureField(view: Pick<EditorView, "state" | "dispatch">, forms: PageForms, pos: number): FieldPlace | undefined {
-  const frontmatter = Frontmatter.read(view.state.doc, view.state.lineBreak);
-  const path = frontmatter?.blankAt(pos);
-  if (!frontmatter || !path) return undefined;
+/** Whether the note's page type has a field for a picture at `path`: then the keys it goes after. */
+function imageField(forms: PageForms, frontmatter: Frontmatter, path: Path): { readonly before: readonly string[] } | undefined {
   let fields = forms.fields(frontmatter.values) ?? [];
   let input: FormInput | undefined;
   let before: string[] = [];
@@ -218,7 +216,14 @@ export function pictureField(view: Pick<EditorView, "state" | "dispatch">, forms
     input = fields[index]!.input;
     before = fields.slice(0, index).map(({ name }) => name);
   }
-  return input?.type === "image" ? fieldPlace(view, path, before) : undefined;
+  return input?.type === "image" ? { before } : undefined;
+}
+
+/** The blank field that takes a picture on the line at `pos`, as the note's page type has it. */
+export function pictureField(view: Pick<EditorView, "state" | "dispatch">, forms: PageForms, pos: number): FieldPlace | undefined {
+  const frontmatter = Frontmatter.read(view.state.doc, view.state.lineBreak);
+  const path = frontmatter?.blankAt(pos);
+  return frontmatter && path && imageField(forms, frontmatter, path) ? fieldPlace(view, forms, path) : undefined;
 }
 
 /** The type `markdown` says it has. */
