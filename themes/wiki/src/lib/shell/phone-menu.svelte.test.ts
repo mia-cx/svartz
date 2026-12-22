@@ -26,6 +26,8 @@ const isOpen = () => menu().element().getAttribute('aria-expanded');
 const pick = (name: string) => page.getByRole('navigation', { name: 'Contents' }).getByRole('link', { name });
 
 beforeEach(async () => {
+	// As SvelteKit does, which puts the page back where it was by itself and leaves the focus alone.
+	history.scrollRestoration = 'manual';
 	await page.viewport(390, 844);
 	render(SiteLayout, {
 		vault: createVaultView(index, 'wiki'), entry, site: { title: 'Lanternfall' } as ResolvedSiteConfig, theme,
@@ -58,14 +60,23 @@ it('closes when somebody goes back to where they were on the page', async () => 
 	await expect.poll(isOpen).toBe('false');
 	await menu().click();
 	expect(isOpen()).toBe('true');
+	await pick('History').click();
+	await expect.poll(isOpen).toBe('false');
+	await menu().click();
 	history.back();
 	await expect.poll(isOpen).toBe('false');
+	// The menu had the focus, and is gone. The next Tab goes on from the heading.
+	await expect.poll(() => document.activeElement?.id).toBe('members');
+	await userEvent.keyboard('{Tab}');
+	expect(document.activeElement?.textContent).toBe("Members's link");
 });
 
-it('stays open for a heading opened in another tab', async () => {
+it.each([['with Ctrl', { ctrlKey: true }, ''], ['by its target', {}, '_blank']])('stays open for a heading opened in another tab %s', async (_how, keys, target) => {
 	await menu().click();
-	pick('Members').element().addEventListener('click', (event) => event.preventDefault(), { once: true });
-	pick('Members').element().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
+	const link = pick('Members').element() as HTMLAnchorElement;
+	link.target = target;
+	link.addEventListener('click', (event) => event.preventDefault(), { once: true });
+	link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...keys }));
 	await new Promise((resolve) => setTimeout(resolve, 100));
 	expect(isOpen()).toBe('true');
 });
