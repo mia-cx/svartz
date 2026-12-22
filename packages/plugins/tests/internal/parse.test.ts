@@ -322,3 +322,53 @@ describe("countWords", () => {
     expect(countWords("")).toBe(0);
   });
 });
+
+it("keeps a TOML day the calendar doesn't have as the text it is, and a time without a day too", () => {
+  const read = (source: string) => extractFrontmatter(`+++\n${source}\n+++\nBody`).frontmatter;
+  expect(read("at = 2026-02-30")).toEqual({ at: "2026-02-30" });
+  expect(read("'at' = 2026-04-31T10:00:00+02:00 # soon")).toEqual({ at: "2026-04-31T10:00:00+02:00" });
+  expect(read("created = 2026-03-02\nat = 2026-02-30")).toEqual({ created: new Date("2026-03-02"), at: "2026-02-30" });
+  // A line of a text may look like the property too.
+  expect(read("text = \"\"\"\nat = soon\n\"\"\"\nat = 2026-04-01")!.at).toBeInstanceOf(Date);
+  expect(read("text = \"\"\"\nat = soon\n\"\"\"\nat = 2026-02-30")!.at).not.toBeInstanceOf(Date);
+  expect(read("at = 07:32:00")).toEqual({ at: "07:32:00" });
+  // Only the line that sets the property says what was written: not one in a table below, nor one in a text.
+  expect(read("at = 2026-04-01\n[old]\nat = 2026-02-30")!.at).toBeInstanceOf(Date);
+  expect(read("at = 2026-02-30\n[old]\nat = 2026-03-02")!.at).toBe("2026-02-30");
+  expect(read("at = 07:32:00\n[old]\nat = 0000-01-01")!.at).toBe("07:32:00");
+  expect(read("text = \"\"\"\nat = 2026-03-02\n\"\"\"\nat = 2026-02-30")!.at).toBe("2026-02-30");
+  expect(read("text = \"\"\"\nat = false\n\"\"\"\n\"at\" = 2026-04-01 # at = 2026-02-30")!.at).toBeInstanceOf(Date);
+  expect(read("'a=b' = 2026-02-30\r\nat = 2026-02-30")).toEqual({ "a=b": "2026-02-30", at: "2026-02-30" });
+  for (const date of ["2026-04-01", "2026-04-01T23:30:00-05:00", "2026-04-01 10:00:00Z", "2026-04-01T10:00:00.5"]) expect(read(`at = ${date}`)!.at).toBeInstanceOf(Date);
+});
+
+describe("long TOML properties", () => {
+  const SHORT = 500;
+  const TIMES = 8;
+  const lines = (count: number, line: (index: number) => string) => Array.from({ length: count }, (_, index) => line(index)).join("\n");
+  const read = (source: string) => extractFrontmatter(`+++\n${source}\n+++\n`).frontmatter!;
+  const time = (source: string) => {
+    const start = performance.now();
+    read(source);
+    return performance.now() - start;
+  };
+
+  it.each<[string, (count: number) => string]>([
+    ["dates", (count) => lines(count, (index) => `date${index} = 2026-02-30 # = = =`)],
+    ["dates whose names are written another way", (count) => lines(count, (index) => `"\\u0064ate${index}" = 2026-02-30`)],
+    ["lines that look like the property", (count) => `text = """\n${lines(count, () => "at = 1 = 2")}\n"""\nat = 2026-02-30`],
+    ["equals signs in one line", (count) => `text = "at ${"= ".repeat(count * 300)}"\nat = 2026-02-30`],
+  ])("take about as much longer as they have more %s", (_, block) => {
+    const [short, long] = [block(SHORT), block(SHORT * TIMES)];
+    // In turns, and the quickest of each, since a busy machine only ever adds to it.
+    const rounds = Array.from({ length: 6 }, () => [time(short), time(long)] as const);
+    const [quickest, slower] = [Math.min(...rounds.map(([time]) => time)), Math.min(...rounds.map(([, time]) => time))];
+    // Reading every part again for each other part would make it the square, 64.
+    expect(slower / quickest).toBeLessThan(TIMES * 3);
+  });
+
+  it("leave a date unclear that takes too long to find", () => {
+    expect(read(`text = """\n${lines(200, () => "at = 1")}\n"""\nat = 2026-04-01`).at).toBe("unknown date");
+    expect(read(`${lines(10, (index) => `date${index} = 2026-04-01`)}\nat = 2026-04-01`).at).toBeInstanceOf(Date);
+  });
+});

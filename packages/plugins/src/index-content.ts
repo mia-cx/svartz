@@ -209,7 +209,7 @@ export const indexContent = definePlugin(() => ({
             .filter((tag): tag is string => typeof tag === "string")
             .map((tag) => readTag(tag, !file.protection))
             .filter(Boolean),
-          ...(file.inlineTags ?? []),
+          ...(file.inlineTags ?? []).map((tag) => readTag(tag, !file.protection)),
           ...(file.categories ?? []).map(tagFromTitle).filter(Boolean),
         ])];
 
@@ -237,8 +237,9 @@ export const indexContent = definePlugin(() => ({
 
         let publishedAt: Date | undefined;
         if (fm.publishedField) {
-          const { date } = publicationOverride(frontmatter, fm);
-          publishedAt = date === true ? createdAt : date;
+          const { date, unclear } = publicationOverride(frontmatter, fm);
+          // The note is public by now, so its date may be read as leniently as any other.
+          publishedAt = date === true ? createdAt : date ?? normalizeDateTime(unclear?.value, fm.dateFormat) ?? undefined;
         }
 
         const wc = countWords(file.content);

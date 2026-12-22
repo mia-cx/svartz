@@ -38,15 +38,15 @@ const read = (html: string) => {
 };
 
 const CRAWLED = new Set(["href", "src", "srcset", "id", "name", "content"]);
-/** What a browser makes of `html`, less the attributes an address may stand in. */
+/** What a browser makes of `html`, less the attributes the crawler may read an address in. */
 function shown(html: string): unknown {
   const walk = (node: Tree.Node): unknown => [
     node.nodeName,
     "value" in node ? node.value : "",
-    "attrs" in node ? node.attrs.filter(({ name }) => !CRAWLED.has(name)).map(({ name, value }) => [name, value]) : [],
+    "attrs" in node ? node.attrs.filter(({ name }) => !CRAWLED.has(name) || ["script", "style"].includes(node.nodeName)).map(({ name, value }) => [name, value]) : [],
     ..."childNodes" in node && node.nodeName !== "#comment" ? node.childNodes.map(walk) : [],
   ];
-  return walk(parse(html));
+  return walk(parse(html, { scriptingEnabled: false }));
 }
 
 describe("an address the crawler would stop at", () => {
@@ -68,6 +68,15 @@ describe("an address the crawler would stop at", () => {
     ['<img srcset="https://cdn.example/%E9.png 1x, /50%.png 2x">', '<img srcset="https://cdn.example/%E9.png 1x, /50%25.png 2x">', "/50%.png"],
     ['<meta property="og:image" content="/50%.png">', '<meta property="og:image" content="/50%25.png">', "/50%.png"],
     ['<textarea><a href="/50%"></textarea>', '<textarea>&lt;a href="/50%"></textarea>', undefined],
+    ['<svg><title/></svg><a href="/50%"><b>', '<svg><title/></svg><a href="/50%25"><b>', "/50%"],
+    ['<svg><title>A <a href="/50%">b</a></title></svg>', '<svg><title>A <a href="/50%25">b</a></title></svg>', "/50%"],
+    ['<svg><p>x<title><a href="/50%"></title>', '<svg><p>x<title>&lt;a href="/50%"></title>', undefined],
+    ['<svg><<![CDATA[<a href="/50%">]]></svg>', '<svg>&lt;<![CDATA[<a href="/50%">]]></svg>', undefined],
+    ['<style id="a"</style><a href="/50%">', '<style id="a" <="" style=""><a href="/50%">', undefined],
+    ['<script title="</script>"><a href="/50%">', '<script title="&lt;/script>"><a href="/50%">', undefined],
+    ['<scripty id="50%">', '<scripty id="50%25">', "50%"],
+    ['<iframe><a href="/50%"></iframe>', '<iframe><a href="/50%25"></iframe>', "/50%"],
+    ['<noscript><a href="/50%"></noscript>', '<noscript><a href="/50%25"></noscript>', "/50%"],
     ['<<!-- <a href="/50%"> -->', '&lt;<!-- <a href="/50%"> -->', undefined],
     ['<a href="/50%"class="x">', '<a href="/50%25"class="x">', "/50%"],
     ['<!x <a href="/50%">', '<!x <a href="/50%25">', '<!x <a href="/50%">'],
@@ -84,7 +93,8 @@ it.each([
   '<a href="/caf%C3%A9/">', '<a href="/caf&#37;C3&#37;A9/">', '<a href="https://old.example/caf%E9">', '<a href="//old.example/%E9">',
   '<img src="data:image/svg+xml,%E9">', '<a href="/search?q=50%#top">', '<a href="/50%" rel="nofollow external">',
   '<img srcset="https://cdn.example/a%E9.png 1x, /b.png 2x">', '<meta name="description" content="/me is 50% ready">',
-  '<meta property="og:description" content="/50%">', '<a title="50%" href="/x">', '<input name="50%">', '<div style="width:50%">50%</div>',
+  '<meta property="og:description" content="/50%">', '<a title="50%" href="/x">', '<style id="50%">a { color: red }</style>', '<script id="50%" src="/50%.js" id="60%"></script>', '<input name="50%">', '<div style="width:50%">50%</div>',
+  '<svg><text><![CDATA[<a href="/50%"> << ]]></text></svg>', '<svg><text><![CDATA[<a href="/50%">', '<p><![CDATA[<b title="/50%"]]></p>',
   '<p>Write <code>href="/50%"</code></p>', '<!-- <a href="/50%"> -->', '<script>const a = `<a href="/50%">`;</script>', '<style>a { width: 50% }</style>',
 ])("leaves %s alone, as the crawler does", (html) => {
   expect(stops(html)).toBe(false);
@@ -104,8 +114,8 @@ it("lets the crawler through every page, and changes nothing a browser shows", (
     const text = value();
     return `${pick([" ", "\n", "  "])}${pick(names)}${pick(["=", "=", " = ", "= "])}${quote}${quote === "'" ? text.replaceAll("'", "") : quote ? text : text.replaceAll(/[\s"'=<>`]/g, "") || "x"}${quote}`;
   };
-  const tag = () => `<${pick(["a", "A", "img", "meta", "base", "h2", "td", "use", "x-y", "textarea", "/p", "!x", "?php", "br"])}${Array.from({ length: next(4) }, attribute).join("")}${pick([">", ">", ">", " />", ""])}`;
-  const chunk = () => pick([tag, tag, tag, tag, () => "50% off", () => "<!-- <a href='/%'> -->", () => "<script>'<a href=\"/%\">'</script>", () => "</textarea>", () => "\r\n", () => "<", () => '"'])();
+  const tag = () => `<${pick(["a", "A", "img", "meta", "base", "h2", "td", "use", "x-y", "textarea", "title", "script", "style", "svg", "svg", "math", "foreignObject", "p", "select", "/p", "!x", "?php", "br"])}${Array.from({ length: next(4) }, attribute).join("")}${pick([">", ">", ">", " />", ""])}`;
+  const chunk = () => pick([tag, tag, tag, tag, () => "50% off", () => "<!-- <a href='/%'> -->", () => "<script>'<a href=\"/%\">'</script>", () => "</textarea>", () => "</title>", () => "</script>", () => "</style>", () => "<title/>", () => "<style/>", () => "</svg>", () => "<![CDATA[<a href='/%'> << ", () => "]]>", () => "\r\n", () => "<", () => '"'])();
 
   let stopped = 0;
   for (let page = 0; page < 20_000; page++) {
@@ -115,5 +125,5 @@ it("lets the crawler through every page, and changes nothing a browser shows", (
     if (stops(repaired)) expect([html, repaired]).toBe("a page the crawler gets through");
     if (repaired !== html) expect([html, shown(repaired)]).toEqual([html, shown(html)]);
   }
-  expect(stopped).toBeGreaterThan(3_000);
+  expect(stopped).toBeGreaterThan(2_000);
 });
