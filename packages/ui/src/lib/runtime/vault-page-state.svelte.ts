@@ -99,15 +99,18 @@ export class VaultPageState {
 			pathname: this.vaultPathname,
 			slug: normalizeSlug(this.vaultPathname)
 		});
-		if (!this.canonicalEntry || match?.route.id === 'note') return match;
+		// A note wins over a page the theme has at its address. A hidden one isn't in the index, so its artifact tells.
+		const key = match?.route.component ? match.artifactKey : undefined;
+		const slug = this.canonicalEntry?.slug ?? (key && this.artifacts.hasNoteArtifact(key) ? artifactKeyToSlug(key) : undefined);
+		if (!slug || match?.route.id === 'note') return match;
 		const noteRoute = this.theme.routes.find((route) => route.id === 'note');
 		return noteRoute
 			? {
 					route: noteRoute,
 					pathname: this.vaultPathname,
-					params: { slug: this.canonicalEntry.slug },
+					params: { slug },
 					layoutSlot: noteRoute.layoutSlot,
-					artifactKey: `pages/${this.canonicalEntry.slug}.svelte`
+					artifactKey: `pages/${slug}.svelte`
 				}
 			: match;
 	});

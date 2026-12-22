@@ -402,15 +402,18 @@ export const indexContent = definePlugin(() => ({
       const home = routeHref("index", mountPath);
       const isManualRoute = (href: string) =>
         reservedPaths.has(href.slice(mountPath.length).replace(/^\/+|\/+$/g, ""));
+      // A hidden note's page wins at its address too, and naming the address as a listing would point readers at it.
+      const hiddenHrefs = new Set(ctx.files.filter((file) => file.protection?.hidden).map((file) => routeHref(file.slug, mountPath)));
+      const isTaken = (href: string) => isManualRoute(href) || hiddenHrefs.has(href);
       const themeRoutes = staticThemeRoutes(ctx.meta.get("svartz:theme") as SvartzTheme | undefined, mountPath)
-        .filter((href) => !isManualRoute(href));
+        .filter((href) => !isTaken(href));
       const naturalFolderRoutes = folders
         .map((folder) => routeHref(folder.slug, mountPath))
-        .filter((href) => !isManualRoute(href));
-      const tagRoutes = [tagsRoot, ...tags.map((entry) => entry.href)].filter((href) => !isManualRoute(href));
+        .filter((href) => !isTaken(href));
+      const tagRoutes = [tagsRoot, ...tags.map((entry) => entry.href)].filter((href) => !isTaken(href));
       const folderRoutes = [foldersRoot, ...folders.map((entry) => entry.href), ...naturalFolderRoutes]
-        .filter((href) => !isManualRoute(href));
-      const feedRoutes = entries.length > 0 && !isManualRoute(feedRoot) ? [feedRoot] : [];
+        .filter((href) => !isTaken(href));
+      const feedRoutes = entries.length > 0 && !isTaken(feedRoot) ? [feedRoot] : [];
       const listingPaths = [home, ...tagRoutes, ...folderRoutes, ...feedRoutes, ...themeRoutes]
         .map((href) => href.slice(mountPath.length).replace(/^\/+|\/+$/g, ""));
       const redirects = allocateRedirects(
