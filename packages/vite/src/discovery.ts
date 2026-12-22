@@ -1,4 +1,4 @@
-import type { Index, ResolvedSiteConfig } from "@svartz/core";
+import { pageAccess, type Index, type ResolvedSiteConfig } from "@svartz/core";
 
 /** Published vault data used by an opt-in host feed or sitemap. */
 export interface HostDiscoveryVault {
@@ -51,7 +51,7 @@ export function renderHostRss(
   }
   const selected = selectVaults(vaults, selectedIds);
   const entries = selected.flatMap((vault) => vault.artifacts.index.entries
-    .filter((entry) => !entry.locked && !entry.properties.encrypted && !entry.properties.hidden && !entry.path.toLowerCase().endsWith(".svx"))
+    .filter((entry) => !entry.locked && !pageAccess(entry.properties).unlisted && !entry.path.toLowerCase().endsWith(".svx"))
     .map((entry) => ({ entry, url: noteUrl(vault, entry.href) })));
   const date = (item: typeof entries[number]): Date | undefined => options.sort === "modified"
     ? item.entry.modifiedAt : item.entry.publishedAt ?? item.entry.createdAt;
@@ -90,15 +90,17 @@ export function renderHostSitemap(
   const pages = new Map<string, Date | undefined>();
   for (const vault of selected) {
     const { index } = vault.artifacts;
+    // A folder's or the vault's home address serves the note that has it, so an unlisted one keeps it out.
+    const unlisted = new Set<string>();
     for (const entry of index.entries) {
-      if (!entry.properties.encrypted && !entry.properties.hidden) pages.set(noteUrl(vault, entry.href), entry.modifiedAt);
+      if (pageAccess(entry.properties).unlisted) unlisted.add(entry.href);
+      else pages.set(noteUrl(vault, entry.href), entry.modifiedAt);
     }
     const home = `${index.routes.mountPath}/`;
-    const homeUrl = noteUrl(vault, home);
-    if (index.routes.all.includes(home) && !pages.has(homeUrl)) pages.set(homeUrl, undefined);
-    for (const href of [...index.routes.tags, ...index.routes.folders, ...index.routes.feed, ...(index.routes.theme ?? [])]) {
+    const listings = index.routes.all.includes(home) ? [home] : [];
+    for (const href of [...listings, ...index.routes.tags, ...index.routes.folders, ...index.routes.feed, ...(index.routes.theme ?? [])]) {
       const url = noteUrl(vault, href);
-      if (!pages.has(url)) pages.set(url, undefined);
+      if (!pages.has(url) && !unlisted.has(href)) pages.set(url, undefined);
     }
   }
   const urls = [...pages].sort(([left], [right]) => left.localeCompare(right)).map(([url, modified]) =>

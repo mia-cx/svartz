@@ -17,6 +17,7 @@
  * `extends: artwork` in another definition starts from these fields: it can add some, redefine what it names, and leave
  * one out with `started: false`.
  */
+import { isAccessKey, pageAccess } from '@svartz/core';
 import { SECTION_NOTICES } from '../notices/notices.js';
 import {
 	builtInKinds,
@@ -107,6 +108,9 @@ const RESERVED = new Set([
 	'imported-from',
 	SECTION_NOTICES
 ]);
+
+/** Whether `name` is page metadata. Who may see a page is read from any spelling, so `Hidden` is `hidden` here too. */
+const isMetadata = (name: string, metadata: ReadonlySet<string>) => metadata.has(name) || isAccessKey(name);
 
 /** Frontmatter that Svartz reads, but that a page type may also define: a page sets it without its type having it. */
 const SHARED = new Set(['image', 'cover', 'socialImage', 'source']);
@@ -218,7 +222,7 @@ export function readPageTypes(
 	const problems: Problem[] = [];
 	const definitions = new Map<string, PageSource>();
 	const inFolder = pages
-		.filter(({ path, properties }) => path.startsWith(`${folder}/`) && string(properties.defines) && properties.password_group === undefined)
+		.filter(({ path, properties }) => path.startsWith(`${folder}/`) && string(properties.defines) && !pageAccess(properties).protected)
 		.sort((left, right) => (left.path < right.path ? -1 : 1));
 	for (const page of inFolder) {
 		const name = string(page.properties.defines)!;
@@ -239,10 +243,10 @@ export function readPageTypes(
 			problems.push({ path, message: '`fields` must map each field name to its kind, such as { status: { kind: text } }' });
 		}
 		const own = Object.entries(isRecord(properties.fields) ? properties.fields : {});
-		for (const [field] of own.filter(([field]) => metadata.has(field))) {
+		for (const [field] of own.filter(([field]) => isMetadata(field, metadata))) {
 			problems.push({ path, field, message: 'is page metadata, so a page type cannot use the name' });
 		}
-		const usable = Object.fromEntries(own.filter(([field]) => !metadata.has(field)));
+		const usable = Object.fromEntries(own.filter(([field]) => !isMetadata(field, metadata)));
 		const fields = readDefinitions(usable, parent?.fields ?? [], kinds, (field, message) => problems.push({ path, field, message }));
 		const navboxes = [...(parent?.navboxes ?? []), ...(Array.isArray(properties.navboxes) ? properties.navboxes : [])];
 		const type: PageType = { name, label: string(properties.label) ?? string(properties.title) ?? labelFrom(name), path, parent, fields, navboxes, metadata };
@@ -313,7 +317,7 @@ const unknownValues = (fields: readonly FieldDefinition[], properties: Propertie
 export const readFields = (type: PageType, properties: Properties): FieldValue[] => [
 	...definedValues(type.fields, properties),
 	...unknownValues(type.fields, properties, `isn't a field of the page type "${type.name}"`).filter(
-		({ name }) => !type.metadata.has(name) && !SHARED.has(name)
+		({ name }) => !isMetadata(name, type.metadata) && !SHARED.has(name)
 	)
 ];
 

@@ -2,7 +2,7 @@
 import { randomBytes } from "node:crypto";
 import { minimatch } from "minimatch";
 import { extname } from "node:path";
-import { definePlugin, type ProcessedFile, type ResolvedConfig } from "@svartz/core";
+import { definePlugin, describeValue, isAccessKey, pageAccess, type ProcessedFile, type ResolvedConfig } from "@svartz/core";
 import { referencedAssets } from "./internal/asset-references";
 import { publicationOverride } from "./internal/datetime";
 import { shouldIgnore } from "./internal/ignore";
@@ -30,9 +30,37 @@ export function publishesNote(
 ): boolean {
   if (path.replaceAll("\\", "/").split("/").some(shouldIgnore)) return false;
   let published = (config.publicationMode !== "inclusion" || matches(path, config.include)) && !matches(path, config.exclude);
-  if (frontmatter?.draft === true) published = false;
-  if (publicationOverride(frontmatter, config.frontmatter.publishedField) !== undefined) published = true;
-  return published && frontmatter?.private !== true;
+  const access = pageAccess(frontmatter, config.frontmatter.publishedField);
+  const { date, unclear } = publicationOverride(frontmatter, config.frontmatter);
+  if (access.draft) published = false;
+  if (date) published = true;
+  // A `publish` nobody can read keeps the page out, also where the vault takes its dates from it.
+  return published && !access.private && !(unclear && isAccessKey(unclear.field));
+}
+
+/** Characters of a value a warning quotes: enough to find it. */
+const LONGEST_SHOWN = 40;
+const CONSEQUENCES = {
+  private: "the page isn't published",
+  draft: "the page isn't published",
+  publish: "the page isn't published",
+  hidden: "feeds and sitemaps leave the page out",
+  encrypted: "feeds and sitemaps leave the page out",
+  hide_locked: "public lists leave the page out",
+} as const;
+
+/** Names each property of `file` that says who may see it in a way nobody can be sure of, and what comes of it. */
+function warnAboutAccess(config: ResolvedConfig, { path, frontmatter }: ProcessedFile, published: boolean): void {
+  const warn = (name: string, value: unknown, problem: string) => {
+    const shown = describeValue(value);
+    console.warn(`[svartz:publication] ${path}: \`${name}\` is ${shown.length > LONGEST_SHOWN ? `${shown.slice(0, LONGEST_SHOWN)}…` : shown}, ${problem}`);
+  };
+  for (const { key, name, value } of pageAccess(frontmatter, config.frontmatter.publishedField).unclear) {
+    // A publication date publishes a draft, whatever the draft says.
+    if (key !== "draft" || !published) warn(name, value, `which is neither true nor false, so ${CONSEQUENCES[key]}`);
+  }
+  const { unclear } = publicationOverride(frontmatter, config.frontmatter);
+  if (unclear && !published) warn(unclear.field, unclear.value, "which is neither true nor a date, so it doesn't publish the page");
 }
 
 /**
@@ -48,7 +76,12 @@ export const filterUnpublished = definePlugin(() => ({
 
   filterUnpublished: {
     run(ctx) {
-      const publishedNotes = ctx.files.filter((file) => isNote(file) && publishesNote(ctx.config, file.path, file.frontmatter));
+      const publishedNotes = ctx.files.filter((file) => {
+        if (!isNote(file)) return false;
+        const published = publishesNote(ctx.config, file.path, file.frontmatter);
+        warnAboutAccess(ctx.config, file, published);
+        return published;
+      });
 
       let protectedCount = 0;
       for (const file of publishedNotes) {
