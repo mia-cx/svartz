@@ -92,5 +92,16 @@ export function spansWithin(spans: readonly Span[], { start, end }: Span): Span[
 /** Whether `offset` is in one of the `spans`, which follow each other. */
 export const isInSpans = (offset: number, spans: readonly Span[]): boolean => spansWithin(spans, { start: offset, end: offset + 1 }).length > 0;
 
-/** An opening tag of one of the `names`, such as `a|img`. One that isn't closed ends where the next one opens. */
-export const tagPattern = (names: string): RegExp => new RegExp(`<(?:${names})\\b(?:(?!<(?:${names})\\b)[^>])*>`, "gi");
+/** Each opening tag of one of the `names`, such as `a|img`, up to the first `>`. Its attributes may show other tags. */
+export function tagSpans(markup: string, names: string): Span[] {
+  const spans: Span[] = [];
+  let after = 0;
+  for (const { 0: tag, index } of markup.matchAll(new RegExp(`<(?:${names})\\b`, "gi"))) {
+    if (index < after) continue;
+    const end = markup.indexOf(">", index + tag.length);
+    if (end < 0) break;
+    after = end + 1;
+    spans.push({ start: index, end: after });
+  }
+  return spans;
+}

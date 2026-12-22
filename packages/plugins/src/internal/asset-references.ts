@@ -4,9 +4,9 @@ import { unified } from "unified";
 import { visit } from "unist-util-visit";
 import { attachmentResolver, splitEmbedInner } from "./attachments";
 import { extractRawLinks, findEmbeds } from "./link-spans";
-import { isInSpans, replaceSpans, tagPattern } from "./spans";
+import { isInSpans, replaceSpans, tagSpans } from "./spans";
 
-const HTML_TAG = tagPattern("a|audio|iframe|img|link|source|video");
+const ASSET_TAGS = "a|audio|iframe|img|link|source|video";
 const HTML_ASSET = /\b(?:href|src|poster|srcset)\s*=\s*(["'])(.*?)\1/gi;
 const ROAM_MEDIA = /\{\{\[\[(?:audio|video|pdf)\]\]:\s*(?!\s)((?:(?!\{\{)[^}\r\n])+)\}\}/gi;
 const markdown = unified().use(remarkParse);
@@ -101,11 +101,11 @@ export function referenceDefinitionSpans(source: string): { start: number; end: 
 /** URL attributes on media and link tags in one HTML node, offset from the node's start; `srcset` yields each candidate. */
 export function htmlAssetSpans(html: string): { start: number; end: number; target: string }[] {
   const spans: { start: number; end: number; target: string }[] = [];
-  for (const tag of html.matchAll(HTML_TAG)) {
-    for (const match of tag[0].matchAll(HTML_ASSET)) {
+  for (const tag of tagSpans(html, ASSET_TAGS)) {
+    for (const match of html.slice(tag.start, tag.end).matchAll(HTML_ASSET)) {
       const value = match[2]!;
       // The match ends with the value and its closing quote.
-      const valueStart = tag.index! + match.index! + match[0].length - value.length - 1;
+      const valueStart = tag.start + match.index! + match[0].length - value.length - 1;
       if (!/^srcset/i.test(match[0])) {
         spans.push({ start: valueStart, end: valueStart + value.length, target: value });
         continue;

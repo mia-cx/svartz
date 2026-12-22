@@ -119,14 +119,13 @@ export const extractFrontmatter = (
 const WIKILINK_WORDS = /!?\[\[((?:(?!\[\[)[^\]|])*)(?:\|((?:(?!\[\[)[^\]])*))?\]\]/g;
 
 export const stripMarkdownToText = (markdown: string): string =>
-  replaceSpans(markdown, markedSpans(markdown, ["<!--", "-->"]), () => " ")
-    // One that nothing closes hides the rest of the page.
-    .replace(/^ {0,3}<!--[\s\S]*/m, " ")
-    .replace(/%%[\s\S]*?%%/g, " ")
+  // Whichever opens first holds the others, as a code example may show a comment.
+  replaceSpans(markdown, markedSpans(markdown, ["```", "```"], ["<!--", "-->"], ["%%", "%%"]), () => " ")
     .replace(/<[^<>]+>/g, " ")
     .replace(/^#{1,6}\s+.*$/gm, "")
-    .replace(/```[\s\S]*?```/g, "")
     .replace(/`[^`]+`/g, "")
+    // Outside code, a comment that nothing closes hides the rest of the page.
+    .replace(/^ {0,3}<!--[\s\S]*/m, " ")
     .replace(/(?<!\\)\[\^[^[\]\s]+\]:?/g, "")
     .replace(/!\[[^[\]]*\]\((?:(?!\]\()[^)])*\)/g, " ")
     .replace(/!?\[([^[\]]*)\]\((?:(?!\]\()[^)])*\)/g, "$1")

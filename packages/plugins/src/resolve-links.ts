@@ -15,10 +15,10 @@ import { isNote, targetFinder } from "./internal/embeds";
 import { findLinkSpans, isOwnSection, replaceHtmlNoteLinks } from "./internal/link-spans";
 import { resolveLink, buildSlugMap } from "./internal/resolve";
 import { alternateNames, routeHref } from "./internal/routes";
-import { replaceSpans, tagPattern } from "./internal/spans";
+import { replaceSpans, tagSpans } from "./internal/spans";
 
 const MARKDOWN_ASSET = /(\[[^[\]]*\]\()((?:(?!\]\()[^\s)])+)(\))/g;
-const HTML_TAG = tagPattern("a|audio|iframe|img|source|video");
+const ASSET_TAGS = "a|audio|iframe|img|source|video";
 const HTML_ASSET = /(\b(?:href|src)\s*=\s*["'])([^"']+)["']/gi;
 
 function slugToRouteDirectory(slug: string): string {
@@ -113,7 +113,7 @@ export const resolveLinks = definePlugin(() => ({
               : raw;
           },
         );
-        rewrittenContent = rewrittenContent.replace(HTML_TAG, (tag) => {
+        rewrittenContent = replaceSpans(rewrittenContent, tagSpans(rewrittenContent, ASSET_TAGS), (tag) => {
           const attribute = [...tag.matchAll(HTML_ASSET)].at(-1);
           const target = attribute?.[2];
           const assetPath = target && find.asset(file, target);

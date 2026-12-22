@@ -297,6 +297,10 @@ it("keeps the words after a loose < in the search text, and none of a comment", 
   expect(stripMarkdownToText("Wide < 800 px <b>or</b> more. <!-- a --> b\n\n<!-- never closed <i>c</i> d")).toBe("Wide < 800 px or more. b");
 });
 
+it("keeps the words after a comment that only an example opens", () => {
+  expect(stripMarkdownToText("Before.\n\n```html\n<!--\n```\n\nTide tables. <!-- a --> Later.")).toBe("Before. Tide tables. Later.");
+});
+
 it("leaves footnote marks out of the search text, and keeps the footnotes", () => {
   expect(stripMarkdownToText("It opened[^1] in May.[^embed-1:a]\n\n[^1]: A leaflet.\n[^embed-1:a]: Another.")).toBe("It opened in May. A leaflet. Another.");
 });
