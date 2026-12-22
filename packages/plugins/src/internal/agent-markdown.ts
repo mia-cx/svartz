@@ -12,6 +12,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { visit } from "unist-util-visit";
 import { hiddenCommentSpans, htmlAssetSpans, maskHiddenComments, referenceDefinitionSpans } from "./asset-references";
+import { replaceMediaReferences } from "../media";
 import remarkGfm from "./gfm";
 import { findLinkSpans } from "./parse";
 import { IMAGE_EXTENSIONS, splitEmbedInner } from "./attachments";
@@ -28,6 +29,8 @@ export interface AgentMarkdownLinks {
   note(target: { target: string; section?: string; type: "wikilink" | "markdown" }): string | undefined;
   /** URL for a public vault attachment named from this note. */
   asset(target: string): string | undefined;
+  /** URL for a file `@svartz/plugin-media` stores. */
+  media(name: string): string;
 }
 
 interface Replacement {
@@ -151,7 +154,7 @@ export function portableMarkdown(file: ProcessedFile, source: string, links: Age
     body = body.slice(0, start) + text + body.slice(end);
     limit = start;
   }
-  return tidyOutsideCode(body);
+  return replaceMediaReferences(tidyOutsideCode(body), links.media);
 }
 
 /**

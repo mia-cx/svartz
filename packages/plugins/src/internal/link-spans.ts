@@ -8,6 +8,7 @@ import { toString } from "mdast-util-to-string";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { SKIP, visit } from "unist-util-visit";
+import { mediaReference, parseMediaReference } from "../media";
 import { splitAlias } from "./attachments";
 import remarkGfm from "./gfm";
 
@@ -26,6 +27,16 @@ export function replaceEmbeds(markdown: string, render: (raw: string, inner: str
   return markdown.replace(/!\[\[([^\]]+)\]\]/g, (raw, inner: string, offset: number) =>
     code.some(({ start, end }) => offset < end && offset + raw.length > start) ? raw : render(raw, inner),
   );
+}
+
+/** Each `![[media:…|label]]` outside code as the Markdown image `![label](media:…)`, which the media step then renders. */
+export function mediaEmbeds(markdown: string): string {
+  if (!markdown.includes("![[media:")) return markdown;
+  return replaceEmbeds(markdown, (raw, inner) => {
+    const [target, label = ""] = splitAlias(inner);
+    const media = parseMediaReference(target.trim());
+    return media ? `![${label.trim().replace(/[[\\]/g, "\\$&")}](${mediaReference(media)})` : raw;
+  });
 }
 
 function isEscaped(source: string, offset: number): boolean {

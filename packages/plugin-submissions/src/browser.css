@@ -452,6 +452,17 @@
 	color: var(--sv-muted);
 }
 
+.svartz-submissions .cm-lp-media:is(img, video) {
+	max-inline-size: 100%;
+	block-size: auto;
+	border-radius: var(--sv-radius-m);
+	vertical-align: bottom;
+}
+
+.svartz-submissions a.cm-lp-media {
+	color: var(--sv-accent);
+}
+
 .svartz-submissions .cm-lp-task {
 	margin: 0 0.3em 0 0;
 	vertical-align: -0.1em;

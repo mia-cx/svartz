@@ -191,3 +191,21 @@ describe("renderPreview of a new folder note", () => {
     expect(html).toContain('href="/docs/wiki/guides/setup/"');
   });
 });
+
+describe("uploads", () => {
+  const [image, video, pdf] = ["a", "b", "c"].map((digit) => digit.repeat(64));
+
+  it("show as on the site: an image in its own space, a video in a player, a PDF as a download", async () => {
+    const html = await render(`![A mural](media:${image}.png#640x480)\n\n![[media:${video}.mp4|The making of]]\n\n![Report](media:${pdf}.pdf)`);
+
+    expect(html).toContain(`<img src="/docs/wiki/_svartz/media/${image}.png/" alt="A mural" width="640" height="480">`);
+    expect(html).toContain(`<video src="/docs/wiki/_svartz/media/${video}.mp4/" controls playsinline preload="metadata" aria-label="The making of"></video>`);
+    expect(html).toContain(`<a href="/docs/wiki/_svartz/media/${pdf}.pdf/" download>Report</a>`);
+  });
+
+  it("keep the size an author gave an image", async () => {
+    const html = await render(`<img src="media:${image}.png#640x480" width="300">`);
+
+    expect(html).toContain(`<img src="/docs/wiki/_svartz/media/${image}.png/" width="300">`);
+  });
+});

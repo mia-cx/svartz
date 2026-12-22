@@ -78,6 +78,14 @@ it("fails on a missing image, except in a field a plugin checks on that note, wh
   expect(ctx.index?.entries.find((entry) => entry.slug === "custom")?.socialImage).toBe("/blog/__svartz/social/custom.png");
 });
 
+it("takes an uploaded image as a note's social image", async () => {
+  const ctx = await context();
+  const name = `${"a".repeat(64)}.png`;
+  ctx.index = { ...ctx.index!, entries: ctx.index!.entries.map((entry) => ({ ...entry, properties: { image: `media:${name}#640x480` } })) };
+  await emitImages().emitArtifacts!.run(ctx);
+  expect(ctx.index?.entries[0]?.socialImage).toBe(`/blog/_svartz/media/${name}/`);
+});
+
 it("uses the site fallback for redacted locked entries", async () => {
   const ctx = await context({ image: "/fallback.png" });
   ctx.index = { ...ctx.index!, entries: ctx.index!.entries.map((entry) => entry.slug === "locked"

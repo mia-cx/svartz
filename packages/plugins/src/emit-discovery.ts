@@ -7,6 +7,7 @@ import { createAssetResolver } from "./internal/asset-references";
 import { renderMarkdown } from "./internal/render-markdown";
 import { buildSlugMap, resolveLink } from "./internal/resolve";
 import { alternateNames, markdownHref } from "./internal/routes";
+import { mediaUrl } from "./media";
 
 const NOTE_EXTENSIONS = new Set([".md", ".mdx", ".svx"]);
 
@@ -160,6 +161,7 @@ function emitLlms(ctx: PluginContext, base: string | undefined): void {
         const path = resolveAsset(file, target);
         return path && url(`${mountPath}/${path.split("/").map(encodeURIComponent).join("/")}`);
       },
+      media: (name) => url(mediaUrl(mountPath, name)),
     });
   };
 
