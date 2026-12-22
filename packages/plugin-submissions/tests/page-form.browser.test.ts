@@ -298,6 +298,13 @@ describe("closing the panel", () => {
     expect(drafts()).toEqual([]);
     expect(kept).toContain("[[Newcomer]]");
   });
+
+  it("keeps that text when the tab closes or reloads too", async () => {
+    await edit(ARTWORK);
+    await input("Artists").fill("Newcomer");
+    window.dispatchEvent(new PageTransitionEvent("pagehide"));
+    expect(drafts().join()).toContain("[[Newcomer]]");
+  });
 });
 
 describe("a page field", () => {

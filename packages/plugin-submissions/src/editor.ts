@@ -655,6 +655,12 @@ export function openEditor({ target, endpoint, base, mountContent, forms, upload
     return field;
   }
 
+  /** Save, with what is still in the field the reader is in. */
+  function keepAll() {
+    leaveField();
+    save();
+  }
+
   /**
    * Close the panel. Navigation keeps what the reader wrote; a dismissal has already decided its fate, so the page's
    * cleanup closing it again does nothing.
@@ -669,7 +675,7 @@ export function openEditor({ target, endpoint, base, mountContent, forms, upload
     clearTimeout(destinationTimer);
     clearTimeout(followTimer);
     followed = undefined;
-    window.removeEventListener("pagehide", save);
+    window.removeEventListener("pagehide", keepAll);
     phone.removeEventListener("change", arrange);
     void preview?.then((shown) => shown?.destroy());
     view?.destroy();
@@ -774,7 +780,7 @@ export function openEditor({ target, endpoint, base, mountContent, forms, upload
   });
   note.addEventListener("input", saveSoon);
   // A closed tab or a crash loses at most the last pause's worth of typing.
-  window.addEventListener("pagehide", save);
+  window.addEventListener("pagehide", keepAll);
 
   /**
    * The submission's route, its key in {@link unconfirmed}, and its fields, without its id or Turnstile token. An edit
