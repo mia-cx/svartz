@@ -5,6 +5,7 @@
  * draft for this page. On a submission, it also keeps an unsent reply while its form posts.
  */
 import type { BrowserScriptContext } from "@svartz/core";
+import type { MediaUploads, Uploads } from "@svartz/plugin-media/browser";
 import type { BrowserOptions } from "./api";
 import { readDraft } from "./draft";
 import type { EditorForms, EditorTarget } from "./editor";
@@ -42,6 +43,16 @@ async function loadForms(pageForms: BrowserScriptContext["pageForms"]): Promise<
   }
 }
 
+/** What the reader may upload to the site, when it has a media plugin that lets them. The editor opens without it too. */
+async function loadUploads({ provided }: BrowserScriptContext): Promise<Uploads | undefined> {
+  try {
+    return await (await provided?.<MediaUploads>("media"))?.uploads();
+  } catch (cause) {
+    console.error("[submissions] couldn't ask what may be uploaded", cause);
+    return undefined;
+  }
+}
+
 export function mount(pathname: string, options: BrowserOptions, context: BrowserScriptContext = { base: "" }) {
   const endpoint = `${context.base}${options.endpoint}`;
   const buttons: HTMLButtonElement[] = [];
@@ -63,6 +74,8 @@ export function mount(pathname: string, options: BrowserOptions, context: Browse
       // The open panel covers its button, so only the wait for the editor can take a second press.
       if (loading) return;
       loading = true;
+      // The editor doesn't wait for this answer, which can take a while on a slow connection.
+      const uploads = loadUploads(context);
       const [{ openEditor }, forms] = await Promise.all([import("./editor"), loadForms(context.pageForms)]).finally(() => (loading = false));
       // The page may have gone while the editor loaded; its panel would outlive the cleanup below.
       if (unmounted) return;
@@ -72,6 +85,7 @@ export function mount(pathname: string, options: BrowserOptions, context: Browse
         base: context.base,
         mountContent: context.mountContent,
         forms,
+        uploads,
         pathname,
         opener: button,
         turnstileSiteKey: followUp ? undefined : options.turnstileSiteKey,

@@ -16,6 +16,7 @@ import { REMOVE_ICON } from "./icons";
 import { frontmatterEnd } from "./live-preview";
 import { showType, writeType } from "./page-form";
 import { siteForms } from "./site-forms";
+import { siteUploads } from "./uploads";
 
 /** A top-level frontmatter key: plain, or quoted. */
 const KEY = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s#:'"-][^:]*?|-[^\s:][^:]*?)[ \t]*:(?=[ \t]|$)/;
@@ -189,6 +190,7 @@ class Properties {
     const before = frontmatterEnd(update.startState.doc);
     const changed = update.docChanged && (before ? update.changes.touchesRange(0, before) : frontmatterEnd(update.state.doc) > 0);
     if (changed && !update.transactions.some((tr) => tr.annotation(fromPanel))) this.#render();
+    if (!update.startState.facet(siteUploads) && update.state.facet(siteUploads)) this.#form?.offerUploads();
     if (editable !== this.#editable) this.#lock(editable);
   }
 

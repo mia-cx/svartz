@@ -18,6 +18,26 @@ const MEGABYTE = 1024 * 1024;
 /** `start` followed by zeros up to `bytes`: a file of a known type and any size. */
 const padded = (start: Uint8Array, bytes: number) => Buffer.concat([start, Buffer.alloc(bytes - start.byteLength)]);
 
+describe("what an account may upload", () => {
+  const limits = async (cookie?: string) => {
+    const answer = await site.fetch(`${MEDIA}/`, { headers: cookie ? { cookie } : {} });
+    expect([answer.status, answer.headers.get("cache-control")]).toEqual([200, "no-store"]);
+    return (await answer.json() as { limits: unknown }).limits;
+  };
+
+  it("is what its roles allow, and nothing for a guest", async () => {
+    expect(await limits(ada)).toEqual({ image: 10 });
+    expect(await limits(editor)).toEqual({ image: 10, video: 50, file: 20 });
+    expect(await limits()).toEqual({});
+  });
+
+  it("is nothing once an account may no longer upload here", async () => {
+    const banned = await site.signIn("eve");
+    await site.grant("eve", "media:uploads:write", "deny");
+    expect(await limits(banned)).toEqual({});
+  });
+});
+
 describe("uploading", () => {
   it("stores an image under its own hash and answers the reference pages use, with its size", async () => {
     const bytes = await png(40, 30);
@@ -82,6 +102,7 @@ describe("uploading", () => {
   it.each([
     ["an image over the limit", async () => padded(await png(), 10 * MEGABYTE + 1), 413, "Your account can upload images of up to 10 MB."],
     ["a video, which only editors may send", () => fixture("clip.mp4"), 403, "Your account can't upload videos."],
+    ["a WebM video, which nobody may send unless the site says so", () => fixture("clip.webm"), 403, "Your account can't upload WebM videos."],
     ["a PDF, which only editors may send", async () => Buffer.from("%PDF-1.7\n"), 403, "Your account can't upload PDFs."],
   ])("refuses %s, and stores nothing", async (_case, make, status, message) => {
     const before = await site.stored();
@@ -108,7 +129,7 @@ describe("uploading", () => {
   it("refuses bytes that aren't the file their address names, small or streamed", async () => {
     const before = await site.stored();
     const small = await site.upload(await png(), editor, { hash: "a".repeat(64) });
-    const streamed = await site.upload(padded(await fixture("clip.webm"), MEGABYTE), editor, { hash: "b".repeat(64) });
+    const streamed = await site.upload(padded(await fixture("clip.mp4"), MEGABYTE), editor, { hash: "b".repeat(64) });
 
     expect([small.status, streamed.status]).toEqual([400, 400]);
     expect(await site.stored()).toEqual(before);

@@ -14,6 +14,9 @@ export interface Identified {
 
 type Size = NonNullable<Identified["size"]>;
 
+/** The most boxes or chunks read in one container. A real file has a few dozen; one made of nothing else has tens of thousands. */
+const MAX_BOXES = 1000;
+
 /** The longest side of an image, which is as far as browsers decode; a larger one is a decompression bomb. */
 const MAX_SIDE = 16_384;
 
@@ -23,10 +26,10 @@ const MP4_BRANDS = /^(?:isom|iso[2-9]|mp4[12]|avc1|M4V |MSNV|dash)$/;
 const ascii = (view: DataView, at: number, length: number): string =>
   String.fromCharCode(...Array.from({ length }, (_, index) => view.getUint8(at + index)));
 
-/**
- * A JPEG's size, from its frame header. A photo taken sideways says so in its EXIF orientation, 5 to 8, and browsers
- * turn it, which swaps the two.
- */
+/** `size` as a browser shows it: a photo taken sideways says so in its EXIF orientation, 5 to 8, which swaps the two. */
+const turned = ({ width, height }: Size, orientation = 1): Size => (orientation >= 5 ? { width: height, height: width } : { width, height });
+
+/** A JPEG's size, from its frame header, turned as its EXIF says. */
 function jpegSize(view: DataView): Size | undefined {
   // The first EXIF block decides. Reading every one would let a file made of thousands keep the Worker busy.
   let orientation: number | undefined;
@@ -41,8 +44,7 @@ function jpegSize(view: DataView): Size | undefined {
     if (length < 2) return undefined;
     // The frame headers, SOF0 to SOF15, without the three markers in that range that are tables.
     if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
-      const [height, width] = [view.getUint16(at + 5), view.getUint16(at + 7)];
-      return orientation !== undefined && orientation >= 5 ? { width: height, height: width } : { width, height };
+      return turned({ width: view.getUint16(at + 7), height: view.getUint16(at + 5) }, orientation);
     }
     if (marker === 0xe1 && ascii(view, at + 4, 6) === "Exif\0\0") orientation ??= exifOrientation(view, at + 10);
     at += 2 + length;
@@ -64,6 +66,27 @@ function exifOrientation(view: DataView, tiff: number): number {
   return 1;
 }
 
+/** A PNG's size, turned as its EXIF says when that comes before the picture's data, where browsers look for it. */
+function pngSize(view: DataView): Size {
+  const size = { width: view.getUint32(16), height: view.getUint32(20) };
+  for (let at = 33, read = 0; at + 8 <= view.byteLength && read < MAX_BOXES; read++) {
+    const type = ascii(view, at + 4, 4);
+    if (type === "IDAT") break;
+    if (type === "eXIf") {
+      try {
+        return turned(size, exifOrientation(view, at + 8));
+      } catch (error) {
+        // EXIF that points past its end turns nothing.
+        if (!(error instanceof RangeError)) throw error;
+        return size;
+      }
+    }
+    at += 12 + view.getUint32(at);
+  }
+  return size;
+}
+
+/** A WebP's size. Browsers don't turn one, whatever its EXIF says. */
 function webpSize(view: DataView): Size | undefined {
   const uint24 = (at: number) => view.getUint16(at, true) | (view.getUint8(at + 2) << 16);
   switch (ascii(view, 12, 4)) {
@@ -76,9 +99,6 @@ function webpSize(view: DataView): Size | undefined {
     default: return undefined;
   }
 }
-
-/** The most boxes read in one container. A real AVIF has a few dozen; a file made of nothing else has tens of thousands. */
-const MAX_BOXES = 1000;
 
 /** The first {@link MAX_BOXES} ISO media boxes from `start` to `end`: each one's type and where its content runs. */
 function* boxes(view: DataView, start: number, end: number): Generator<{ type: string; from: number; to: number }> {
@@ -133,7 +153,7 @@ function image(extension: MediaExtension, measure: () => Size | undefined): Iden
 export function identify(head: Uint8Array): Identified | undefined {
   const view = new DataView(head.buffer, head.byteOffset, head.byteLength);
   const start = ascii(view, 0, Math.min(view.byteLength, 64));
-  if (start.startsWith("\x89PNG\r\n\x1a\n") && start.slice(12, 16) === "IHDR") return image("png", () => ({ width: view.getUint32(16), height: view.getUint32(20) }));
+  if (start.startsWith("\x89PNG\r\n\x1a\n") && start.slice(12, 16) === "IHDR") return image("png", () => pngSize(view));
   if (/^GIF8[79]a/.test(start)) return image("gif", () => ({ width: view.getUint16(6, true), height: view.getUint16(8, true) }));
   if (start.startsWith("\xff\xd8\xff")) return image("jpg", () => jpegSize(view));
   if (start.startsWith("RIFF") && start.slice(8, 12) === "WEBP") return image("webp", () => webpSize(view));

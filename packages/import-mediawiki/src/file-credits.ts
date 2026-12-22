@@ -51,30 +51,32 @@ function creditOf({ file, version: { at, uploader, licence } }: PlacedFile, host
   return { link, date, name, text: `- [${escape(file.name)}${link} by ${name}${date}${terms ? `, ${terms}` : ""}.` };
 }
 
+const linksTo = (line: string, { path }: ShowingNote): boolean => line.includes(`[[${path}]]`) || line.includes(`[[${path}|`);
+
 /** Adds the notes that `line` doesn't link yet, whatever else somebody made of it. */
 function withLinks(line: string, notes: readonly ShowingNote[]): string {
-  const added = notes.filter(({ path }) => !line.includes(`[[${path}]]`) && !line.includes(`[[${path}|`)).map(linkTo).sort();
+  const added = notes.filter((note) => !linksTo(line, note)).map(linkTo).sort();
   if (added.length === 0) return line;
   return / Shown in .*\]\]\.$/.test(line) ? `${line.slice(0, -1)}, ${added.join(", ")}.` : `${line} Shown in ${added.join(", ")}.`;
 }
 
 /**
- * The note with a credit for each of `placed`. `last` is what it says by now: its lines stay as they are, whoever wrote
- * them, since the wiki may not have the files any more. They only get the articles that show the file since, which
- * `shownIn` gives. One that `isCredited` had its line before: when somebody took that out, only an article that newly
+ * The note with a line for each of `credits`. `last` is what it says by now: its lines stay as they are, whoever wrote
+ * them, since the wiki may not have the files any more. They only get the articles that show the file since, its
+ * `notes`. One that `isCredited` had its line before: when somebody took that out, only an article that newly
  * shows the file brings it back.
  */
-export function writeFileCredits(wiki: Wiki, placed: readonly CreditedFile[], shownIn: (file: CreditedFile) => readonly ShowingNote[], last?: string): string {
+export function writeFileCredits(wiki: Wiki, credits: readonly { readonly file: CreditedFile; readonly notes: readonly ShowingNote[] }[], last?: string): string {
   const host = new URL(wiki.articleUrl).hostname;
-  const statesLicence = placed.some(({ version }) => version.licence);
+  const statesLicence = credits.some(({ file }) => file.version.licence);
   const lines = last?.replace(/\n+$/, "").split("\n") ?? [
     ...frontmatter({ title: FILE_NOTE, [ORIGIN_FIELD]: wikiOrigin(wiki) }).trimEnd().split("\n"), "",
     `The pictures and other files in these articles come from [${escape(wiki.name)}](${articleAddress(wiki, wiki.mainPage)}). Here is who uploaded each one there, and when. ` +
       `A file's name leads to its page on that wiki.${statesLicence ? " Its licence is named where that page states one." : ""}`,
   ];
   const added = new Map<string, string>();
-  for (const each of placed) {
-    const { link, date, name, text } = creditOf(each, host), notes = shownIn(each);
+  for (const { file: each, notes } of credits) {
+    const { link, date, name, text } = creditOf(each, host);
     const own = lines.map((line, index) => ({ line, index })).filter(({ line }) => line.includes(link));
     // The same person may have uploaded two versions on one day, and somebody may have corrected the name or the date.
     const known = own.find(({ line }) => line.includes(date) && line.includes(name)) ?? (each.isCredited ? own.find(({ line }) => line.includes(date)) ?? own[0] : undefined);

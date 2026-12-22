@@ -63,6 +63,8 @@ async function setUp(wiki: SmallWiki, mapping?: string) {
   }
   return {
     git, vault, address: running.address,
+    /** Changes the mapping file for the next import. */
+    remap: (text: string) => writeFile(outside, text),
     /** The files asked of the wiki, by name. */
     downloads: () => running.requests.filter(({ path: asked }) => asked.startsWith("/images/")).map(({ path: asked }) => asked.split("/").at(-1)!.replaceAll("_", " ")),
     note: (name: string) => readFile(path.join(vault, `${name}.md`), "utf8"),
@@ -245,7 +247,7 @@ describe("importing again", () => {
   it("goes on where the storage stopped answering, with no commit that names a file it lacks", async () => {
     const names = ["A.png", "B.png", "C.png", "D.png"];
     const { run, everything, note, git } = await setUp({
-      uploads: Object.fromEntries(names.map((name) => [name, [upload(1, name)]])), edits: names.map((name, index) => edit(1, "Paris", index + 2, figure(name))),
+      uploads: Object.fromEntries(names.map((name) => [name, [upload(1, name)]])), edits: [edit(2, "Lyon", 2, figure("A.png")), ...names.map((name, index) => edit(1, "Paris", index + 2, figure(name)))],
     });
     const has = new Map<string, Uint8Array>();
     const broken = storage({ fails: 2, has }), working = storage({ has });
@@ -256,7 +258,9 @@ describe("importing again", () => {
     await run({ files: working.site });
     expect([broken.sent, working.sent]).toEqual([["A.png", "B.png"], ["C.png", "D.png"]]);
     expect(await note("Paris")).toContain(media("D.png"));
-    // Those that came over before the interruption are credited too.
+    // Those that came over before the interruption are credited too, with the articles that show them by now.
+    expect(await note("File credits")).toMatch(/\[D\.png\].* Shown in \[\[Paris\]\]/);
+    expect(await note("File credits")).toMatch(/\[A\.png\].* Shown in \[\[Lyon\]\]/);
     for (const name of names) expect(await note("File credits")).toContain(`[${name}]`);
   });
 });
@@ -457,12 +461,14 @@ it("adds an article that shows a credited file later to its credit, as somebody 
 });
 
 describe("a picture in an infobox field", () => {
-  const definition = '<image source="logo"/><data source="motto"><label>Motto</label></data>';
+  const definition = '<image source="logo"/><data source="motto"><label>Motto</label></data><data source="site"><label>Site</label></data>';
   const template = `<p typeof="mw:Extension/infobox" data-mw='${JSON.stringify({ name: "infobox", body: { extsrc: definition } })}'></p>`;
-  const box = (name: string) => `<p typeof="mw:Extension/infobox mw:Transclusion" about="#mwt1" data-mw='${JSON.stringify({ parts: [{ template: {
-    target: { wt: "Team", href: "./Template:Team" }, params: { logo: { wt: shown(name) }, motto: { wt: "Onward" } },
+  const boxOf = (parameters: Record<string, string>) => `<p typeof="mw:Extension/infobox mw:Transclusion" about="#mwt1" data-mw='${JSON.stringify({ parts: [{ template: {
+    target: { wt: "Team", href: "./Template:Team" }, params: Object.fromEntries(Object.entries(parameters).map(([name, wt]) => [name, { wt }])),
   } }] })}'></p><aside class="portable-infobox" about="#mwt1"><h2 class="pi-title">T</h2></aside>`;
-  const mapping = "infoboxes:\n  - template: Team\n    type: team\n    fields:\n      logo: { field: avatar, kind: media }\n      motto: { field: motto, kind: text }\n";
+  const box = (name: string) => boxOf({ logo: shown(name), motto: "Onward" });
+  const pages = { "Template:Team": template };
+  const mapping = "infoboxes:\n  - template: Team\n    type: team\n    fields:\n      logo: { field: avatar, kind: media }\n      motto: { field: motto, kind: text }\n      site: { field: url, kind: url }\n";
 
   it.each([["with history", true], ["of the current text", false]])("comes over like any other, in an import %s", async (_kind, history) => {
     const uploads = { "Logo.png": [upload(1, "first")] };
@@ -480,6 +486,201 @@ describe("a picture in an infobox field", () => {
     const empty = storage();
     await run({ files: empty.site, only: ["Paris"] });
     expect(empty.sent.sort()).toEqual(["first", "second"]);
+  });
+
+  it("stays in its row when the field needs a web address, and comes over there", async () => {
+    const pdf = [upload(1, "%PDF rules", { type: "application/pdf" })];
+    const { run, note } = await setUp({ uploads: { "Rules.pdf": pdf }, pages, edits: [
+      edit(1, "Paris", 2, boxOf({ motto: "Onward", site: `<a rel="mw:MediaLink" resource="./Media:Rules.pdf" href="//small.example/images/${uploadPath("Rules.pdf")}">the rules</a>` })),
+      edit(2, "Lyon", 2, boxOf({ motto: "Onward", site: '<a rel="mw:WikiLink" href="./File:Rules.pdf">File:Rules.pdf</a>' })),
+      edit(3, "Rome", 2, boxOf({ motto: "Onward", site: '<a rel="mw:ExtLink" href="https://team.example/">https://team.example/</a>' })),
+    ] }, mapping);
+    await run({ files: storage().site });
+    for (const [name, label] of [["Paris", "the rules"], ["Lyon", "File:Rules.pdf"]] as const) {
+      expect(await note(name)).toContain(`| Site | [${label}](${media("%PDF rules", "pdf")}) |`);
+      expect(await note(name)).not.toMatch(/^url:/m);
+    }
+    expect(await note("Rome")).toContain('\nurl: "https://team.example/"\n');
+  });
+
+  it("stays in its row when it's a document, whose first page a field can't show", async () => {
+    const { run, note } = await setUp({ uploads: { "Rules.pdf": [upload(1, "%PDF rules", { type: "application/pdf" })] }, pages, edits: [edit(1, "Paris", 2, box("Rules.pdf"))] }, mapping);
+    const result = await run({ files: storage().site });
+    expect(await note("Paris")).toContain(`![Rules.pdf](${media("%PDF rules", "pdf")})`);
+    expect(await note("Paris")).not.toMatch(/^avatar:/m);
+    expect(await readFile(result!.report, "utf8")).toContain("- avatar: Rules.pdf, in [[Paris]]");
+  });
+
+  it("leaves the words of a text field as the wiki shows them, without the name of a document or player beside them", async () => {
+    const player = '<audio resource="./File:Hymn.ogg" controls=""><source src="//small.example/images/Hymn.ogg"></audio>';
+    const { run, note } = await setUp({
+      uploads: { "Rules.pdf": [upload(1, "%PDF rules", { type: "application/pdf" })], "Hymn.ogg": [upload(1, "la", { type: "application/ogg" })] }, pages,
+      edits: [edit(1, "Paris", 2, boxOf({ motto: `Read the rules ${shown("Rules.pdf")}` })), edit(2, "Lyon", 2, boxOf({ motto: `Sing along ${player}` }))],
+    }, mapping);
+    const result = await run({ files: storage().site });
+    expect(await note("Paris")).toContain('\nmotto: "Read the rules"\n');
+    expect(await note("Paris")).toContain(`![Rules.pdf](${media("%PDF rules", "pdf")})`);
+    expect(await note("Lyon")).toContain('\nmotto: "Sing along"\n');
+    // The report still says what the field lacks.
+    expect(await readFile(result!.report, "utf8")).toMatch(/- motto: Hymn\.ogg, in \[\[Lyon\]\]\n- motto: Rules\.pdf, in \[\[Paris\]\]/);
+  });
+
+  it("gets its new version though the mapping has no such field any more", async () => {
+    const uploads = { "Logo.png": [upload(1, "first")] };
+    const { run, note, remap } = await setUp({ uploads, pages, edits: [edit(1, "Paris", 2, box("Logo.png"))] }, mapping);
+    const { site } = storage();
+    await run({ files: site });
+    await remap(mapping.replace("field: avatar", "field: portrait"));
+    uploads["Logo.png"].push(upload(5, "second"));
+    await run({ files: site });
+    expect(await note("Paris")).toContain(`\navatar: "${media("second")}"\n`);
+  });
+
+  it("gets its new version in the text, and leaves a field that needs a web address as it is", async () => {
+    const uploads: Record<string, Upload[]> = { "Map.png": [] };
+    const edits: Edit[] = [];
+    const { run: start, note, address: numbers } = await setUp({
+      uploads, pages, edits, intercept: ({ path: wanted }) => (wanted === "/elsewhere/Map.png" ? { body: uploads["Map.png"]!.at(-1)!.bytes } : undefined),
+    }, mapping);
+    // Some wikis don't say where they keep their files, so nothing tells that this address is one.
+    const address = numbers.replace("127.0.0.1", "localhost"), url = `${address}/elsewhere/Map.png`;
+    const run = (options: Partial<ImportOptions>) => start({ address: `${address}/api.php`, ...options });
+    uploads["Map.png"]!.push(upload(1, "first", { url }));
+    edits.push(edit(1, "Paris", 2, `${boxOf({ site: `<a rel="mw:ExtLink" href="${url}">${url}</a>` })}${figure("Map.png")}`));
+    const { site } = storage();
+    await run({ files: site });
+    expect(await note("Paris")).toContain(`\nurl: "${url}"\n`);
+    uploads["Map.png"]!.push(upload(5, "second", { url }));
+    await run({ files: site });
+    expect(await note("Paris")).toContain(media("second"));
+    expect(await note("Paris")).toContain(`\nurl: "${url}"\n`);
+  });
+});
+
+describe("versions that came and went between two imports", () => {
+  const setUpMap = async () => {
+    const uploads = { "Map.png": [upload(1, "first")] }, edits = [edit(1, "Paris", 2, figure("Map.png"))];
+    const site = await setUp({ uploads, edits });
+    const { site: files } = storage();
+    const run = () => site.run({ files });
+    await run();
+    return { uploads, edits, run, credit: async (uploader: string) => (await site.note("File credits")).split("\n").find((line) => line.includes(` by ${uploader}, `)) };
+  };
+
+  it("are each credited, and only the last one in the article that shows it", async () => {
+    const { uploads, run, credit } = await setUpMap();
+    uploads["Map.png"].push(upload(5, "second", { user: "Linus" }), upload(6, "third", { user: "Margaret" }));
+    await run();
+    expect(await credit("Linus")).toMatch(/, 5 March 2026\.$/);
+    expect(await credit("Margaret")).toMatch(/, 6 March 2026\. Shown in \[\[Paris\]\]\.$/);
+  });
+
+  it("are credited in no article that dropped the file since", async () => {
+    const { uploads, edits, run, credit } = await setUpMap();
+    uploads["Map.png"].push(upload(5, "second", { user: "Linus" }));
+    edits.push(edit(1, "Paris", 8, "<p>No map</p>"));
+    await run();
+    expect(await credit("Linus")).toMatch(/, 5 March 2026\.$/);
+  });
+});
+
+describe("two files with the same content", () => {
+  const twins = () => ({ "Ada's.png": [upload(1, "same", { user: "Ada" })], "Grace's.png": [upload(1, "same")] });
+  const credit = (name: string, note: string) => new RegExp(`\\n- \\[${name}\\.png\\]\\S+ by \\w+, 1 March 2026\\. Shown in \\[\\[${note}\\]\\]\\.\\n`);
+
+  it.each([["with history", true], ["of the current text", false]])("are credited each in the article that shows it, in an import %s", async (_kind, history) => {
+    const { run, note } = await setUp({ uploads: twins(), edits: [edit(1, "Paris", 2, figure("Ada's.png")), edit(2, "Lyon", 2, figure("Ada's.png")), edit(2, "Lyon", 3, figure("Grace's.png"))] });
+    const site = storage();
+    await run({ files: site.site, history });
+    expect(site.sent).toEqual(["same"]);
+    expect(await note("File credits")).toMatch(credit("Ada's", "Paris"));
+    expect(await note("File credits")).toMatch(credit("Grace's", "Lyon"));
+  });
+
+  it("are credited so when the second one comes later", async () => {
+    const edits = [edit(1, "Paris", 2, figure("Ada's.png"))];
+    const { run, note } = await setUp({ uploads: twins(), edits });
+    const { site } = storage();
+    await run({ files: site });
+    edits.push(edit(2, "Lyon", 3, figure("Grace's.png")));
+    await run({ files: site });
+    expect(await note("File credits")).toMatch(credit("Ada's", "Paris"));
+    expect(await note("File credits")).toMatch(credit("Grace's", "Lyon"));
+  });
+
+  /** The articles each version is credited in, by its file's name and uploader. */
+  const credits = (note: string) => Object.fromEntries([...note.matchAll(/^- \[(.+?)\.png\]\S+ by (\w+), (.+?)\.(?: Shown in (.+)\.)?$/gm)]
+    .map(([, name, who, when, shownIn = ""]) => [`${name}, ${who}, ${when}`, shownIn.replace(/[[\]]/g, "")]));
+
+  it("are credited by the version an article shows, when it shows both and one was replaced", async () => {
+    const uploads = twins();
+    uploads["Ada's.png"].push(upload(5, "newer", { user: "Linus" }));
+    const { run, note } = await setUp({ uploads, edits: [edit(1, "Paris", 2, `${figure("Ada's.png")}${figure("Grace's.png")}`)] });
+    await run({ files: storage().site });
+    expect(credits(await note("File credits"))).toEqual({ "Ada's, Ada, 1 March 2026": "", "Ada's, Linus, 5 March 2026": "Paris", "Grace's, Grace, 1 March 2026": "Paris" });
+  });
+
+  it("are credited so too when the replacement and an edit come in a later import", async () => {
+    const uploads = twins(), edits = [edit(1, "Paris", 2, `${figure("Ada's.png")}${figure("Grace's.png")}`)];
+    const { run, note } = await setUp({ uploads, edits });
+    const { site } = storage();
+    await run({ files: site });
+    uploads["Ada's.png"].push(upload(5, "newer", { user: "Linus" }));
+    edits.push(edit(1, "Paris", 6, `<p>More</p>${figure("Ada's.png")}${figure("Grace's.png")}`));
+    await run({ files: site });
+    expect(credits(await note("File credits"))).toEqual({ "Ada's, Ada, 1 March 2026": "Paris", "Ada's, Linus, 5 March 2026": "Paris", "Grace's, Grace, 1 March 2026": "Paris" });
+  });
+
+  it.each([["in one import", false], ["in a later one", true]])("are credited to the one an article shows after it switched, %s", async (_when, later) => {
+    const edits = [edit(1, "Paris", 2, figure("Ada's.png")), edit(2, "Lyon", 2, figure("Grace's.png"))], change = edit(1, "Paris", 4, figure("Grace's.png"));
+    const { run, note, git } = await setUp({ uploads: twins(), edits: later ? edits : [...edits, change] });
+    const { site } = storage();
+    await run({ files: site });
+    if (later) {
+      edits.push(change);
+      await run({ files: site });
+    }
+    // What an earlier import credited was right for the text it brought.
+    expect(credits(await note("File credits"))).toEqual({ "Ada's, Ada, 1 March 2026": later ? "Paris" : "", "Grace's, Grace, 1 March 2026": "Lyon, Paris" });
+    const head = await git("rev-parse", "HEAD");
+    await run({ files: site });
+    expect(await git("rev-parse", "HEAD")).toBe(head);
+  });
+
+  it.each([["and nothing else changed", true], ["though the other one went", false]])("stay without a link that somebody took out, while the article still shows the file, %s", async (_what, keepsBoth) => {
+    const edits = [edit(1, "Paris", 2, `${figure("Ada's.png")}${figure("Grace's.png")}`), edit(2, "Lyon", 2, figure("Grace's.png"))];
+    const { run, note, git, vault } = await setUp({ uploads: twins(), edits });
+    const { site } = storage();
+    await run({ files: site });
+    await writeFile(path.join(vault, "File credits.md"), (await note("File credits")).replace("[[Lyon]], [[Paris]]", "[[Lyon]]"));
+    await git("commit", "-qam", "Paris only borrowed it");
+    edits.push(edit(1, "Paris", 5, `<p>More</p>${keepsBoth ? figure("Ada's.png") : ""}${figure("Grace's.png")}`));
+    await run({ files: site });
+    expect(credits(await note("File credits"))).toEqual({ "Ada's, Ada, 1 March 2026": "Paris", "Grace's, Grace, 1 March 2026": "Lyon" });
+  });
+
+  it.each([["in one import", false], ["in a later one", true]])("are credited apart when a new version of one makes them the same, %s", async (_when, later) => {
+    const uploads = { "Ada's.png": [upload(1, "ada", { user: "Ada" })], "Grace's.png": [upload(1, "grace")] };
+    const { run, note } = await setUp({ uploads, edits: [edit(1, "Paris", 2, figure("Ada's.png")), edit(2, "Lyon", 2, figure("Grace's.png"))] });
+    const { site } = storage();
+    if (later) await run({ files: site });
+    uploads["Ada's.png"].push(upload(5, "grace", { user: "Linus" }));
+    await run({ files: site });
+    expect(await note("Paris")).toContain(media("grace"));
+    expect(credits(await note("File credits"))).toEqual({ "Ada's, Ada, 1 March 2026": later ? "Paris" : "", "Ada's, Linus, 5 March 2026": "Paris", "Grace's, Grace, 1 March 2026": "Lyon" });
+  });
+
+  it("leave a note for a person to look at when one of them got a new version", async () => {
+    const uploads = twins(), edits = [edit(1, "Paris", 2, figure("Ada's.png")), edit(2, "Lyon", 2, figure("Grace's.png")), edit(3, "Rome", 2, figure("Ada's.png"))];
+    const { run, note } = await setUp({ uploads, edits });
+    const { site } = storage();
+    await run({ files: site });
+    uploads["Ada's.png"].push(upload(5, "newer", { user: "Ada" }));
+    // An article with a new edit says itself which one it shows.
+    edits.push(edit(3, "Rome", 6, `<p>More</p>${figure("Ada's.png")}`));
+    const result = await run({ files: site });
+    expect([await note("Rome"), await note("Lyon")]).toEqual([expect.stringContaining(media("newer")), expect.stringContaining(media("same"))]);
+    expect(await readFile(result!.report, "utf8")).toMatch(/## Files to compare with the wiki\n\n.+\n\n- Ada's\.png: it has a newer version, and Grace's\.png had the same content, in \[\[Lyon\]\], \[\[Paris\]\]\n/);
   });
 });
 

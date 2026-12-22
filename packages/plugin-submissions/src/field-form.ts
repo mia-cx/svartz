@@ -5,12 +5,15 @@
 import type { ChangeSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { CustomInput, FormField, FormInput } from "@svartz/core";
+import { mediaUrl, parseMediaReference } from "@svartz/plugins/media";
 import type { LinkTarget } from "./api";
-import { encode, Frontmatter, isBlank, readsTyped, toSource, valueAt, type Path } from "./frontmatter";
+import { addRecord, encode, Frontmatter, isBlank, toSource, valueAt, type Path } from "./frontmatter";
 import { REMOVE_ICON } from "./icons";
-import { entryName, mistakesOf, PAGE_LINK } from "./page-form";
+import { mediaRoot } from "./live-preview";
+import { entryName, fieldPlace, mistakesOf, PAGE_LINK } from "./page-form";
 import { linkTo, nameOf, pageCalled, pagePicker, type PagePicker } from "./page-picker";
 import { ASK, type SiteForms } from "./site-forms";
+import { droppedFiles, pastedFiles, pickFiles, siteUploads, uploadTray, type FieldPlace } from "./uploads";
 import { loadLinks } from "./wikilinks";
 
 /** One field where it is now. */
@@ -19,8 +22,11 @@ interface Slot {
   readonly path: () => Path;
   /** The keys of the fields before it, which a new key goes after. */
   readonly before: readonly string[];
-  /** Writes the first value of a record that isn't in the note yet, as `source`. Answers whether it did. */
-  readonly start?: (source: string) => boolean;
+  /**
+   * Writes the first value of a record that isn't in the note yet, and answers whether it did. `source` is the value as
+   * YAML, inside brackets or not.
+   */
+  readonly start?: (source: (flow: boolean) => string) => boolean;
 }
 
 /** What a field's row needs of its input. */
@@ -30,6 +36,8 @@ interface Control {
   readonly input?: HTMLElement;
   /** An input of the theme's own, which takes its label and its mistakes by id. */
   readonly custom?: true;
+  /** Whether a file is on its way to the field, which lacks nothing meanwhile. */
+  readonly awaits?: () => boolean;
 }
 
 function make<Tag extends keyof HTMLElementTagNameMap>(tag: Tag, properties: Partial<HTMLElementTagNameMap[Tag]> = {}, ...children: (Node | string)[]): HTMLElementTagNameMap[Tag] {
@@ -58,6 +66,10 @@ export class FieldForm {
   #customs: CustomInput[] = [];
   /** What to bring up to date once the form has written to the note. */
   #written: (() => void)[] = [];
+  /** Lets go of the files on their way to the form's fields. */
+  #uploads: (() => void)[] = [];
+  /** Lets each image field take uploads, for a form drawn before the site said that the reader may send any. */
+  #offers: (() => void)[] = [];
   #disabled = false;
 
   /** `dispatch` writes to the note as the panel's own edit. */
@@ -77,6 +89,7 @@ export class FieldForm {
     this.names = new Set(fields?.map(({ name }) => name));
     this.element.hidden = !fields?.length;
     this.element.replaceChildren(...this.#sections(fields ?? []));
+    if (values) this.view.plugin(uploadTray)?.loseUnclaimed();
   }
 
   lock(disabled: boolean) {
@@ -86,7 +99,14 @@ export class FieldForm {
 
   destroy() {
     for (const custom of this.#customs.splice(0)) custom.destroy();
+    for (const release of this.#uploads.splice(0)) release();
+    this.#offers = [];
     this.#written = [];
+  }
+
+  /** Take uploads from here on. */
+  offerUploads() {
+    for (const offer of this.#offers) offer();
   }
 
   #sections(fields: readonly FormField[]): HTMLElement[] {
@@ -121,12 +141,10 @@ export class FieldForm {
   /** Put `text` in the note as the reader types it. `typed` text is a number or a date, which needs no quotes. */
   #type(slot: Slot, text: string, typed = false) {
     if (!text.trim()) return this.#write((frontmatter) => frontmatter.blank(slot.path()));
-    if (slot.start?.(encode(text.trim(), "", { flow: this.#read()?.inFlow(slot.path()), typed }))) return;
+    if (slot.start?.((flow) => encode(text.trim(), "", { flow, typed }))) return;
     this.#write((frontmatter) => {
       const path = slot.path();
-      const quote = frontmatter.quote(path);
-      const plain = typed || (!quote && readsTyped(frontmatter.source(path)));
-      return frontmatter.set(path, encode(text.trim(), quote, { flow: frontmatter.inFlow(path), typed: plain }), slot.before);
+      return frontmatter.set(path, encode(text.trim(), frontmatter.quote(path), { flow: frontmatter.inFlow(path), typed }), slot.before);
     });
   }
 
@@ -144,6 +162,7 @@ export class FieldForm {
     const help = make("div", { id: `${id}-help`, className: "svartz-submissions-help" }, ...(field.hint ? [make("p", { textContent: field.hint })] : []), mistake);
     const row = make("div", { className: "svartz-submissions-form-field" });
 
+    let control: Control | undefined;
     let marked: HTMLElement | undefined;
     /** Whether a gap is a mistake by now: the reader left the field blank, or tried to save. */
     let asked = false;
@@ -152,7 +171,7 @@ export class FieldForm {
       // What a date or number input can't hold never reaches the note.
       const partial = marked instanceof HTMLInputElement && marked.validity.badInput;
       const raw = this.#raw(slot);
-      const own = mistakesOf(field, raw, slot.path()).filter(({ path, missing }) => path.length === slot.path().length && (asked || !missing));
+      const own = mistakesOf(field, raw, slot.path()).filter(({ path, missing }) => path.length === slot.path().length && (!missing || (asked && !control?.awaits?.())));
       const message = own[0]?.message ?? (partial ? (field.input.type === "date" ? "Enter the whole date." : "Enter a number, such as 40000.") : "");
       if (mistake.textContent !== message) mistake.textContent = message;
       marked?.toggleAttribute("aria-invalid", false);
@@ -163,7 +182,7 @@ export class FieldForm {
       asked = true;
       return check();
     };
-    const control = this.#control(slot, id, ask);
+    control = this.#control(slot, id, ask);
     marked = control.input;
     marked?.setAttribute("aria-describedby", help.id);
 
@@ -211,6 +230,8 @@ export class FieldForm {
         return input.several ? this.#pages(slot, id, input.suggested, check) : this.#page(slot, id, input.suggested);
       case "records":
         return this.#records(slot, input.fields);
+      case "image":
+        return this.#image(slot, id, check);
       case "custom":
         return this.#custom(slot, id, input, check);
       default: {
@@ -264,6 +285,132 @@ export class FieldForm {
     return { element: make("div", { className: "svartz-submissions-colour" }, input, swatch), input };
   }
 
+  /**
+   * The picture the field holds, over what changes it: its address as text, or for one the site stores, buttons. Where
+   * the reader may upload, it takes a picture that is picked, dropped or pasted.
+   */
+  #image(slot: Slot, id: string, check: () => boolean): Control {
+    const { view } = this;
+    let types: readonly string[] | undefined;
+    const picture = make("img", { alt: "", hidden: true });
+    const { input } = this.#line(slot, id, "text");
+    input.inputMode = "url";
+    const choose = make("button", { type: "button", className: "sv-action" });
+    const remove = make("button", { type: "button", className: "sv-action", textContent: "Remove image" });
+    const controls = make("div", { className: "svartz-submissions-image-controls" }, input, remove);
+    const element = make("div", { className: "svartz-submissions-image" }, picture, controls);
+    /** The row of the picture on its way. */
+    let row: HTMLElement | undefined;
+
+    const show = () => {
+      const text = this.#shown(slot).trim();
+      const media = parseMediaReference(text);
+      const stored = media?.kind === "image" ? media : undefined;
+      const src = stored ? mediaUrl(view.state.facet(mediaRoot), stored.name) : /^https?:\/\/\S+$/.test(text) ? text : undefined;
+      picture.hidden = !src;
+      if (!src) picture.removeAttribute("src");
+      else if (picture.getAttribute("src") !== src) picture.src = src;
+      for (const side of ["width", "height"] as const) {
+        if (stored?.size) picture.setAttribute(side, String(stored.size[side]));
+        else picture.removeAttribute(side);
+      }
+      input.value = text;
+      input.hidden = stored !== undefined;
+      choose.textContent = src ? "Replace image" : "Choose image";
+      remove.hidden = !stored;
+      controls.hidden = row !== undefined;
+      element.toggleAttribute("data-held", input.hidden || controls.hidden);
+      // The field's label is for whichever control stands for it.
+      const labelled = !stored ? input : types ? choose : remove;
+      for (const control of [input, choose, remove]) control.removeAttribute("id");
+      labelled.id = id;
+      choose.setAttribute("aria-label", `${choose.textContent}: ${slot.field.label}`);
+      remove.setAttribute("aria-label", `${remove.textContent}: ${slot.field.label}`);
+    };
+    picture.addEventListener("error", () => (picture.hidden = true));
+    input.addEventListener("change", show);
+    remove.addEventListener("click", () => {
+      this.#type(slot, "");
+      show();
+      check();
+      this.#settle(slot);
+      input.focus();
+    });
+
+    /** What the file on its way finds here. */
+    const place: FieldPlace = {
+      shown: true,
+      path: slot.path,
+      value: () => this.#raw(slot),
+      write: (reference) => {
+        if (!this.#read()) return "unreadable";
+        this.#type(slot, reference);
+        return "written";
+      },
+      settled: () => {
+        const focused = row?.contains(document.activeElement);
+        row?.remove();
+        row = undefined;
+        show();
+        check();
+        if (focused) element.querySelector<HTMLElement>(`#${id}`)!.focus();
+      },
+    };
+    const wait = (upload: HTMLElement | undefined) => {
+      if (!upload) return;
+      row?.remove();
+      row = upload;
+      element.append(row);
+      show();
+      check();
+    };
+    const offer = () => {
+      types = view.state.facet(siteUploads)?.types.image;
+      if (!types || choose.parentNode) return;
+      const accept = types;
+      remove.before(choose);
+      // Held from here on: asking for it while the editor swaps modes, when the form goes, would end it.
+      const tray = view.plugin(uploadTray)!;
+      const take = ([file]: readonly File[]) => {
+        if (!file || this.#disabled) return;
+        // The controls make room for the row, whose button takes over their focus.
+        const focused = element.contains(document.activeElement);
+        wait(tray.addToField(file, place));
+        if (focused) row!.querySelector<HTMLElement>("button:not([hidden])")!.focus();
+      };
+      choose.addEventListener("click", () => pickFiles(element, accept, false, take));
+      element.addEventListener("paste", (event) => {
+        const files = pastedFiles(event.clipboardData);
+        if (files.length === 0) return;
+        event.preventDefault();
+        take(files);
+      });
+      element.addEventListener("dragover", (event) => {
+        if (!event.dataTransfer?.types.includes("Files") || this.#disabled) return;
+        event.preventDefault();
+        element.toggleAttribute("data-dropping", true);
+      });
+      element.addEventListener("dragleave", (event) => {
+        if (!element.contains(event.relatedTarget as Node | null)) element.toggleAttribute("data-dropping", false);
+      });
+      element.addEventListener("drop", (event) => {
+        element.toggleAttribute("data-dropping", false);
+        const files = droppedFiles(event.dataTransfer);
+        if (files.length === 0) return;
+        event.preventDefault();
+        take(files);
+      });
+      // One that was on its way when the form was last drawn.
+      wait(tray.claim(slot.path(), place));
+      this.#uploads.push(() => tray.release(place, () => fieldPlace(view, slot.path(), slot.before)));
+      show();
+    };
+    this.#offers.push(offer);
+    show();
+    offer();
+    return { element, input, awaits: () => row !== undefined };
+  }
+
   /** What a page field shows for a link: the page's title once the site's pages are known, else the name in the link. */
   #pageName(text: string, picker: PagePicker): string {
     const target = PAGE_LINK.exec(text.trim())?.[1]?.trim();
@@ -302,7 +449,7 @@ export class FieldForm {
       input.value = "";
       if (!link) return;
       const flow = `[${encode(link, "", { flow: true })}]`;
-      if (!slot.start?.(flow)) this.#write((frontmatter) => frontmatter.toList(slot.path()));
+      if (!slot.start?.(() => flow)) this.#write((frontmatter) => frontmatter.toList(slot.path()));
       else return shown();
       this.#write((frontmatter) => {
         const path = slot.path();
@@ -365,15 +512,14 @@ export class FieldForm {
       const remove = make("button", { type: "button", className: "sv-action", textContent: "Remove entry" });
       const entry: Entry = { element, remove, at };
       entries.push(entry);
-      const start = (key: string, source: string) => {
+      const start = (key: string, source: (flow: boolean) => string) => {
         if (entry.at !== undefined) return false;
-        this.#write((frontmatter) => frontmatter.toList(slot.path()));
         for (const other of entries) if (other.at === "alone") other.at = 0;
         // After the entries that show before it, whichever was filled in first.
         const place = entries.slice(0, entries.indexOf(entry)).filter(({ at }) => at !== undefined).length;
         for (const other of entries) if (typeof other.at === "number" && other.at >= place) other.at++;
         entry.at = place;
-        this.#write((frontmatter) => frontmatter.insertRecord(slot.path(), place, key, source, slot.before));
+        this.#write(() => [addRecord(this.view.state.doc, this.view.state.lineBreak, slot.path(), place, key, source, slot.before)]);
         return true;
       };
       const raw = at === undefined ? undefined : valueAt(this.#read()?.values, pathOf(entry));
@@ -385,11 +531,13 @@ export class FieldForm {
       }
       remove.addEventListener("click", () => {
         const { at: place } = entry;
-        if (place !== undefined) {
-          this.#write((frontmatter) => (place === "alone" ? frontmatter.remove(slot.path()) : frontmatter.removeItem(slot.path(), place)));
-          for (const other of entries) if (typeof other.at === "number" && typeof place === "number" && other.at > place) other.at--;
-        }
+        this.view.plugin(uploadTray)?.dropWithin(element);
         entries.splice(entries.indexOf(entry), 1);
+        if (place !== undefined) {
+          // The entries below move up first: writing brings every row's path up to date.
+          for (const other of entries) if (typeof other.at === "number" && typeof place === "number" && other.at > place) other.at--;
+          this.#write((frontmatter) => (place === "alone" ? frontmatter.remove(slot.path()) : frontmatter.removeItem(slot.path(), place)));
+        }
         element.remove();
         name();
         add.focus();
@@ -402,6 +550,15 @@ export class FieldForm {
     const raw = this.#raw(slot);
     if (Array.isArray(raw)) raw.forEach((_, index) => draw(index));
     else if (!isBlank(raw)) draw("alone");
+    // An entry whose only content is a picture still on its way isn't in the note yet.
+    const tray = this.view.plugin(uploadTray);
+    const pending = () => tray?.waiting([...slot.path(), written()]) ?? 0;
+    for (let left = pending(); left > 0;) {
+      draw();
+      const now = pending();
+      if (now >= left) break;
+      left = now;
+    }
     name();
     this.#written.push(name);
     // A link is called by its page's title, once the site's pages are known.
@@ -431,7 +588,7 @@ export class FieldForm {
       disabled: this.#disabled,
       onchange: (next) => {
         if (isBlank(next)) this.#write((frontmatter) => frontmatter.remove(slot.path()));
-        else if (!slot.start?.(toSource(next, this.#read()?.inFlow(slot.path())))) {
+        else if (!slot.start?.((flow) => toSource(next, flow))) {
           this.#write((frontmatter) => frontmatter.set(slot.path(), toSource(next, frontmatter.inFlow(slot.path())), slot.before));
         }
         const invalid = check();

@@ -11,7 +11,7 @@
 	<p class="infobox-title">{entry.title}</p>
 	{#if infobox.figure}
 		<figure>
-			<img src={infobox.figure.src} alt={infobox.figure.alt} />
+			<img src={infobox.figure.src} {...infobox.figure.size} alt={infobox.figure.alt} />
 			{#if infobox.figure.caption}<figcaption>{infobox.figure.caption}</figcaption>{/if}
 		</figure>
 	{/if}

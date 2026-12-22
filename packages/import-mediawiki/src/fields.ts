@@ -53,8 +53,8 @@ export type Piece =
   | { readonly kind: "link"; readonly text: string; readonly to: Target }
   | { readonly kind: "image"; readonly text: ""; readonly url: string }
   | { readonly kind: "break"; readonly text: "" }
-  /** Something no field can hold, such as a footnote or a table. */
-  | { readonly kind: "other"; readonly text: string };
+  /** Something no field can hold, such as a footnote or a table. `file` is a document's or player's name, which readers don't see. */
+  | { readonly kind: "other"; readonly text: string; readonly file?: string };
 
 // ---- Values
 
@@ -167,7 +167,8 @@ function itemsOf(pieces: readonly Piece[], { isBlank }: Names): Item[] {
       return piece.kind === "link" && piece.to.kind === "title" && isBlank(piece.to.title) && isBlank(item.text) ? [] : [item];
     }
     const [before, after] = [all[index - 1], all[index + 1]];
-    if (before?.kind === "link" && after?.kind === "link" && CONNECTIVE.test(oneLine(piece.text.replaceAll(",", " ")))) return [];
+    // One between two commas is a name.
+    if (before?.kind === "link" && after?.kind === "link" && CONNECTIVE.test(oneLine(piece.text.replace(/^\s*,/, "")))) return [];
     const parts = piece.text.split(SEPARATORS);
     return parts.map((part, place): Item => ({
       piece: { kind: "text", text: part }, text: tidy(part),
@@ -200,7 +201,9 @@ interface Reading {
   readonly says: readonly string[];
 }
 
-const withoutScheme = (address: string) => address.replace(/^https?:\/\/|\/$/g, "");
+const withoutSlash = (address: string) => address.replace(/\/$/, "");
+/** Whether a link's label is the address it leads to, which it may give without the scheme. */
+const isAddressOf = (label: string, address: string) => [address, address.replace(/^https?:\/\//, "")].map(withoutSlash).includes(withoutSlash(label));
 const WIKILINK = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
 function reading(rule: FieldRule, value: Fields[string], from: readonly Piece[]): Reading {
   const written = [value].flat().join(" ");
@@ -209,11 +212,11 @@ function reading(rule: FieldRule, value: Fields[string], from: readonly Piece[])
   if (rule.kind === "media") return { rule, value, says: [shows(written)] };
   if (rule.kind === "url") {
     // Readers see the address, so what the wiki called it is held only when that's the address too.
-    const isAddress = (text: string) => withoutScheme(text) === withoutScheme(written);
-    return { rule, value, says: [leadsOut(written), ...from.flatMap(({ text }) => (isAddress(tidy(text)) ? wordsOf(tidy(text)) : []))] };
+    return { rule, value, says: [leadsOut(written), ...from.flatMap(({ kind, text }) => (kind === "link" && isAddressOf(tidy(text), written) ? wordsOf(tidy(text)) : []))] };
   }
   // Readers see a link's label, and its target only when it has none.
-  const seen = written.replace(WIKILINK, (_link, target: string, label?: string) => label ?? target);
+  // The words of two links side by side are two words.
+  const seen = written.replace(WIKILINK, (_link, target: string, label?: string) => ` ${label ?? target} `);
   return { rule, value, says: [...wordsOf(seen), ...[...written.matchAll(WIKILINK)].map(([, target]) => leadsTo(target!))] };
 }
 
@@ -322,7 +325,7 @@ function missingFrom(items: readonly Item[], held: readonly string[]): string | 
     return count > 0;
   };
   const missing = items.filter((item) => saidBy(item).map(isHeld).includes(false));
-  const names = missing.map(({ piece, text }) => text || (piece.kind === "image" ? "an image" : piece.kind === "link" ? "a link" : "a footnote"));
+  const names = missing.map(({ piece, text }) => text || (piece.kind === "image" ? "an image" : piece.kind === "link" ? "a link" : (piece.kind === "other" && piece.file) || "a footnote"));
   return names.length > 0 ? names.join(", ") : undefined;
 }
 
@@ -394,7 +397,7 @@ export function readInfobox(box: Element, { rule, template, parameters, titles, 
       else found("unread-value", `${lacking}: ${missing}`);
     }
     if (missing === undefined || isUnshown) done.add(node);
-    else if (hasClass(node, "pi-image") && !value.some(({ kind }) => kind === "image")) {
+    else if (hasClass(node, "pi-image") && !value.some(({ kind }) => kind === "image" || kind === "other")) {
       // An image parameter with words in it shows a broken image, and the words would go with it.
       node.properties = { className: ["pi-data"] };
       node.children = [

@@ -19,7 +19,8 @@ export interface ImportStorage {
 
 /**
  * Opens `storage` for an importer, which may store what the site's admins may. The files belong to no account: their
- * uploader is `import:` and the wiki's host, which no account's id is.
+ * uploader is `import:` and the wiki's host, which no account's id is. A WebM counts as any video: whatever details it
+ * holds, the wiki shows it to everyone already.
  */
 export function importStorage(storage: MediaStorage, roleLimits: RoleLimits): ImportStorage {
   const limits = limitsFor([ADMIN_ROLE], roleLimits);
@@ -38,7 +39,7 @@ export function importStorage(storage: MediaStorage, roleLimits: RoleLimits): Im
       return new Set(names.filter((name) => settled.has(parseMediaName(name)?.hash ?? "")));
     },
     async store({ hash, bytes, from }) {
-      const result = await storeUpload(storage, { hash, bytes: bytes.byteLength, body: new Blob([bytes]).stream(), uploader: `import:${from}`, limits });
+      const result = await storeUpload(storage, { hash, bytes: bytes.byteLength, body: new Blob([bytes]).stream(), uploader: `import:${from}`, limits: { ...limits, webm: limits.video } });
       if (result.refused === "removed") {
         // Its reference shows the site's own notice, where the file's address on the wiki would show the file.
         const file = (await findFile(storage.database, hash))!;

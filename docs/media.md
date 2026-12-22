@@ -60,6 +60,34 @@ A note's `socialImage`, `image` and `cover` take `media:<hash>.png` as well, and
 
 A theme or plugin that takes a file in its own field reads it with `parseMediaReference` from `@svartz/plugins/media`, which gives the file's kind and size, and `assetHref` from `@svartz/ui`, which gives its URL.
 
+## In the editor
+
+On a vault with [`@svartz/plugin-submissions`](../packages/plugin-submissions/README.md), whoever may upload can drop a file on the text, paste it, or pick it with **Add images** (**Add images or files** for an account that may send videos or PDFs too), in every mode. On a phone, the button opens the camera roll. A page type's `media` field takes a picture the same three ways, shows the one it holds, and still takes a web address.
+
+- The editor opens without waiting to hear what the reader may upload, and offers uploads once the site answers.
+- The file's name and progress show where it will land, and writing goes on around it. The picture lands there however much is written meanwhile, in whichever mode. Files added together keep the order they were picked in.
+- In frontmatter, a file only goes into a blank field of the page's type that takes one. Added anywhere else there, it goes to the start of the text.
+- A picture never replaces what someone wrote in its field after adding it, and never disappears when its field is gone. It stays in the editor, with **Use this image** or **Insert at cursor**. Removing an entry with its button also cancels the uploads in it.
+- A file over the account's limit, or of a kind it may not send, is refused before any of it is sent, with the limit named.
+- A file that fails stays in its place with what went wrong, and **Try again** where another try can help. The file doesn't have to be picked again.
+- A save waits until every file is on the page or removed.
+- A picture is described by its file's name when that says something: `sunset over the bay.png` does, `IMG_2041.jpg` doesn't, and gets no description.
+
+Uploads need HTTPS, or `localhost`. Without this plugin, or for a reader who may send nothing, the editor shows none of this.
+
+### Location and camera data
+
+Before a file leaves the browser, the editor takes out what a camera or phone wrote into it: the GPS position, the camera and its owner, dates (when a video was filmed among them), comments, embedded previews (which can still show what was cropped away), and the video in a motion photo. The picture isn't encoded again, so it loses no quality. What a browser needs to draw it stays: its colour profile, its transparency and animation, and which way up it goes.
+
+| Type | Cleaned |
+| --- | --- |
+| JPEG, PNG, GIF, WebP, AVIF, MP4 | Yes. Only parts known to belong to the picture stay, so data a new camera adds goes too. |
+| WebM, PDF | No. They are sent as they are. Nobody can upload WebM unless the site [turns it on](#limits). |
+
+A photo's HDR gain map goes as well, so it shows in standard brightness. A file whose parts can't be followed to the end, such as one cut short, or a video with a data track, is refused rather than sent with its data in it, and the message says to save it as a new JPEG or PNG. What the picture itself shows, such as a street sign, stays.
+
+Only the browser does this. The route and `storeUpload` store the bytes they get.
+
 ## File types
 
 A file's type is read from its bytes. Its name and the `Content-Type` it was sent with don't count.
@@ -67,7 +95,8 @@ A file's type is read from its bytes. Its name and the `Content-Type` it was sen
 | Type | Kind | Served |
 | --- | --- | --- |
 | PNG, JPEG, GIF, WebP, AVIF | `image` | In the page |
-| MP4, WebM | `video` | In the page, by range, so players can seek |
+| MP4 | `video` | In the page, by range, so players can seek |
+| WebM | `video`, with a [limit of its own](#limits), `webm` | In the page, by range, so players can seek |
 | PDF | `file` | As a download |
 | SVG, HTML, everything else | | Refused |
 
@@ -75,7 +104,7 @@ SVG and HTML can run scripts, and uploads are served from the site's own origin,
 
 Every file is served with `X-Content-Type-Options: nosniff` and a `Content-Security-Policy` that allows no scripts, so a file with HTML hidden inside stays an image.
 
-Files are stored exactly as they were sent. A photo keeps its camera data, which can include the GPS position it was taken at. The editor's upload removes it before sending ([#485](https://github.com/mia-cx/svartz/issues/485), not built yet); a file sent any other way keeps it.
+Files are stored exactly as they were sent. The editor takes a photo's [location and camera data](#location-and-camera-data) out before sending it; a file sent any other way keeps it.
 
 ## Limits
 
@@ -91,7 +120,7 @@ media({
 });
 ```
 
-A kind a role doesn't list, it can't upload. An account gets the largest limit any of its roles gives, and an admin the largest any role has. Naming a role replaces that role's default and leaves the others. Create roles such as `editors` in [People & permissions](auth.md#people--permissions).
+A kind a role doesn't list, it can't upload. `video` is for MP4. WebM has its own key, `webm`, which no role has by default, because the editor sends a WebM with [its location and camera data](#location-and-camera-data) still in it. To allow it, add `webm: 50`. `svartz import` brings a wiki's WebM videos under the `video` limit, since they are public already. An account gets the largest limit any of its roles gives, and an admin the largest any role has. Naming a role replaces that role's default and leaves the others. Create roles such as `editors` in [People & permissions](auth.md#people--permissions).
 
 Cloudflare caps a request's body by plan, at 100 MB on Free and Pro, whatever the limits here say.
 
@@ -133,6 +162,7 @@ Under `<base><mount>/_svartz/media/`. Failures answer `{ error, message }`, wher
 
 | Route | Does |
 | --- | --- |
+| `GET` of the base itself | Answers `{ limits }`, the largest file of each kind the reader may upload, in megabytes. `{}` for a guest, or an account without `media:uploads:write`. |
 | `PUT <hash>/` | Stores the request's body and answers `{ media }`: 201, or 200 when the site already knew the file. |
 | `GET <hash>.<extension>/` | Serves the file, whole or by range. For one taken down, a 410: a picture that says so where a page shows it, words where a reader opens it, JSON otherwise. |
 | `POST <hash>.<extension>/remove/` | A form post: takes the file down and redirects to `returnTo`, or to `pendingTo` when its bytes couldn't be deleted yet. |
@@ -162,6 +192,22 @@ const { media } = await response.json();
 | 429 | `rate_limited` | The account has spent its uploads for the hour. `Retry-After` says when to try again. |
 | 503 | `misconfigured` | A binding is missing. |
 
+## From another plugin's script
+
+A plugin's browser script gets all of this, the cleaning included, by asking for it, and depends on this package for nothing but the type:
+
+```ts
+import type { MediaUploads } from "@svartz/plugin-media/browser";
+
+export async function mount(pathname, options, context) {
+  const uploads = await (await context.provided?.<MediaUploads>("media"))?.uploads();
+  if (!uploads) return; // No media plugin, or a reader who may upload nothing.
+  const { reference } = await uploads.send(file, { onprogress: (sent) => (bar.value = sent) });
+}
+```
+
+`uploads.types` lists the types the reader may send, by kind, for a file input's `accept`. `send` rejects with a `message` for the reader, and with `retry`, which says whether sending the same file again may work.
+
 ## From a script
 
 A script has no browser session, so it stores files with the site's bindings instead of through the route. `storeUpload` makes every check the route makes on the file itself:
@@ -179,7 +225,7 @@ const result = await storeUpload({ database: env.SVARTZ_DB, bucket: env.MEDIA },
   bytes: file.byteLength,
   body: new Blob([file]).stream(),
   uploader: "<account id>",
-  limits: { image: 10, video: 50, file: 20 },
+  limits: { image: 10, video: 50, webm: 50, file: 20 },
 });
 if (result.refused) console.warn(result.refused, result.message);
 else console.log(result.media.reference, result.created ? "stored" : "already there");
