@@ -13,6 +13,7 @@ import { unified } from "unified";
 import { SKIP, visit } from "unist-util-visit";
 import { hasImpossibleDay } from "./calendar";
 import remarkGfm from "./gfm";
+import { replaceEmbeds } from "./link-spans";
 
 const FRONTMATTER_OPEN_REGEX = /^(---|\+\+\+)\s*\r?\n/;
 const FRONTMATTER_BLOCK_REGEX = /^(---|\+\+\+)\s*\r?\n([\s\S]*?)\r?\n\1\s*(?:\r?\n|$)/;
@@ -91,7 +92,7 @@ export const stripMarkdownToText = (markdown: string): string =>
 /** A generated description stops at the last whole sentence that fits; a longer first sentence stays whole. */
 const DESCRIPTION_LENGTH = 300;
 const sentenceSegmenter = new Intl.Segmenter("en", { granularity: "sentence" });
-/** `![[diagram.png]]`: an embed shows a file, so it gives a description or a heading no words. */
+/** `![[diagram.png]]`: an embed shows a file, so it gives a description no words. */
 const WIKI_EMBED = /!\[\[[^\]]*\]\]/g;
 
 /** The first paragraph's text: top-level prose first, else one in a list or callout, else a table's cells. */
@@ -142,32 +143,42 @@ export const countWords = (markdown: string): number => {
   return stripped.split(/\s+/).filter((w) => w.length > 0).length;
 };
 
+/**
+ * The headings of a note whose links are resolved, for its contents list: the words each shows, and the id `rehype-slug`
+ * gives it from those words. A heading that shows only a picture has none, and is left out.
+ */
 export const extractHeadings = (markdown: string): TocEntry[] => {
-  return headingEntries(markdown).filter(({ text }) => text).map(({ depth, text, slug }) => ({ depth, text, slug }));
-};
-
-/** Every heading, one without words included: it still ends the section before it. */
-function headingEntries(markdown: string): (TocEntry & { line: number })[] {
   const slugger = new GithubSlugger();
-  const headings: (TocEntry & { line: number })[] = [];
-  visit(markdownParser.parse(markdown), "heading", (node) => {
-    // Only the words, as `rehype-slug` reads them for the heading's id: links are HTML by the time the contents list is made.
-    const text = toString(node, { includeHtml: false, includeImageAlt: false })
-      .replace(WIKI_EMBED, "")
-      .replace(/\[\[([^\]|]*?)(?:\|([^\]]*))?\]\]/g, (_m, target, label) => label ?? target);
-    if (!node.position) return;
-    headings.push({ depth: node.depth, text: text.trim(), slug: slugger.slug(text), line: node.position.start.line - 1 });
+  const headings: TocEntry[] = [];
+  // Links are HTML already, so whatever else has brackets shows them. Embeds are still to be filled in: a comment,
+  // which has no words either, keeps the space around each.
+  visit(markdownParser.parse(replaceEmbeds(markdown, () => "<!---->")), "heading", (node) => {
+    const text = toString(node, { includeHtml: false, includeImageAlt: false });
+    const slug = slugger.slug(text);
+    if (text.trim()) headings.push({ depth: node.depth, text: text.trim(), slug });
   });
   return headings;
-}
+};
 
+/**
+ * The section of a note's source under the heading that `headingSlug` names, up to the next heading as high or higher.
+ * An embed names a heading by what its source says, an image's alt text and a link's label included.
+ */
 export const extractSectionMarkdown = (
   markdown: string,
   headingSlug: string,
 ): string | undefined => {
+  const slugger = new GithubSlugger();
+  const headings: { depth: number; line: number; slug: string | undefined }[] = [];
+  visit(markdownParser.parse(markdown), "heading", (node) => {
+    const name = toString(node)
+      .replace(/!?\[\[([^\]|]*?)(?:\|([^\]]*))?\]\]/g, (_m, target, label) => label ?? target)
+      .trim();
+    // One without a name still ends the section before it.
+    if (node.position) headings.push({ depth: node.depth, line: node.position.start.line - 1, slug: name ? slugger.slug(name) : undefined });
+  });
   const lines = markdown.split("\n");
-  const headings = headingEntries(markdown);
-  const start = headings.findIndex(({ text, slug }) => text && slug === headingSlug);
+  const start = headings.findIndex(({ slug }) => slug === headingSlug);
   if (start < 0) return undefined;
   const end = headings.slice(start + 1).find(({ depth }) => depth <= headings[start]!.depth)?.line ?? lines.length;
   return lines.slice(headings[start]!.line, end).join("\n").trim();

@@ -201,9 +201,19 @@ describe("heading extraction", () => {
       const markdown = `## Summary\n\nShort.\n\n## ${image}\n\nLong.\n\n## Costs`;
       expect(extractSectionMarkdown(markdown, "summary")).toBe("## Summary\n\nShort.");
       expect(extractHeadings(markdown).map(({ text }) => text)).toEqual(["Summary", "Costs"]);
-      // Nothing names such a heading, so no section starts there.
-      expect(extractSectionMarkdown(markdown, "")).toBeUndefined();
     }
+    // Nothing names a heading without any text, so no section starts there.
+    expect(extractSectionMarkdown("## ![](timeline.svg)\n\nLong.", "")).toBeUndefined();
+  });
+
+  // Proves an embed that names a section still finds it: readers write what the heading's source says, alt text included.
+  it.each([
+    ["![Compass](compass.png) Navigation", "compass-navigation"],
+    ["![Timeline](timeline.svg)", "timeline"],
+    ["The [[raids/dawn|Dawn]] raid", "the-dawn-raid"],
+    ["Use `![[note]]`", "use-note"],
+  ])("finds the section under %s", (heading, slug) => {
+    expect(extractSectionMarkdown(`Before.\n\n## ${heading}\n\nIts text.\n\n## Next`, slug)).toBe(`## ${heading}\n\nIts text.`);
   });
 });
 

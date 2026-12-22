@@ -1,10 +1,11 @@
 import { runStages, STAGE_NAMES, type PluginContext, type ProcessedFile, type ResolvedConfig } from "@svartz/core";
-import type { Element } from "hast";
+import type { Element, ElementContent } from "hast";
 import { visit } from "unist-util-visit";
 import { expect, it } from "vitest";
 import { createCorePlugins } from "../src/index";
 import { renderMarkdownTree } from "../src/internal/render-markdown";
 
+const toText = (node: ElementContent): string => (node.type === "text" ? node.value : "children" in node ? node.children.map(toText).join("") : "");
 const note = (path: string, content: string): ProcessedFile => ({ path, slug: path.replace(/\.md$/, "").toLowerCase(), extension: ".md", content });
 
 // Proves the contents list names each heading as the page shows it, though links and highlights are already HTML when
@@ -25,6 +26,13 @@ it("lists headings by their plain text, under the ids the page gives them", asyn
         "### [[Dawn]]",
         "## ![A crest](https://example.com/crest.svg) House Quill",
         "## ![[crest.svg]] House Vessa",
+        "## ![A crest](https://example.com/crest.svg)",
+        "## ![[crest.svg]]",
+        "## Use `![[note]]`",
+        "## Use `[[note|label]]`, not \\[[note]]",
+        "## <b>Salt</b> &amp; `<rope>`",
+        "## [[Dawn|the *raid*]]",
+        "## Dawn",
       ].join("\n\n")),
       { path: "crest.svg", slug: "crest", extension: ".svg", content: "", sourcePath: "/vault/crest.svg" },
     ],
@@ -36,12 +44,14 @@ it("lists headings by their plain text, under the ids the page gives them", asyn
   const hub = ctx.files.find(({ path }) => path === "Hub.md")!;
   expect(hub.toc!.map(({ text }) => text)).toEqual([
     "Dawn", "Before the raid and Nowhere", "A link to code and bold", "Marked #tagged", "Dawn", "House Quill", "House Vessa",
+    "Use ![[note]]", "Use [[note|label]], not [[note]]", "Salt & <rope>", "[[Dawn|the raid]]", "Dawn",
   ]);
 
   const ids: unknown[] = [];
   let links = 0;
   visit(await renderMarkdownTree(ctx, hub.content), "element", (element: Element) => {
-    if (/^h\d$/.test(element.tagName)) ids.push(element.properties.id);
+    // The list leaves out a heading that shows only a picture.
+    if (/^h\d$/.test(element.tagName) && toText(element).trim()) ids.push(element.properties.id);
     if (element.properties.href === "../dawn/") links += 1;
   });
   expect(hub.toc!.map(({ slug }) => slug)).toEqual(ids);
