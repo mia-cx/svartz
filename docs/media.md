@@ -33,7 +33,7 @@ The vault needs `auth` with the [accounts database](auth.md#the-accounts-databas
 
 A file is recorded once in the accounts database, so taking it down reaches every vault that shares it, in one app or several. Vaults can share a bucket or have one each, whatever their bindings are called. With a bucket each, a file has to be uploaded to every vault that shows it.
 
-The plugin writes one small object of its own to each bucket, `svartz-bucket-id`, which is how the database tells buckets apart. Leave it there: without it the bucket counts as a new one, and its files answer 404 until they're uploaded again. Copying a whole bucket to a new one takes it along, so the files keep working there.
+The plugin writes one small object of its own to each bucket, `svartz-bucket-id`, which is how the database tells buckets apart. Leave it there: without it the bucket counts as a new one, and its files answer 404 until they're uploaded again. Copying a whole bucket to a new one takes it along, so the files keep working when you move. Retire the old bucket then: both have the same id, so a takedown deletes a file from only one of them. A second site that shares the accounts database needs an empty bucket of its own, not a copy.
 
 | Option | Value |
 | --- | --- |

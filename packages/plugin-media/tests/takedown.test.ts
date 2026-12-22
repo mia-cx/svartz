@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { storeUpload, type Bucket } from "../src/server";
 import { bucketId } from "../src/upload";
+import { findFile, type Database, type Statement } from "../src/store";
 import { sweep, takeDown } from "../src/takedown";
 import { BLOG_MEDIA, MEDIA, ORIGIN, png, sha256, startSite } from "./harness";
 
@@ -25,6 +26,28 @@ async function stored(bytes?: Uint8Array) {
   const { media: { name } } = await (await site.upload(file, moderator)).json() as { media: { name: string } };
   return { bytes: file, name, url: `${MEDIA}/${name}/` };
 }
+
+// Every request for a file asks this first, a browser's check of its cached copy too, and D1 bills by rows read.
+it("finds a file without reading the other files' copies", async () => {
+  const { name } = await stored();
+  await site.db.prepare("INSERT INTO media_copies (bucket, hash, key) SELECT 'elsewhere', 'other-' || value, 'other-' || value FROM json_each(?)")
+    .bind(JSON.stringify(Array.from({ length: 200 }, (_, index) => index))).run();
+  let read = 0;
+  const counting = (statement: Statement): Statement => ({
+    ...statement,
+    bind: (...values) => counting(statement.bind(...values)),
+    async all<Row>() {
+      const answer = await statement.all<Row>();
+      read += (answer as unknown as { meta: { rows_read: number } }).meta.rows_read;
+      return answer;
+    },
+  });
+  const db = { prepare: (query) => counting(site.db.prepare(query)) } as Database;
+
+  expect((await findFile(db, name.split(".")[0]!))?.copies.size).toBe(1);
+  expect(read).toBeGreaterThan(0);
+  expect(read).toBeLessThan(10);
+});
 
 describe("taking a file down", () => {
   it("answers 410 from the next request, deletes the bytes, refuses the file again, and is recorded", async () => {

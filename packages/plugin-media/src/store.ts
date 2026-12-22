@@ -64,12 +64,12 @@ const MIGRATIONS: readonly (readonly string[])[] = [
   ],
   [
     // The copy of each file each bucket serves. A bucket goes by the id it holds itself (`bucketId`), since Workers that
-    // share these tables may bind different buckets under one name.
+    // share these tables may bind different buckets under one name. The hash leads its key: every request looks a file up by it.
     `CREATE TABLE IF NOT EXISTS media_copies (
       bucket TEXT NOT NULL,
       hash TEXT NOT NULL,
       key TEXT NOT NULL UNIQUE,
-      PRIMARY KEY (bucket, hash)
+      PRIMARY KEY (hash, bucket)
     )`,
     // Keys to delete from their bucket once `due_at`, in milliseconds, has passed.
     `CREATE TABLE IF NOT EXISTS media_deletions (
