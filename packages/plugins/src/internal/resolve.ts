@@ -34,9 +34,13 @@ const decodePath = (path: string): string => {
   }
 };
 
+/** The note at a path from the vault's root. */
+const noteAt = (vaultPath: string, slugMap: Record<string, string>): string | undefined =>
+  slugMap[vaultPath.toLowerCase()] ?? slugMap[fileToSlug(vaultPath)];
+
 /**
  * Markdown links name a file path, like a browser would: relative to the linking
- * note's physical folder, or to the vault root with a leading slash.
+ * note's physical folder, or to the vault root with a leading slash. Takes the path decoded.
  */
 const resolveMarkdownPath = (
   target: string,
@@ -44,13 +48,13 @@ const resolveMarkdownPath = (
   sourceSlug: string,
   sources: readonly { slug: string; path: string }[],
 ): string | undefined => {
-  const path = decodePath(target).replaceAll("\\", "/");
+  const path = target.replaceAll("\\", "/");
   const sourcePath = sources.find((entry) => entry.slug === sourceSlug)?.path ?? sourceSlug;
   const vaultPath = path.startsWith("/")
     ? normalize(path).slice(1)
     : join(dirname(sourcePath), path);
   if (vaultPath.startsWith("../")) return;
-  return slugMap[vaultPath.toLowerCase()] ?? slugMap[fileToSlug(vaultPath)];
+  return noteAt(vaultPath, slugMap);
 };
 
 /**
@@ -71,17 +75,22 @@ export const resolveLink = (
   const target = link.target.trim();
   if (!target) return null;
 
-  if (link.type === "html" && !/^\.\.?\//.test(target)) {
+  if (link.type === "html") {
     // A file name can hold a percent sign, `100% map.md`, so what's written counts before what it decodes to.
-    for (const name of new Set([target, decodePath(target)])) {
+    const names = [...new Set([target, decodePath(target)])];
+    for (const name of names) {
+      const slug = /^\.\.?\//.test(target) ? resolveMarkdownPath(name, slugMap, sourceSlug, sources) : noteAt(name, slugMap);
+      if (slug !== undefined) return slug;
+    }
+    for (const name of names) {
       const slug = resolveLink({ ...link, target: name, type: "wikilink" }, slugMap, allSlugs, strategy, sourceSlug, sources);
       if (slug !== null) return slug;
     }
     return null;
   }
 
-  if (link.type !== "wikilink") {
-    const resolved = resolveMarkdownPath(target, slugMap, sourceSlug, sources);
+  if (link.type === "markdown") {
+    const resolved = resolveMarkdownPath(decodePath(target), slugMap, sourceSlug, sources);
     if (resolved !== undefined) return resolved;
   }
 

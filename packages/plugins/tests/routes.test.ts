@@ -398,10 +398,14 @@ describe("canonical route allocation", () => {
     ["a file name with a percent sign", "100% map.md", "../../100-percent-map/"],
     ["a file name that reads as encoded, as it is written", "50%25 rule.md", "../../50-percent25-rule/"],
     ["an encoded address", "My%20Note.md", "../../my-note/"],
+    ["a file in an encoded folder, though another note has the file's name", "My%20Trips/Paris.md", "../../my-trips/paris/"],
+    ["a file name that reads as encoded beside the note, as it is written", "./50%25 rule.md", "../50-percent25-rule/"],
+    ["an encoded address beside the note", "./My%20Trip.md", "../my-trip/"],
   ])("resolves a link in raw HTML to %s", (_what, href, expected) => {
     const ctx = context([
       note("Paris.md", "Root"), note("places/Paris.md", "Beside"), note("cities/Lyon.md", "L"), note("My Note.md", "N"),
       note("100% map.md", "M"), note("50%25 rule.md", "R"), note("50% rule.md", "Another"),
+      note("My Trips/Paris.md", "T"), note("places/50%25 rule.md", "R"), note("places/50% rule.md", "Another"), note("places/My Trip.md", "T"),
       note("places/table.md", `<table><tr><td><a href="${href}">x</a></td></tr></table>`),
     ]);
     parseFrontmatter().parseFrontmatter!.run(ctx);
