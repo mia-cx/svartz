@@ -11,6 +11,7 @@ import remarkParse from "remark-parse";
 import { parse as parseToml } from "smol-toml";
 import { unified } from "unified";
 import { SKIP, visit } from "unist-util-visit";
+import { hasImpossibleDay } from "./calendar";
 import remarkGfm from "./gfm";
 
 const FRONTMATTER_OPEN_REGEX = /^(---|\+\+\+)\s*\r?\n/;
@@ -20,6 +21,22 @@ const markdownParser = unified().use(remarkParse);
 const gfmParser = unified().use(remarkParse).use(remarkGfm);
 
 export { extractRawLinks, findLinkSpans, findRawLinkSpans, findWikilinkSpans, type PositionedLink } from "./link-spans";
+
+/**
+ * YAML as js-yaml reads it, except that an impossible date such as 2026-02-30 stays the text its author wrote, where
+ * js-yaml's own type for dates rolls it over to March 2. That type reads every other date.
+ */
+const FRONTMATTER_SCHEMA = new yaml.Schema({
+  include: [yaml.DEFAULT_SAFE_SCHEMA],
+  implicit: [
+    new yaml.Type("tag:yaml.org,2002:timestamp", {
+      kind: "scalar",
+      resolve: (text: string | null) =>
+        text !== null && /^\d{4}-\d/.test(text) && !hasImpossibleDay(text) && yaml.safeLoad(text) instanceof Date,
+      construct: (text: string) => yaml.safeLoad(text),
+    }),
+  ],
+});
 
 function sanitizeFrontmatterSource(frontmatterSource: string): string {
   return frontmatterSource.replace(TEMPLATER_TAG_REGEX, "svartz-templater");
@@ -42,7 +59,7 @@ export const extractFrontmatter = (
   const parsed: unknown = fence === "+++"
     ? parseToml(source)
     // The whole block: a stray line such as `----` is an error, never the end, or a `private: true` below it is lost.
-    : yaml.safeLoad(sanitizeFrontmatterSource(source));
+    : yaml.safeLoad(sanitizeFrontmatterSource(source), { schema: FRONTMATTER_SCHEMA });
   // Blank, only comments or `null`, it sets nothing.
   const frontmatter = parsed ?? {};
   if (typeof frontmatter !== "object" || Array.isArray(frontmatter)) throw new Error("Frontmatter holds no fields");

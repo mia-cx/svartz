@@ -54,6 +54,28 @@ Body content here.`;
     }
   });
 
+  // Proves a day the calendar lacks stays as its author wrote it, where YAML would roll it over to another day, and
+  // that every real one still reads as a date.
+  it("keeps an impossible date as text, and reads real ones as dates", () => {
+    const { frontmatter } = extractFrontmatter([
+      "---",
+      "impossible: [2026-02-30, 2025-02-29, 2026-13-01, 2026-04-31T10:00:00Z, 2026-2-30 10:00:00]",
+      "nested: { released: 2026-02-30 }",
+      "real: [2026-02-28, 2024-02-29, 2026-04-30T10:00:00Z, 2026-04-30T23:00:00-02:00, 2026-4-3 10:00:00]",
+      "quoted: ['2026-02-28', '2026-02-30']",
+      "others: [2026-02, 20260230, 2026-02-28-draft, 1.5, yes, true, null]",
+      "---",
+      "",
+    ].join("\n"));
+    expect(frontmatter).toEqual({
+      impossible: ["2026-02-30", "2025-02-29", "2026-13-01", "2026-04-31T10:00:00Z", "2026-2-30 10:00:00"],
+      nested: { released: "2026-02-30" },
+      real: ["2026-02-28T00:00Z", "2024-02-29T00:00Z", "2026-04-30T10:00Z", "2026-05-01T01:00Z", "2026-04-03T10:00Z"].map((date) => new Date(date)),
+      quoted: ["2026-02-28", "2026-02-30"],
+      others: ["2026-02", 20260230, "2026-02-28-draft", 1.5, "yes", true, null],
+    });
+  });
+
   // Reading only the fields above such a line would publish a note marked private below it.
   it.each(["false", "- a", "just text", "title: Hello\n----\nprivate: true", "title: Hello\n...\nprivate: true", "title: ["])("throws on frontmatter that is no set of fields: %j", (source) => {
     expect(() => extractFrontmatter(`---\n${source}\n---\nBody.`)).toThrow();
