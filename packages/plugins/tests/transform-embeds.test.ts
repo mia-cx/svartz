@@ -104,9 +104,10 @@ describe("note embeds", () => {
 
   it("fills in an embed with code in its label, and none that code holds or cuts", () => {
     const cut = "![[Dawn|a `b]] c` d";
-    const source = note("home.md", `![[Dawn|the \`raid\`]]\n\n${cut}\n\n![[\`Dawn\`|x]]`);
+    const source = note("home.md", `![[Dawn|the \`raid\`]] ![[lost|\`plan[0]\` or \`[1]\`]]\n\n${cut}\n\n![[\`Dawn\`|x]]`);
     transformEmbeds().transformEmbeds!.run(context([source, note("Dawn.md", "Won.")]));
     expect(source.content).toContain('<a href="../Dawn/">the `raid`</a>');
+    expect(source.content).toContain("<p>`plan[0]` or `[1]`</p>");
     expect(source.content).toContain("Won.");
     expect(source.content).toMatch(/!\[\[Dawn\|a `b\]\] c` d\n\n!\[\[`Dawn`\|x\]\]$/);
   });

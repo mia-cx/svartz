@@ -15,7 +15,7 @@ import { SKIP, visit } from "unist-util-visit";
 import { hiddenCommentSpans, maskHiddenComments } from "./asset-references";
 import { hasImpossibleDay } from "./calendar";
 import remarkGfm from "./gfm";
-import { findEmbeds, findWikilinkSpans, linkLabelHtml, replaceEmbeds, wikilinkLabel } from "./link-spans";
+import { findEmbeds, findWikilinkSpans, linkLabelHtml, mediaEmbeds, replaceEmbeds, wikilinkLabel } from "./link-spans";
 
 const FRONTMATTER_OPEN_REGEX = /^(---|\+\+\+)\s*\r?\n/;
 const FRONTMATTER_BLOCK_REGEX = /^(---|\+\+\+)\s*\r?\n([\s\S]*?)\r?\n\1\s*(?:\r?\n|$)/;
@@ -119,14 +119,14 @@ export const stripMarkdownToText = (markdown: string): string =>
 /** A generated description stops at the last whole sentence that fits; a longer first sentence stays whole. */
 const DESCRIPTION_LENGTH = 300;
 const sentenceSegmenter = new Intl.Segmenter("en", { granularity: "sentence" });
-/** `![[diagram.png]]`: an embed shows a file, so it gives a description no words. */
-const WIKI_EMBED = /!\[\[[^\]]*\]\]/g;
 
 /** The first paragraph's text: top-level prose first, else one in a list or callout, else a table's cells. */
 function firstParagraph(markdown: string): string {
   // GFM, so tables and footnotes are what they are instead of prose with marks in it.
   const shown = markdown.replace(/<!--[\s\S]*?-->|%%[\s\S]*?%%/g, " ");
-  const source = findWikilinkSpans(shown).reduceRight((text, link) => text.slice(0, link.start) + wikilinkLabel(link) + text.slice(link.end), shown);
+  // An embed shows a file, so it gives a description no words. Tags keep both inline: `1. Setup` would start a list.
+  const written = replaceEmbeds(mediaEmbeds(shown), () => "<a></a>");
+  const source = findWikilinkSpans(written).reduceRight((text, link) => `${text.slice(0, link.start)}<a>${wikilinkLabel(link)}</a>${text.slice(link.end)}`, written);
   const tree = gfmParser.parse(source);
   // `toString` drops a hard break, which would join the sentences on either side of it.
   visit(tree, "break", (_node, index, parent) => {
@@ -138,7 +138,6 @@ function firstParagraph(markdown: string): string {
     node.value = node.value.replace(/\[\^[^\]\s]+\]/g, "");
   });
   const text = (node: Parameters<typeof toString>[0]) => toString(node, { includeHtml: false, includeImageAlt: false })
-    .replace(WIKI_EMBED, "")
     .replace(/^\[![\w-]+\][+-]?/, "")
     .replace(/\s+/g, " ")
     .trim();
@@ -150,7 +149,7 @@ function firstParagraph(markdown: string): string {
   });
   const topLevel = tree.children.find((node) => node.type === "paragraph" && text(node));
   const words = (topLevel && text(topLevel)) || paragraphs.find(Boolean) || cells.filter(Boolean).join(" ");
-  return words || stripMarkdownToText(markdown.replace(WIKI_EMBED, " ").replace(/^\[\^[^\]]+\]:.*$|\[\^[^\]]+\]/gm, ""));
+  return words || stripMarkdownToText(written.replace(/^\[\^[^\]]+\]:.*$|\[\^[^\]]+\]/gm, ""));
 }
 
 /** A note's description from its first paragraph, cut at a sentence boundary. */

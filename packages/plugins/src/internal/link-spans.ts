@@ -38,11 +38,17 @@ export interface EmbedSpan {
   readonly inner: string;
 }
 
+/**
+ * `![[inner]]`. Inline code in it may hold a `]`, though no `]]`. A backtick that opens no such code is a character like
+ * any other, and says so itself, so there is one way to read each and a long line stays quick.
+ */
+const EMBED = /!\[\[((?:`(?:(?!\]\])[^`])*`|[^\]`]|`(?!(?:(?!\]\])[^`])*`))+)\]\]/g;
+
 /** Each `![[…]]` that no parsed node of a `kept` type holds or cuts. Its label may be formatted, inline code included. */
 function embedsOutside(markdown: string, kept: ReadonlySet<string>): EmbedSpan[] {
   if (!markdown.includes("![[")) return [];
   const spans = nodeSpans(markdown, kept);
-  return [...markdown.matchAll(/!\[\[([^\]]+)\]\]/g)]
+  return [...markdown.matchAll(EMBED)]
     .map(({ index, 0: raw, 1: inner }) => ({ start: index, end: index + raw.length, inner: inner! }))
     .filter((embed) => {
       const separator = markdown.indexOf("|", embed.start);
