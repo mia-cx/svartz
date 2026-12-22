@@ -2,6 +2,7 @@
 import { articleAddress, type Wiki } from "./client";
 import type { Finding, FindingKind } from "./convert";
 import { frontmatter, ORIGIN_FIELD } from "./frontmatter";
+import { megabytes } from "./file-moves";
 import type { Caught } from "./gate";
 import { LICENCE_NOTE, REPORT_NOTE, type Note, type Plan } from "./plan";
 
@@ -31,6 +32,23 @@ export interface LocalChange {
   readonly withheld: number;
 }
 
+/** What became of the wiki's files. */
+export interface FileOutcome {
+  /** How many were uploaded, and how large they are together. */
+  readonly brought: number;
+  readonly bytes: number;
+  /** Files that keep their address on the wiki, and the notes that show them. */
+  readonly staying: readonly FileProblem[];
+  /** Files that notes name and the site doesn't show. */
+  readonly missing: readonly FileProblem[];
+}
+
+export interface FileProblem {
+  readonly name: string;
+  readonly reason: string;
+  readonly notes: readonly Note[];
+}
+
 export interface ReportInput {
   readonly wiki: Wiki;
   readonly plan: Plan;
@@ -43,6 +61,8 @@ export interface ReportInput {
   /** Held articles whose edits are in the repository from before they were held. */
   readonly heldHere?: readonly string[];
   readonly history?: HistoryCounts;
+  /** For an import that brings files. */
+  readonly files?: FileOutcome;
   readonly failed: readonly { readonly note: Note; readonly reason: string }[];
   readonly findings: readonly { readonly note: Note; readonly finding: Finding }[];
   /** What the last check took out. */
@@ -51,8 +71,9 @@ export interface ReportInput {
 
 const link = (note: Note) => `[[${note.path}]]`;
 const count = (amount: number, one: string, many = `${one}s`) => `${amount} ${amount === 1 ? one : many}`;
-const escape = (value: string) => value.replace(/[\\`*_[\]<>#$=%|~]/g, "\\$&");
+export const escape = (value: string) => value.replace(/[\\`*_[\]<>#$=%|~]/g, "\\$&");
 
+const problem = ({ name, reason, notes }: FileProblem) => `${escape(name)}: ${escape(reason)}${notes.length > 0 ? `, in ${articles(notes)}` : ""}`;
 const articles = (notes: readonly Note[]) =>
   notes.slice(0, LISTED).map(link).join(", ") + (notes.length > LISTED ? ` and ${notes.length - LISTED} more` : "");
 
@@ -74,7 +95,7 @@ const CAUGHT: Record<Caught["kind"], string> = { address: "The address of someon
 const PLACES: Record<Caught["place"], string> = { text: "in", name: "in a file's name", message: "in an edit summary", author: "in an author's name" };
 
 /** The import report. Private, so it never reaches the published site. */
-export function writeReport({ wiki, plan, date, written, existing, nameTaken, changedHere = [], heldHere = [], history, failed, findings, caught }: ReportInput): string {
+export function writeReport({ wiki, plan, date, written, existing, nameTaken, changedHere = [], heldHere = [], history, files, failed, findings, caught }: ReportInput): string {
   const sections: string[] = [];
   const section = (heading: string, explanation: string, items: readonly string[]) => {
     if (items.length > 0) sections.push(`## ${heading}\n\n${explanation}\n\n${items.map((item) => `- ${item}`).join("\n")}`);
@@ -89,6 +110,9 @@ export function writeReport({ wiki, plan, date, written, existing, nameTaken, ch
       `${escape(title)}${isDeleted ? ", deleted here" : ""}${withheld > 0 ? `, with ${count(withheld, "newer edit")} on the wiki` : ""}`));
   section("Held, but here already", "An earlier import brought these over, and git keeps every version. To take them out, start again in a new repository.",
     heldHere.map(escape));
+  section("Files still on the wiki", "These didn't come over, so notes show them from the wiki's address, and lose them when it closes.",
+    (files?.staying ?? []).map(problem));
+  section("Files missing here", "Notes name these, and the site has nothing to show for them.", (files?.missing ?? []).map(problem));
   // A partial import may link to something held that it didn't ask for.
   const heldTitles = [...new Set([...plan.held, ...findings.flatMap(({ finding }) => (finding.kind === "held" ? [finding.name] : []))])];
   // Which notes a held article or file was linked from says where the text may still mention it.
@@ -130,7 +154,8 @@ export function writeReport({ wiki, plan, date, written, existing, nameTaken, ch
     `${history.hidden > 0 ? ` The wiki hides ${count(history.hidden, "edit")}, which stayed there.` : ""}` +
     `${history.unread > 0 ? ` ${count(history.unread, "edit")} couldn't be read, so only the author is credited.` : ""}` +
     `${history.withheldSummaries > 0 ? ` ${count(history.withheldSummaries, "edit summary was", "edit summaries were")} left out, because they may name something held or an address.` : ""}`;
-  const summary = `${count(written.length, "article")} imported from [${escape(wiki.name)}](${articleAddress(wiki, wiki.mainPage)}) on ${date}.${edits ?? ""}`;
+  const summary = `${count(written.length, "article")} imported from [${escape(wiki.name)}](${articleAddress(wiki, wiki.mainPage)}) on ${date}.${edits ?? ""}` +
+    `${files && files.brought > 0 ? ` ${count(files.brought, "file")} came over, ${megabytes(files.bytes)} together.` : ""}`;
   return `${frontmatter({ title: REPORT_NOTE, private: true, [ORIGIN_FIELD]: wikiOrigin(wiki) })}\n${[summary, ...sections].join("\n\n")}\n`;
 }
 
@@ -139,6 +164,10 @@ export function writeReport({ wiki, plan, date, written, existing, nameTaken, ch
  * too, since the one of articles changes when a wiki gives them shorter ones.
  */
 export const wikiOrigin = (wiki: Wiki) => wiki.indexUrl;
+
+const DATE = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+/** `1 March 2026`, for readers. One with dashes breaks in the middle at the end of a line. */
+export const readableDate = (date: Date): string => DATE.format(date);
 
 /** The note that credits the source wiki, published with the articles because their licence asks for it. */
 export function writeLicence(wiki: Wiki, date: string, withHistory: boolean): string {
@@ -149,5 +178,5 @@ export function writeLicence(wiki: Wiki, date: string, withHistory: boolean): st
     : `The articles in this vault come from ${source}, which states no licence for them.`;
   return `${frontmatter({ title: LICENCE_NOTE, [ORIGIN_FIELD]: wikiOrigin(wiki) })}\n${terms} Each article's history on that wiki names the people who wrote it` +
     `${withHistory ? ", and so does its history here" : ""}.\n\n` +
-    `They were converted to Markdown on ${date} and may have changed since.\n`;
+    `They were converted to Markdown on ${readableDate(new Date(date))} and may have changed since.\n`;
 }

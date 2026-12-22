@@ -6,6 +6,7 @@ import { ConversionFailed, type WikiRequestFailed } from "./errors";
 import { attribute, findElement, parseBody, relations, titleOf } from "./html";
 import { decodeFully, linkChecker, type Held } from "./held";
 import { infoboxFiller } from "./infobox";
+import type { FilePlaces } from "./file-places";
 import { MAIL, ruleFor } from "./fields";
 import type { ResolvedMapping } from "./mapping";
 import type { Note, Plan } from "./plan";
@@ -18,6 +19,8 @@ export interface ReaderContext {
   readonly held: Held;
   /** Takes the addresses of people who edited without an account out of a text. */
   readonly clean: (text: string) => string;
+  /** Holds the places of files that may come over. */
+  readonly files?: FilePlaces;
 }
 
 /** What a revision left on its page. */
@@ -28,7 +31,7 @@ export type PageContent = ConvertedArticle | {
 
 
 /** Reads revisions of one wiki. What one infobox renders to is kept, since most edits leave it as it was. */
-export function revisionReader({ wiki, plan, hiddenCategories, mapping, held, clean }: ReaderContext) {
+export function revisionReader({ wiki, plan, hiddenCategories, mapping, held, clean, files }: ReaderContext) {
   const heldTitle = (title: string) => {
     const target = plan.find(title);
     return target.kind === "left-out" && target.held ? target.title : undefined;
@@ -49,7 +52,7 @@ export function revisionReader({ wiki, plan, hiddenCategories, mapping, held, cl
       const rule = ruleFor(mapping.infoboxes, note.wikiTitle);
       const infoboxes = yield* fillInfoboxes(html, note.wikiTitle, rule);
       const article = yield* Effect.try({
-        try: () => convertArticle({ html, infoboxes }, { wiki, plan, note, hiddenCategories, rule, blank, mayName, checkLink, clean }),
+        try: () => convertArticle({ html, infoboxes }, { wiki, plan, note, hiddenCategories, rule, blank, mayName, checkLink, clean, files }),
         catch: (cause) => new ConversionFailed({ message: `couldn't be converted (${String(cause)})` }),
       });
       const heldNames = new Set(infoboxes?.held);

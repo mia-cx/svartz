@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import sharp from "sharp";
 import { expect, it } from "vitest";
-import { storeUpload } from "../src/server";
+import { importStorage, storeUpload } from "../src/server";
 import { MEDIA, png, sha256, startSite } from "./harness";
 
 it("stores a file from a Node script with the site's bindings, and skips it on a rerun", async () => {
@@ -99,6 +99,29 @@ it("measures a photo whose size comes after more than half a megabyte of metadat
     expect([answer.status, await answer.json()]).toMatchObject([201, { media: { width: 60, height: 40 } }]);
     const served = await site.fetch(`${MEDIA}/${sha256(other)}.jpg/`);
     expect(sha256(new Uint8Array(await served.arrayBuffer()))).toBe(sha256(other));
+  } finally {
+    await site.dispose();
+  }
+});
+
+// Proves a wiki import can ask what a site has before anyone agreed to anything, and is told of what the bucket lost.
+it("tells an importer what needs no upload without writing anything, and asks for files the bucket lost", async () => {
+  const site = await startSite();
+  try {
+    const importing = importStorage({ database: site.db, bucket: site.bucket }, { "signed-in": { image: 10 } });
+    const [kept, lost, removed] = await Promise.all([png(), png(), png()]);
+    const name = (file: Buffer) => `${sha256(file)}.png`;
+    const all = [kept, lost, removed].map(name);
+    expect(await importing.settled(all)).toEqual(new Set());
+    const { results: tables } = await site.db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'media_%'").all();
+    expect([tables, await site.bucket.head("svartz-bucket-id")]).toEqual([[], null]);
+
+    for (const file of [kept, lost, removed]) await importing.store({ hash: sha256(file), bytes: new Uint8Array(file), from: "old.wiki" });
+    await site.db.prepare("UPDATE media_files SET removed_at = 'now' WHERE hash = ?").bind(sha256(removed)).run();
+    // A taken-down file has a reference still, which shows that it was removed.
+    expect(await importing.store({ hash: sha256(removed), bytes: new Uint8Array(removed), from: "old.wiki" })).toEqual({ reference: `media:${name(removed)}#8x6`, removed: true });
+    await site.bucket.delete([...await site.keys(name(lost)), ...await site.keys(name(removed))]);
+    expect(await importing.settled(all)).toEqual(new Set([name(kept), name(removed)]));
   } finally {
     await site.dispose();
   }

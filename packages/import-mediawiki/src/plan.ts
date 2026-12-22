@@ -8,6 +8,7 @@ import type { ImportedNotes } from "./notes";
 
 export const REPORT_NOTE = "Import report";
 export const LICENCE_NOTE = "Source licence";
+export const FILE_NOTE = "File credits";
 
 const MEDIA_NAMESPACE = -2, SPECIAL_NAMESPACE = -1, FILE_NAMESPACE = 6, CATEGORY_NAMESPACE = 14;
 
@@ -142,7 +143,7 @@ export function planVault({ wiki, contents, mapping, imported, held: heldOnWiki,
 
   const home = followRedirect(redirects, canonicalTitle(wiki, wiki.mainPage))?.title;
   // The importer's own notes keep their first name free of articles, and any numbered one they have.
-  const routes = new Set([`${REPORT_NOTE}.md`, `${LICENCE_NOTE}.md`, "index.md", ...imported.files].map((file) => pathRoute(file)));
+  const routes = new Set([`${REPORT_NOTE}.md`, `${LICENCE_NOTE}.md`, `${FILE_NOTE}.md`, "index.md", ...imported.files].map((file) => pathRoute(file)));
   /** Takes the first free path for `wanted`. */
   const claim = (title: string, isTaken: (file: string) => boolean = () => false): string => {
     // A file may stand where a folder has to go, and then no name in that folder is free.

@@ -109,12 +109,23 @@ export function contentSlot(element: Element): ContentSlot | undefined {
   return undefined;
 }
 
+/** Elements that show something without any text in them. */
+const SHOWN_WITHOUT_TEXT = new Set(["audio", "hr", "iframe", "img", "input", "svg", "video"]);
+
+/** Whether a callout shows anything besides its title. */
+function hasBody(node: ElementContent, title: Element | undefined): boolean {
+  if (node === title) return false;
+  if (node.type === "text") return node.value.trim() !== "";
+  return node.type === "element" && (SHOWN_WITHOUT_TEXT.has(node.tagName) || node.children.some((child) => hasBody(child, title)));
+}
+
 const stringValue = (value: string | boolean | undefined) => (typeof value === "string" ? value : undefined);
 
 /** The props `slot`'s component gets for `element`, besides its children. */
 export function contentProps(element: Element, slot: ContentSlot) {
   const attributes = safeAttributes(element);
   const marker = slot === "callout" ? findCalloutMarker(element) : undefined;
+  const title = marker && findElement(element, "strong");
   return {
     tag: element.tagName,
     attributes,
@@ -124,7 +135,9 @@ export function contentProps(element: Element, slot: ContentSlot) {
     alt: stringValue(attributes.alt),
     language: slot === "codeBlock" ? codeLanguage(element) : undefined,
     calloutType: marker ? String(marker.properties.dataCallout) : undefined,
-    title: marker ? textContent(findElement(element, "strong") ?? element) : undefined,
+    title: marker ? textContent(title ?? element) : undefined,
+    untitled: marker ? marker.properties.dataCalloutUntitled !== undefined : undefined,
+    bodiless: marker ? !hasBody(element, title) : undefined,
     fold: marker?.properties.dataCalloutFold ? String(marker.properties.dataCalloutFold) : undefined,
     target: element.properties.dataEmbed ? String(element.properties.dataEmbed) : undefined,
   };

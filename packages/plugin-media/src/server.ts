@@ -24,6 +24,7 @@ import { findFiles, migrate, spendUpload, type Database } from "./store";
 import { allow, sweep, takeDown } from "./takedown";
 import { storeUpload, type Bucket, type MediaStorage, type UploadRefusal } from "./upload";
 
+export { importStorage, type ImportStorage } from "./importing";
 export type { KindLimits, RoleLimits } from "./limits";
 export type { Database, Statement } from "./store";
 export { storeUpload, type Bucket, type Media, type MediaStorage, type Upload, type UploadRefusal, type UploadResult } from "./upload";

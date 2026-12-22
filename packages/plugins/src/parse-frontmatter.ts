@@ -8,16 +8,15 @@
 
 import { definePlugin, type ProcessedFile } from "@svartz/core";
 import { extname } from "node:path";
-import { extractFrontmatter, extractRawLinks } from "./internal/parse";
+import { extractFrontmatter, extractRawLinks, frontmatterErrorLine } from "./internal/parse";
 
 /** Says where a note goes wrong, and never what: the parsers' errors quote the line, and build logs may be public. */
 function readFrontmatter({ path, content }: ProcessedFile) {
   try {
     return extractFrontmatter(content);
   } catch (error) {
-    // YAML's error counts lines from 0, TOML's from 1, both below the opening fence.
-    const { mark, line = mark && mark.line + 1 } = error as { readonly mark?: { readonly line: number }; readonly line?: number };
-    throw new Error(`Invalid frontmatter in ${path}${line === undefined ? "" : `, near line ${line + 1}`}`);
+    const line = frontmatterErrorLine(content, error);
+    throw new Error(`Invalid frontmatter in ${path}${line === undefined ? "" : `, near line ${line}`}`);
   }
 }
 

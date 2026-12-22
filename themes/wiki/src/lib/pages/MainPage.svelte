@@ -1,6 +1,6 @@
 <!-- The main page: the home note, then the featured article, recent changes, and category portals. -->
 <script lang="ts">
-	import { count, formatDate, isoDate, newestFirst, noteDate, type ThemePageProps } from '@svartz/ui';
+	import { count, formatDate, isoDate, listingHref, newestFirst, noteDate, type ThemePageProps } from '@svartz/ui';
 	import { featuredNote, wikiRoutes } from '../wiki.js';
 
 	let { children, entry, vault, themeConfig }: ThemePageProps = $props();
@@ -9,7 +9,7 @@
 
 	const featured = $derived(featuredNote(vault.entries));
 	const recent = $derived(newestFirst(vault.entries.filter((note) => note !== entry)).slice(0, RECENT_ON_MAIN_PAGE));
-	const feedHref = $derived(`${vault.routes.mountPath}/${wikiRoutes(themeConfig).feed}/`);
+	const feedHref = $derived(listingHref(vault, wikiRoutes(themeConfig).feed));
 </script>
 
 <article class="sv-prose">{@render children?.()}</article>
@@ -34,7 +34,7 @@
 				</li>
 			{/each}
 		</ul>
-		<a class="more" href={feedHref}>All recent changes</a>
+		{#if feedHref}<a class="more" href={feedHref}>All recent changes</a>{/if}
 	</section>
 	<section class="panel" aria-labelledby="categories-heading">
 		<h2 id="categories-heading" class="sv-section-title">Categories</h2>

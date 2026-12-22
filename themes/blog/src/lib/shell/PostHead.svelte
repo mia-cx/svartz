@@ -5,7 +5,7 @@
 -->
 <script lang="ts">
 	import type { RegionProps } from '@svartz/theme-minimal/runtime';
-	import { assetHref, formatDate, isoDate, PageActions, readingTime, tagHrefFor } from '@svartz/ui';
+	import { assetHref, formatDate, isoDate, PageActions, readingTime, tagPageHref } from '@svartz/ui';
 	import { postDate, postOf, readPost } from '../blog.js';
 
 	let { shell }: RegionProps = $props();
@@ -14,7 +14,7 @@
 	const meta = $derived(post && readPost(post.properties, post.description));
 	const cover = $derived(post && meta?.cover ? assetHref(shell.vault, post, meta.cover) : undefined);
 	const date = $derived(post && postDate(post));
-	const tagHref = $derived(tagHrefFor(shell.vault));
+	const tagHref = $derived(tagPageHref(shell.vault));
 </script>
 
 {#if post && meta}

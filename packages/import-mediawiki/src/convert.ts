@@ -6,14 +6,15 @@ import type { Element, ElementContent, Properties } from "hast";
 import { toHtml } from "hast-util-to-html";
 import GithubSlugger from "github-slugger";
 import { visit } from "unist-util-visit";
-import { articleAddress, type Wiki } from "./client";
+import { articleAddress, fileName as nameOfFile, type Wiki } from "./client";
 import {
   attribute, element, findElement, findElements, hasClass, isBlank, isBlankInfobox, isElement, isInfobox, parseBody, parseData, plainText, relations, roles, text,
   type TemplateData,
 } from "./html";
 import { readInfobox, UNSHOWN, type Fields, type InfoboxRule, type Piece, type Target } from "./fields";
+import { originalFile, uploadedFile, type FilePlaces } from "./file-places";
 import type { Refusal } from "./held";
-import { infoboxSource, type FilledInfoboxes } from "./infobox";
+import { IMAGE_WIDTH, infoboxSource, type FilledInfoboxes } from "./infobox";
 import { LEFT_OUT, replaceLinks } from "./links";
 import { BLOCK_SOURCE, FOOTNOTE, INLINE_SOURCE, writeMarkdown, type FootnoteText } from "./markdown";
 import type { Note, Plan } from "./plan";
@@ -83,6 +84,8 @@ export interface ConvertContext {
   readonly checkLink: (url: string) => Refusal | undefined;
   /** Takes the addresses of people who edited without an account out of a name. */
   readonly clean: (name: string) => string;
+  /** Holds the places of files that may come over; without it they keep their address on the wiki. */
+  readonly files?: FilePlaces;
 }
 
 /** Marks a link to a category until {@link linkCategories} knows which tags have pages. */
@@ -131,9 +134,6 @@ const absoluteUrl = (url: string, base: string): string | undefined => {
   return URL.canParse(url, base) ? new URL(url, base).href : undefined;
 };
 
-/** The file a thumbnail was made from: `/thumb/a/ab/Map.png/250px-Map.png` → `/a/ab/Map.png`. */
-const originalFile = (url: string): string => url.replace(/\/thumb\/(.+)\/[^/]+$/, "/$1");
-
 const encodeRoute = (route: string): string => route.split("/").map(encodeURIComponent).join("/");
 
 /** The way from a note's address to another path of the same site, wherever the site is mounted. */
@@ -175,7 +175,7 @@ export function unlinkTags(markdown: string, wiki: Wiki, tags: ReadonlySet<strin
 }
 
 /** Writes one article. A closure rather than a class: every step shares what the ones before it found out. */
-export function convertArticle(source: ArticleSource, { wiki, plan, note, hiddenCategories, rule: ruleOf, blank, mayName, checkLink, clean }: ConvertContext): ConvertedArticle {
+export function convertArticle(source: ArticleSource, { wiki, plan, note, hiddenCategories, rule: ruleOf, blank, mayName, checkLink, clean, files }: ConvertContext): ConvertedArticle {
   const base = wiki.articleUrl.replace("$1", "");
   /** A link's whole address. Parsoid writes one to a page of the wiki as `./Title`, wherever its articles live. */
   const linkUrl = (href: string) => absoluteUrl(href.replace(/^\.\/([^?#]*)/, (_link, title: string) =>
@@ -280,7 +280,8 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     | { kind: "note"; note: Note; section?: string }
     | { kind: "section"; slug: string }
     | { kind: "unwritten"; title: string }
-    | { kind: "url"; url: string }
+    /** `file` is the name of the wiki's file it leads to, or to the page of. */
+    | { kind: "url"; url: string; file?: string }
     /** Nothing worth a link, such as a user page nobody made. */
     | { kind: "none"; isRefused?: true };
 
@@ -314,7 +315,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     const isMissing = unwritten || (target?.kind === "unwritten" && !address!.hasQuery && relations(node).includes("mw:WikiLink"));
     if (!isMissing && isRefused(url)) return { kind: "none", isRefused: true };
     // A query asks for something other than the article, such as its history. A red link's only asks to write it.
-    if (!target || (address!.hasQuery && !unwritten)) return { kind: "url", url };
+    if (!target || (address!.hasQuery && !unwritten)) return { kind: "url", url, file: relations(node).includes("mw:MediaLink") ? resourceFile(node) : undefined };
     switch (target.kind) {
       case "note":
         if (target.note === note && id !== undefined) return ownSection();
@@ -331,7 +332,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
       case "category":
         return { kind: "url", url: CATEGORY_LINK + encodeURIComponent(target.name).replaceAll("'", "%27").replaceAll(")", "%29") };
       case "other":
-        return unwritten ? { kind: "none" } : { kind: "url", url };
+        return unwritten ? { kind: "none" } : { kind: "url", url, file: nameOfFile(wiki, target.title) };
     }
   }
 
@@ -364,7 +365,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     const href = target.kind === "section" ? `#${target.slug}` : target.url;
     // The wiki numbers a bare link with CSS, which leaves it without a label.
     const label = plainText(node) || hasMedia ? convertAll(node.children) : [text(new URL(href, base).host)];
-    return [element("a", { href }, label)];
+    return [element("a", { href: target.kind === "url" ? fileAddress(target.url, target.file) : href }, label)];
   }
 
   // ---- HTML that stays HTML
@@ -419,7 +420,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
       if (isMedia(child)) {
         const src = mediaSource(child);
         if (!src) return [];
-        return [element(child.tagName, { ...properties, src }, [])];
+        return [element(child.tagName, { ...properties, src: fileAddress(src, resourceFile(child)) }, [])];
       }
       if (child.tagName === "a") {
         if (isImageLink(child)) return inside(child);
@@ -428,7 +429,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
         if (target.kind === "none" || target.kind === "unwritten") return inside(child);
         // Svartz finds a note by its file in HTML too, wherever either note moves.
         const href = target.kind === "note" ? target.note.file + (target.section ? `#${target.section}` : "")
-          : target.kind === "section" ? `#${target.slug}` : target.url;
+          : target.kind === "section" ? `#${target.slug}` : fileAddress(target.url, target.file);
         return [element("a", { href }, inside(child))];
       }
       const shown = child.tagName === "center" ? { tagName: "div", style: "text-align: center" } : { tagName: child.tagName };
@@ -456,6 +457,18 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
 
   // ---- Files
 
+  /** The file Parsoid says an image, player or link is of, whichever version or size it shows. */
+  function resourceFile(node: Element): string | undefined {
+    const title = /^\.\/[^:]+:([^?#]+)/.exec(attribute(node, "resource") ?? "")?.[1];
+    return title === undefined ? undefined : decodeFragment(title).replaceAll("_", " ");
+  }
+
+  /** What to write for the address of one of the wiki's files. `width` is how wide it's shown, when that isn't its own size. */
+  function fileAddress(url: string, file: string | undefined, width?: number): string {
+    const name = file ?? uploadedFile(wiki, url);
+    return !files || name === undefined ? url : files.hold({ name, address: url, width, byAddress: file === undefined });
+  }
+
   function missingFile(node: Element) {
     const holder = findElement(node, (child) => child.tagName === "a" || hasClass(child, "mw-broken-media"));
     const title = holder && (attribute(holder, "title") || articleTitle(linkUrl(attribute(holder, "href") ?? "") ?? ""));
@@ -469,18 +482,27 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
     return src && !isRefused(src) ? src : undefined;
   }
 
-  /** An image, sound or video, from the source wiki. `standsAlone` says it isn't part of a line of text. */
-  function media(node: Element, standsAlone: boolean, caption = ""): ElementContent[] {
+  /**
+   * An image, sound or video, from the source wiki. `standsAlone` says it isn't part of a line of text, and `widest` how
+   * wide the wiki shows any image in its place: another version of this one may be larger.
+   */
+  function media(node: Element, standsAlone: boolean, caption = "", widest?: number): ElementContent[] {
     const src = attribute(node, "src") || findElement(node, (child) => child.tagName === "source") ? mediaSource(node) : undefined;
     if (!src) return [];
-    if (node.tagName !== "img") return inlineHtml(element(node.tagName, { controls: true, src }, []));
-    const large = Number(attribute(node, "width") ?? 0) >= ICON_WIDTH;
+    // The HTML writer looks up the file again, so it has to say which it is.
+    if (node.tagName !== "img") return inlineHtml(element(node.tagName, { controls: true, src, resource: attribute(node, "resource") }, []));
+    const width = Number(attribute(node, "width") ?? 0), large = width >= ICON_WIDTH;
     // MediaWiki falls back to the file's name, which describes nothing.
     const alt = attribute(node, "alt") ?? "";
     const fileName = decodeFragment(originalFile(src).replace(/^.*\//, "")).replaceAll("_", " ");
+    const shown = standsAlone && large ? originalFile(src) : src;
+    const isSmaller = !(standsAlone && large) && width > 0 && width < Number(attribute(node, "dataFileWidth") ?? 0);
+    const file = resourceFile(node);
+    // A document shows as a link here, which has to say something.
+    const document = files && file !== undefined && /\.pdf$/i.test(file) ? file : "";
     return [element("img", {
-      src: standsAlone && large ? originalFile(src) : src,
-      alt: (alt.replaceAll("_", " ") === fileName ? "" : alt.replace(/\s+/g, " ").trim()) || caption,
+      src: fileAddress(shown, file, isSmaller ? width : widest),
+      alt: (alt.replaceAll("_", " ") === fileName ? "" : alt.replace(/\s+/g, " ").trim()) || caption || document,
     }, [])];
   }
 
@@ -634,7 +656,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
       else if (hasClass(child, "pi-header")) heading = inlineContent(child);
       else if (hasClass(child, "pi-image") || hasClass(child, "pi-image-collection")) {
         images.push(...findElements(child, isMedia).flatMap((file) => {
-          const shown = media(file, false);
+          const shown = media(file, false, "", IMAGE_WIDTH);
           return shown.length > 0 ? [element("p", {}, shown)] : [];
         }));
       } else if (hasClass(child, "pi-data")) {
@@ -820,7 +842,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
       if (isReference(child) || child.tagName === "table") return [{ kind: "other", text: isReference(child) ? "" : plainText(child) }];
       if (isMedia(child)) {
         const src = mediaSource(child);
-        return src ? [child.tagName === "img" ? { kind: "image", text: "", url: originalFile(src) } : { kind: "other", text: "" }] : [];
+        return src ? [child.tagName === "img" ? { kind: "image", text: "", url: fileAddress(originalFile(src), resourceFile(child)) } : { kind: "other", text: "" }] : [];
       }
       if (isFile(child) && !findElement(child, isMedia)) return [{ kind: "text", text: plainText(child).replace(/^[^:]+:/, "") }];
       if (child.tagName === "a" && !findElement(child, isMedia)) {

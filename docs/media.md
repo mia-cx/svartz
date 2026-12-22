@@ -233,3 +233,11 @@ await dispose();
 ```
 
 The bindings are local unless the Wrangler config marks them `remote: true`.
+
+## From an imported wiki
+
+`svartz import <wiki> --files site` stores a MediaWiki wiki's files here, as [Import a wiki](https://svartz.dev/guides/import-wiki/) describes. It opens the vault's bucket and accounts database through Wrangler, in a config of its own that marks those two `remote: true` and holds nothing else, so nobody copies a token or a bucket's name. `--files local` opens the ones `svartz dev` keeps on the computer.
+
+An imported file has no account: its uploader is `import:` and the wiki's host, and a report about it names nobody. Moderators take it down like any other. It may be as large as the largest file any role may upload.
+
+The importer asks for this storage through `importStorage(storage, limits)` from `@svartz/plugin-media/server`.

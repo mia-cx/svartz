@@ -7,7 +7,7 @@ import PostFoot from './PostFoot.svelte';
 const shell = (entry: { slug: string; tags: string[] }) =>
 	({
 		entry,
-		vault: { tags: [], routes: { mountPath: '' } },
+		vault: { tags: [{ slug: 'crops', title: 'crops', noteCount: 1, href: '/tags/crops/' }], routes: { mountPath: '' } },
 		chrome: { pageNav: true },
 		previous: { title: 'Compost', href: '/posts/compost/' },
 		next: { title: 'Slugs', href: '/posts/slugs/' }

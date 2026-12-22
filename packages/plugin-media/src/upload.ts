@@ -41,16 +41,18 @@ export function bucketId(bucket: Bucket): Promise<string> {
   return id;
 }
 
+/** The id `bucket` holds, or `undefined` when nobody asked for one yet. Only reads. */
+export async function knownBucketId(bucket: Bucket): Promise<string | undefined> {
+  const object = await bucket.get(ID_KEY, {});
+  return object ? new Response(object.body).text() : undefined;
+}
+
 async function readId(bucket: Bucket): Promise<string> {
-  const read = async () => {
-    const object = await bucket.get(ID_KEY, {});
-    return object ? new Response(object.body).text() : undefined;
-  };
-  const known = await read();
+  const known = await knownBucketId(bucket);
   if (known) return known;
   // Only the first of several Workers doing this at once gets to write; all of them then read what it wrote.
   await bucket.put(ID_KEY, crypto.randomUUID(), { onlyIf: { etagDoesNotMatch: "*" } });
-  const id = await read();
+  const id = await knownBucketId(bucket);
   if (!id) throw new Error(`[media] the bucket doesn't keep its ${ID_KEY} object`);
   return id;
 }
