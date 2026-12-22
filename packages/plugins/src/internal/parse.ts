@@ -42,9 +42,10 @@ export const extractFrontmatter = (
   try {
     const parsed: unknown = frontmatterMatch[1] === "+++"
       ? parseToml(frontmatterSource)
-      : yaml.safeLoad(sanitizeFrontmatterSource(frontmatterSource));
-    // Blank or only comments, it sets nothing.
-    if (parsed === undefined) return { frontmatter: {}, bodyMarkdown };
+      // A line that starts with three dashes ends the fields, even one that is no closing line, such as `----`.
+      : yaml.safeLoad(`\n${sanitizeFrontmatterSource(frontmatterSource)}`.split("\n---", 1)[0]!);
+    // Blank, only comments or `null`, it sets nothing.
+    if (parsed === undefined || parsed === null) return { frontmatter: {}, bodyMarkdown };
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid frontmatter object");
     return {
       frontmatter: parsed as Record<string, unknown>,
