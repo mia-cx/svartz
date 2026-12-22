@@ -17,7 +17,7 @@ import { findLinkSpans, isOwnSection, linkLabelHtml, literalMarkdown, mediaEmbed
 import { markdownProcessor } from "./internal/markdown-processor";
 import { NOTE_BLOCK } from "./internal/embeds";
 import { buildSlugMap, resolveLink, type NoteLink } from "./internal/resolve";
-import { extractFrontmatter, findHeading, noteHeadings } from "./internal/parse";
+import { extractFrontmatter, linkedHeading, noteHeadings, type SectionLink } from "./internal/parse";
 import { pathRoute, routeHref } from "./internal/routes";
 import { transformMarkdown } from "./internal/ofm";
 import { rehypeMedia } from "./media";
@@ -94,9 +94,9 @@ function prepare(
     if (asset !== undefined) return renderAssetEmbed("", asset.path, alias);
     return resolve({ target, type: "wikilink" }) === null ? `<p>${alias ?? target}</p>` : NOTE_BLOCK;
   });
-  const ownHeading = (section: string) => findHeading(headings, slugOf(section));
-  const url = (slug: string, section?: string) => {
-    const own = section && slug === sourceSlug ? ownHeading(section) : undefined;
+  const url = (slug: string, link: SectionLink) => {
+    const { section } = link;
+    const own = section && slug === sourceSlug ? linkedHeading(headings, link) : undefined;
     const href = `${base}${hrefs.get(slug)}${section ? `#${own ? own.id ?? "" : slugOf(section)}` : ""}`;
     generated.add(href);
     return href;
@@ -106,10 +106,10 @@ function prepare(
   // unresolved. Markdown links to attachments resolve with the page's other URLs, in renderPreview.
   const body = replaceHtmlNoteLinks(source, ({ target, section }) => {
     const slug = resolve({ target, type: "html" });
-    return slug === null || slug === NEW_NOTE ? undefined : url(slug, section);
+    return slug === null || slug === NEW_NOTE ? undefined : url(slug, { type: "html", section });
   });
   const linked = findLinkSpans(body).reduceRight((content, link) => {
-    const own = isOwnSection(link) ? ownHeading(link.section!) : undefined;
+    const own = isOwnSection(link) ? linkedHeading(headings, link) : undefined;
     const label = own && link.label === undefined ? literalMarkdown(own.text) : linkLabelHtml(link);
     if (own) return `${content.slice(0, link.start)}<a href="#${own.id ?? ""}">${label}</a>${content.slice(link.end)}`;
     const asset = link.type === "wikilink" ? attachment(link.section ? `${link.target}#${link.section}` : link.target)?.href : undefined;
@@ -117,7 +117,7 @@ function prepare(
     // A link to the new note itself, wikilink or Markdown, shows unresolved: the build settles its URL only once it
     // is published.
     const self = slug === NEW_NOTE;
-    const href = asset ?? (slug !== null && !self ? url(slug, link.section) : undefined);
+    const href = asset ?? (slug !== null && !self ? url(slug, link) : undefined);
     const html = href !== undefined
       ? `<a href="${escapeHtml(href)}">${label}</a>`
       : link.type === "wikilink" || self
@@ -136,7 +136,7 @@ function prepare(
     // An embed of the new note itself, like any unresolved embed, shows as written.
     if (slug === null || slug === NEW_NOTE) return `\`${raw}\``;
     const title = alias ?? notes.find((note) => note.slug === slug)!.title;
-    return `<div class="svartz-embed" data-embed="${escapeHtml(slug)}"><p class="svartz-embed-source"><a href="${escapeHtml(url(slug, section))}">${escapeHtml(title)}</a></p></div>`;
+    return `<div class="svartz-embed" data-embed="${escapeHtml(slug)}"><p class="svartz-embed-source"><a href="${escapeHtml(url(slug, { type: "wikilink", section }))}">${escapeHtml(title)}</a></p></div>`;
   });
 }
 

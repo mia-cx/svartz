@@ -149,8 +149,8 @@ function emitLlms(ctx: PluginContext, base: string | undefined): void {
     const url = linkFrom(base, copyHref);
     return agentMarkdown(file, source, { title: entry.title, properties: withProperties ? file.frontmatter ?? {} : {} }, {
       note(link) {
-        const slug = isOwnSection(link) ? find.heading(file.slug, link.section!, file) && file.slug : find.note({ raw: "", ...link }, file);
-        const anchor = slug ? find.anchor(slug, link.section, file) : undefined;
+        const slug = isOwnSection(link) ? find.heading(file.slug, link, file) && file.slug : find.note({ raw: "", ...link }, file);
+        const anchor = slug ? find.anchor(slug, link, file) : undefined;
         const target = slug ? bySlug.get(slug) : undefined;
         return target && url(target.markdownHref ?? target.href) + (anchor ? `#${anchor}` : "");
       },

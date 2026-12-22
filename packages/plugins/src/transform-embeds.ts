@@ -1,7 +1,7 @@
 import { posix } from "node:path";
 import { definePlugin } from "@svartz/core";
 import { selfContained } from "./internal/agent-markdown";
-import { encodeAttachmentPath, renderAssetEmbed } from "./internal/attachments";
+import { encodeAttachmentPath, renderAssetEmbed, urlSuffix } from "./internal/attachments";
 import { isNote, missingEmbed, targetFinder } from "./internal/embeds";
 import { embedScope } from "./internal/footnotes";
 import { hiddenSlugs } from "./internal/routes";
@@ -75,7 +75,7 @@ export const transformEmbeds = definePlugin(() => ({
         const from = noteBySlug.get(targetSlug)!;
         const source = noteBySlug.get(sourceSlug)!;
         const target = noteBySlug.get(targetSlug);
-        const address = relativeNoteHref(sourceSlug, targetSlug, find.anchor(targetSlug, section, source));
+        const address = relativeNoteHref(sourceSlug, targetSlug, find.anchor(targetSlug, { type: "wikilink", section }, source));
         if (target?.protection && target.protection.group !== sourceGroup) {
           const title = target.protection.hidden
             ? "Locked note"
@@ -94,12 +94,12 @@ export const transformEmbeds = definePlugin(() => ({
           return `<p><a href="${address}">${alias ?? targetSlug}</a></p>`;
         }
 
-        const heading = section ? find.heading(targetSlug, section, from) : undefined;
+        const heading = section ? find.heading(targetSlug, { type: "wikilink", section }, from) : undefined;
 
         // Seen from the page that shows it, before a nested embed adds links of its own.
         const placed = replaceHtmlNoteLinks(heading ? sectionMarkdown(targetSource, find.headings(targetSlug), heading) : targetSource, (link) => {
           const resolved = find.note({ raw: "", target: link.target, type: "html" }, from);
-          return resolved === null ? undefined : relativeNoteHref(sourceSlug, resolved, find.anchor(resolved, link.section, from));
+          return resolved === null ? undefined : relativeNoteHref(sourceSlug, resolved, find.anchor(resolved, { type: "html", section: link.section }, from));
         });
 
         const expanded = replaceEmbeds(placed, (_raw, inner) => {
@@ -123,13 +123,13 @@ export const transformEmbeds = definePlugin(() => ({
         // Spans come from parsed Markdown, so code, escapes, and raw HTML keep their wikilink text.
         /** Where `link` leads from the page that shows it, or nothing when that is nowhere. */
         const linkHref = (link: PositionedLink): string | undefined => {
-          if (isOwnSection(link)) return find.heading(targetSlug, link.section!, from) && relativeNoteHref(sourceSlug, targetSlug, find.anchor(targetSlug, link.section, from));
+          if (isOwnSection(link)) return find.heading(targetSlug, link, from) && relativeNoteHref(sourceSlug, targetSlug, find.anchor(targetSlug, link, from));
           // A Markdown link to a place on its own page names the id itself.
           if (!link.target) return link.section && relativeNoteHref(sourceSlug, targetSlug, link.section);
           const assetPath = find.asset(from, link.target);
-          if (assetPath) return relativeHref(sourceSlug, `/${assetPath}`);
+          if (assetPath) return relativeHref(sourceSlug, `/${assetPath}`) + urlSuffix(link.section ? `${link.target}#${link.section}` : link.target);
           const resolved = find.note(link, from);
-          return resolved ? relativeNoteHref(sourceSlug, resolved, find.anchor(resolved, link.section, from)) : undefined;
+          return resolved ? relativeNoteHref(sourceSlug, resolved, find.anchor(resolved, link, from)) : undefined;
         };
         const linked = findLinkSpans(expanded).reduceRight((markdown, link) => {
           const href = linkHref(link);

@@ -220,3 +220,15 @@ it("gives the same ids in an .svx page, a feed and an older version", async () =
   const version = await compileNoteVersion(ctx, { slug: "report", path: "Report.md", href: "/report/" }, { path: "Report.md", markdown: report }, { attachments: [], prefix: "../../", published: () => true });
   expect(ids(version.markup)).toEqual(expected);
 });
+
+// Proves a link that names an id, as one copied from the page does, keeps leading there when another heading has those words.
+it("leads a Markdown or HTML link that names an id to that id, and a wikilink to the words", async () => {
+  const report = "## Costs ![Chart](chart.svg)\n\n## Costs Chart";
+  const links = '[id](Report.md#costs-chart) <a href="Report.md#costs-chart">html</a> [[Report#Costs Chart|words]]';
+  const files = () => [note("Report.md", report), note("Links.md", links), note("Home.md", "![[Links]]"), asset("chart.svg")];
+  for (const path of ["Links.md", "Home.md"]) {
+    const { elements } = await build(files());
+    const ids = (await elements(path)).flatMap(({ properties }) => String(properties.href ?? "").split("report/#")[1] ?? []);
+    expect(ids).toEqual(["costs-chart", "costs-chart", "costs-"]);
+  }
+});

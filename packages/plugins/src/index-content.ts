@@ -57,8 +57,8 @@ function withMarkdown(ctx: PluginContext, entries: readonly IndexEntry[]): Index
     if (!file || entry.locked || source === undefined) return entry;
     const markdown = portableMarkdown(file, source, {
       note(link) {
-        const slug = isOwnSection(link) ? find.heading(file.slug, link.section!, file) && file.slug : find.note({ raw: "", ...link }, file);
-        const anchor = slug ? find.anchor(slug, link.section, file) : undefined;
+        const slug = isOwnSection(link) ? find.heading(file.slug, link, file) && file.slug : find.note({ raw: "", ...link }, file);
+        const anchor = slug ? find.anchor(slug, link, file) : undefined;
         const href = slug ? hrefs.get(slug) : undefined;
         return href && `${href}${anchor ? `#${anchor}` : ""}`;
       },

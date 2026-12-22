@@ -250,6 +250,13 @@ export function noteHeadings(markdown: string, embed: (inner: string) => string,
 export const findHeading = (headings: readonly NoteHeading[], name: string): NoteHeading | undefined =>
   [0, 1, 2].map((rank) => headings.find(({ names }) => names[rank] === name)).find(Boolean);
 
+/** A link's or an embed's section, and how it is written. */
+export type SectionLink = { readonly type: "wikilink" | "markdown" | "html"; readonly section?: string };
+
+/** The heading that `link` names. A Markdown or HTML link names an id, if there is one, and a wikilink the heading's words. */
+export const linkedHeading = (headings: readonly NoteHeading[], { type, section = "" }: SectionLink): NoteHeading | undefined =>
+  (type === "wikilink" ? undefined : headings.find(({ id }) => id !== undefined && id === section)) ?? findHeading(headings, slug(section));
+
 /**
  * The section of a note's source under `heading`, one of its `headings`, up to the next heading as high or higher. The
  * footnotes and link addresses it uses from elsewhere in the note follow it.

@@ -152,7 +152,7 @@ export const resolveLinks = definePlugin(() => ({
 
         rewrittenContent = replaceHtmlNoteLinks(rewrittenContent, ({ target, section }) => {
           const slug = find.note({ raw: "", target, type: "html" }, file);
-          return slug === null ? undefined : toRelativeNoteHref(file.slug, slug, find.anchor(slug, section, file));
+          return slug === null ? undefined : toRelativeNoteHref(file.slug, slug, find.anchor(slug, { type: "html", section }, file));
         });
 
         for (const rawLink of file.rawLinks ?? []) {
@@ -172,10 +172,10 @@ export const resolveLinks = definePlugin(() => ({
             continue;
           }
 
-          if (isOwnSection(rawLink) && find.heading(file.slug, rawLink.section!, file)) {
+          if (isOwnSection(rawLink) && find.heading(file.slug, rawLink, file)) {
             // The page doesn't count as one that links to itself.
             linkTargets[rawLink.raw] = routeHref(file.slug, ctx.config.mountPath);
-            rewrittenContent = replaceLinkMarkup(rewrittenContent, rawLink.raw, `#${find.anchor(file.slug, rawLink.section, file) ?? ""}`, label, rawLink.type, roamMedia);
+            rewrittenContent = replaceLinkMarkup(rewrittenContent, rawLink.raw, `#${find.anchor(file.slug, rawLink, file) ?? ""}`, label, rawLink.type, roamMedia);
             continue;
           }
 
@@ -186,7 +186,7 @@ export const resolveLinks = definePlugin(() => ({
             rewrittenContent = replaceLinkMarkup(
               rewrittenContent,
               rawLink.raw,
-              toRelativeNoteHref(file.slug, target, find.anchor(target, rawLink.section, file)),
+              toRelativeNoteHref(file.slug, target, find.anchor(target, rawLink, file)),
               label,
               rawLink.type,
               roamMedia,
