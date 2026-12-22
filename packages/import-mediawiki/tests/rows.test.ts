@@ -123,6 +123,24 @@ it(`keeps everything ${ARTICLES * PARAMETERS.length} random rows say, and follow
         () => ({ html: `<a rel="mw:WikiLink" class="new" href="./${encodeURIComponent(name.replace(" ", "_"))}?action=edit&amp;redlink=1">${own}</a>`, isText: false, isIn: has(own) }),
       ])();
     },
+    () => {
+      // Two addresses that only capitals tell apart, and a word beside a link that has it in its target.
+      const own = word("Path");
+      return oneOf<() => Said>([
+        () => ({ html: `<a href="https://a.example/${own}">https://a.example/${own}</a> (<a href="https://a.example/${own.toLowerCase()}">https://a.example/${own.toLowerCase()}</a>)`, isText: false, isIn: has(own, own.toLowerCase()) }),
+        () => {
+          targets.add(`${own} group`.toLowerCase());
+          labels.add("group");
+          return { html: `${own} <a rel="mw:WikiLink" href="./${own}_Group">Group</a>`, isText: false, isIn: (note) => (note.match(new RegExp(own, "g")) ?? []).length > 1 };
+        },
+      ])();
+    },
+    () => {
+      // The same number twice says more than once.
+      const number = String(100_000 + count++);
+      return { html: `${number} (${number})`, isText: true, isIn: (note) => (note.replaceAll(",", "").match(new RegExp(number, "g")) ?? []).length > 1 };
+    },
+    () => ({ html: oneOf([":)", "?", "–"]), isText: true, isIn: () => true }),
     () => ({ html: oneOf(["🇫🇷", "★", "→"]), isText: true, isIn: (note) => /🇫🇷|★|→/u.test(note) }),
     () => ({ html: oneOf(["active", "On Hold"]), isText: true, isIn: (note) => /active|on hold/i.test(note) }),
     () => ({ html: oneOf(["Unknown", "none", '"None"']), isText: true, isIn: () => true }),

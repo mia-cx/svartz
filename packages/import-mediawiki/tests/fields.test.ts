@@ -161,7 +161,7 @@ describe("values", () => {
   });
 
   it("become links to articles nobody wrote yet, as the wiki names them", async () => {
-    const written = `${link("Red Place", "the reds")} ${link("last line of art")}, Ymir, Dr. Kranz, mikey_rat, Chicago Fire FC, 東京都, ymir, Savoie., Paris etc.`;
+    const written = `${link("Red Place", "the reds")} ${link("last line of art")}, Ymir, Dr. Kranz, mikey_rat, Chicago Fire FC, 東京都, Savoie., Paris etc.`;
     expect(await convert({ friends: written })).toMatchObject({
       properties: { allies: ["[[Red Place|the reds]]", "[[Last line of art]]", "[[Ymir]]", "[[Dr. Kranz]]", "[[mikey_rat]]", "[[Chicago Fire FC]]", "[[東京都]]", "[[Savoie]]", "[[Paris]]"] }, body: "",
     });
@@ -215,6 +215,36 @@ describe("values", () => {
   it("keep a value of nothing but marks", async () => {
     expect(await convert({ motto: "???" })).toMatchObject({ properties: { motto: "???" }, body: "" });
     expect((await convert({ size: "???", friends: "!" })).body).toMatch(/\| Size \| \?\?\? \|\n\| Friends \| ! \|/);
+  });
+
+  it("keep a row that says more than its fields show", async () => {
+    const out = (url: string, label: string) => `<a rel="mw:ExtLink" href="${url}">${label}</a>`;
+    // A word that's only in a link's target isn't shown.
+    expect((await convert({ friends: `Former ${link("Former Alliance", "Alliance")}` })).body).toContain("| Friends | Former [[Former Alliance");
+    expect((await convert({ site: out("https://one.example/calendar/event", "Event Calendar") })).body).toContain("| Site | [Event Calendar](");
+    // Web addresses tell capitals apart.
+    expect((await convert({ site: `${out("https://one.example/Map", "https://one.example/Map")} (${out("https://one.example/map", "https://one.example/map")})` })).body).toContain("https://one.example/map");
+    // Each word of the row is covered once.
+    expect((await convert({ size: "109 (109)" })).body).toContain("| Size | 109 (109) |");
+    expect((await convert({ friends: "Ymir, Ymir" })).body).toContain("| Friends | Ymir, Ymir |");
+    expect((await convert({ friends: "Ymir, :)" })).body).toContain("| Friends | Ymir, :");
+    // Between two links "i" may be a word for "and". After one it's part of a name.
+    expect((await convert({ friends: `${link("Paris")} I` })).body).toContain("| Friends | [[Paris]] I |");
+    const blank = await convert({ friends: link("Unknown", "Still being negotiated"), motto: ":)", size: ":)" }, `${MAPPING}blank: [Unknown]\n`);
+    expect(blank.properties).toEqual({ type: "team", motto: ":)" });
+    expect(blank.body).toMatch(/\| Size \| :\\?\) \|\n\| Friends \| \[\[Unknown\\?\|Still being negotiated\]\] \|/);
+  });
+
+  it("name a person by their user page, which goes with the old wiki", async () => {
+    const profile = (query: string, label: string) => convert({ friends: `<a rel="mw:WikiLink" href="./User:MB36${query}">${label}</a>` });
+    expect(await profile("", "MB_36")).toMatchObject({ properties: { allies: ["[[MB36|MB_36]]"] }, body: "" });
+    const history = await profile("?action=history", "every edit");
+    expect(history.properties).toEqual({ type: "team" });
+    expect(history.body).toContain("https://small.example/wiki/User:MB36?action=history");
+  });
+
+  it("keep the lines of a text apart", async () => {
+    expect(await convert({ motto: `Red<br>Blue<br>${link("Paris")}` })).toMatchObject({ properties: { motto: "Red, Blue, [[Paris]]" }, body: "" });
   });
 
   it("keep a flag that stands alone", async () => {

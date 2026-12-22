@@ -804,8 +804,9 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
   const userNamespace = wiki.namespaces.find(({ id }) => id === USER_NAMESPACE)?.name;
   /** Whose user page a link leads to. */
   function userName(link: Element): string | undefined {
-    const title = articleTitle(linkUrl(attribute(link, "href") ?? "") ?? "");
-    const target = title ? plan.find(title) : undefined;
+    const address = readAddress(linkUrl(attribute(link, "href") ?? "") ?? "");
+    // With a query it asks for something else, such as the page's history.
+    const target = address?.title && (!address.hasQuery || hasClass(link, "new")) ? plan.find(address.title) : undefined;
     return target?.kind === "other" && target.title.startsWith(`${userNamespace}:`) ? wikilinkPart(target.title.slice(userNamespace!.length + 1)) : undefined;
   }
 
@@ -830,7 +831,7 @@ export function convertArticle(source: ArticleSource, { wiki, plan, note, hidden
         if (target.kind === "note") return link(target);
         if (target.kind === "unwritten") return link({ kind: "title", title: wikilinkPart(target.title) });
         const user = target.kind === "none" && target.isRefused ? undefined : userName(child);
-        // Somebody's user page doesn't come over, but it's them that the link names.
+        // Somebody's user page goes with the old wiki, and it's them that the link names.
         if (user !== undefined && plan.find(user).kind === "unwritten") return link({ kind: "title", title: user });
         // Only a web address is one that a field may hold.
         return link(target.kind === "url" && /^https?:/i.test(target.url) ? { kind: "url", url: target.url } : { kind: "nowhere" });

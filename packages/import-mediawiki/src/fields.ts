@@ -150,8 +150,9 @@ const joined = (pieces: readonly Piece[]): Piece[] => pieces.reduce<Piece[]>((al
   return last?.kind === "text" && piece.kind === "text" ? [...all.slice(0, -1), { kind: "text", text: last.text + piece.text }] : [...all, piece];
 }, []);
 
-/** The words in a text, with flags, symbols and marks that say something, such as a lone "?", as words of their own. */
-const wordsOf = (text: string): string[] => text.normalize("NFC").toLowerCase().match(/[\p{L}\p{N}\p{M}]+|\p{RI}{2}|[\p{S}\p{Extended_Pictographic}?!%&#@*_]/gu) ?? [];
+/** Everything visible in a text but the quotes and commas around its words: each word, flag, symbol and mark. */
+const wordsOf = (text: string): string[] => text.normalize("NFC").toLowerCase().match(/[\p{L}\p{N}\p{M}]+|\p{RI}{2}|[^\s\p{L}\p{N}\p{M}"“”«»,;•·]/gu) ?? [];
+const SEPARATORS = /[,;\n•·]/;
 /** What only stands between two links. */
 const CONNECTIVE = /^(?:and|et|und|y|e|en|og|och|i|&|\+)$/i;
 
@@ -160,18 +161,24 @@ function itemsOf(pieces: readonly Piece[], { isBlank }: Names): Item[] {
   const all = joined(pieces);
   const isBeside = (piece: Piece | undefined) => piece !== undefined && piece.kind !== "break";
   return all.flatMap((piece, index): Item[] => {
-    if (piece.kind === "break" || (piece.kind === "link" && piece.to.kind === "title" && isBlank(piece.to.title))) return [];
-    if (piece.kind !== "text") return [{ piece, text: tidy(piece.text), isApart: true }];
-    const parts = piece.text.split(/[,;\n•·]/);
+    if (piece.kind === "break") return [];
+    if (piece.kind !== "text") {
+      const item = { piece, text: tidy(piece.text), isApart: true };
+      return piece.kind === "link" && piece.to.kind === "title" && isBlank(piece.to.title) && isBlank(item.text) ? [] : [item];
+    }
+    const [before, after] = [all[index - 1], all[index + 1]];
+    if (before?.kind === "link" && after?.kind === "link" && CONNECTIVE.test(oneLine(piece.text.replaceAll(",", " ")))) return [];
+    const parts = piece.text.split(SEPARATORS);
     return parts.map((part, place): Item => ({
       piece: { kind: "text", text: part }, text: tidy(part),
-      isApart: !(place === 0 && isBeside(all[index - 1])) && !(place === parts.length - 1 && isBeside(all[index + 1])),
-    })).filter(({ text, isApart }) => wordsOf(text).length > 0 && !isBlank(text) && (isApart || !CONNECTIVE.test(text)));
+      isApart: !(place === 0 && isBeside(before)) && !(place === parts.length - 1 && isBeside(after)),
+    })).filter(({ text }) => wordsOf(text).length > 0 && !isBlank(text));
   });
 }
 
 // What a row says and what a field holds are both lists of these, so the one can be compared with the other.
-const leadsTo = (target: string) => `→ ${target.toLowerCase()}`;
+const leadsTo = (title: string) => `→ ${title.toLowerCase()}`;
+const leadsOut = (url: string) => `→ ${url}`;
 const shows = (image: string) => `an image at ${image}`;
 const NOBODY_HOLDS = "something no field can hold";
 
@@ -181,7 +188,9 @@ function saidBy({ piece, text }: Item): string[] {
   if (piece.kind === "other") return [NOBODY_HOLDS];
   if (piece.kind !== "link") return wordsOf(text);
   const { to } = piece;
-  return [...wordsOf(text), to.kind === "nowhere" ? NOBODY_HOLDS : leadsTo(to.kind === "note" ? to.note.path : to.kind === "title" ? to.title : to.url)];
+  if (to.kind === "nowhere") return [...wordsOf(text), NOBODY_HOLDS];
+  if (to.kind === "url") return [...wordsOf(text), leadsOut(to.url)];
+  return [...wordsOf(text), leadsTo(to.kind === "note" ? to.note.path : to.title)];
 }
 
 /** A field with what it got, and everything that says. */
@@ -191,24 +200,31 @@ interface Reading {
   readonly says: readonly string[];
 }
 
+const withoutScheme = (address: string) => address.replace(/^https?:\/\/|\/$/g, "");
 const WIKILINK = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
 function reading(rule: FieldRule, value: Fields[string], from: readonly Piece[]): Reading {
   const written = [value].flat().join(" ");
   // A date or number says what the words it was read from say.
   if (rule.kind === "date" || rule.kind === "number" || rule.kind === "choice") return { rule, value, says: wordsOf(textOf(from)) };
   if (rule.kind === "media") return { rule, value, says: [shows(written)] };
-  if (rule.kind === "url") return { rule, value, says: [leadsTo(written), ...wordsOf(written)] };
-  return { rule, value, says: [...wordsOf(written), ...[...written.matchAll(WIKILINK)].map(([, target]) => leadsTo(target!))] };
+  if (rule.kind === "url") {
+    // Readers see the address, so what the wiki called it is held only when that's the address too.
+    const isAddress = (text: string) => withoutScheme(text) === withoutScheme(written);
+    return { rule, value, says: [leadsOut(written), ...from.flatMap(({ text }) => (isAddress(tidy(text)) ? wordsOf(tidy(text)) : []))] };
+  }
+  // Readers see a link's label, and its target only when it has none.
+  const seen = written.replace(WIKILINK, (_link, target: string, label?: string) => label ?? target);
+  return { rule, value, says: [...wordsOf(seen), ...[...written.matchAll(WIKILINK)].map(([, target]) => leadsTo(target!))] };
 }
 
 /** The link for an item: to where the wiki's own link leads, or to what plain text names. */
-function linkFor({ piece, text, isApart }: Item, { findNote, mayLink, mayName }: Names): string | undefined {
+function linkFor({ piece, text, isApart }: Item, { findNote, mayLink, mayName, isBlank }: Names): string | undefined {
   if (!mayName(text)) return undefined;
   if (piece.kind === "link" && piece.to.kind === "note") {
     // An article among its own friends says nothing.
     return findNote(piece.to.note.wikiTitle) && wikilink(piece.to.note.path, text);
   }
-  if (piece.kind === "link" && piece.to.kind === "title") return mayLink(piece.to.title) ? wikilink(piece.to.title, text) : undefined;
+  if (piece.kind === "link" && piece.to.kind === "title") return !isBlank(piece.to.title) && mayLink(piece.to.title) ? wikilink(piece.to.title, text) : undefined;
   const note = findNote(text);
   // Beside an address, the label is all there is to name somebody by. It still isn't an article the link doesn't lead to.
   if (piece.kind === "link") return piece.to.kind === "url" && !note && isName(text) && mayLink(text) ? wikilink(text) : undefined;
@@ -233,6 +249,7 @@ function readText(pieces: readonly Piece[], { mayLink, mayName }: Names): string
   const written = textOf(pieces);
   if (MAIL.test(written)) return undefined;
   return textOf(pieces.map((piece): Piece => {
+    if (piece.kind === "break") return piece;
     const plain = { kind: "text", text: piece.text.replaceAll("[[", "[ [") } as const;
     if (piece.kind !== "link" || !mayName(piece.text)) return plain;
     if (piece.to.kind === "note") return { kind: "text", text: wikilink(piece.to.note.path, piece.text) };
@@ -285,14 +302,26 @@ function readFields(rules: readonly FieldRule[], pieces: readonly Piece[], names
   for (const [index, part] of splitAtBrackets(pieces).slice(0, rules.length).entries()) {
     const value = readValue(rules[index]!, part, names);
     if (value === undefined) break;
-    readings.push(reading(rules[index]!, value, part));
+    const own = reading(rules[index]!, value, part);
+    // Two fields say by themselves what the brackets between them do.
+    readings.push(index === 0 ? own : { ...own, says: [...own.says, "(", ")"] });
   }
   return readings;
 }
 
-/** What `items` say that `held` doesn't, in the wiki's words; undefined when nothing's missing. */
-function missingFrom(items: readonly Item[], held: ReadonlySet<string>): string | undefined {
-  const missing = items.filter((item) => !saidBy(item).every((one) => held.has(one)));
+/**
+ * What `items` say that `held` doesn't, in the wiki's words; undefined when nothing's missing. Everything held stands for
+ * one thing said, so a number that's there twice has to be held twice.
+ */
+function missingFrom(items: readonly Item[], held: readonly string[]): string | undefined {
+  const left = new Map<string, number>();
+  for (const one of held) left.set(one, (left.get(one) ?? 0) + 1);
+  const isHeld = (one: string) => {
+    const count = left.get(one) ?? 0;
+    left.set(one, count - 1);
+    return count > 0;
+  };
+  const missing = items.filter((item) => saidBy(item).map(isHeld).includes(false));
   const names = missing.map(({ piece, text }) => text || (piece.kind === "image" ? "an image" : piece.kind === "link" ? "a link" : "a footnote"));
   return names.length > 0 ? names.join(", ") : undefined;
 }
@@ -347,7 +376,7 @@ export function readInfobox(box: Element, { rule, template, parameters, titles, 
     const rules = Object.hasOwn(rule.fields, name) ? rule.fields[name]! : undefined;
     if (!rules) continue;
     const value = pieces(findElement(node, (child) => hasClass(child, "pi-data-value")) ?? node);
-    const held = new Set<string>();
+    const held: string[] = [];
     const readings = readFields(rules, value, names);
     /** The field to blame for what's missing: the first that got nothing, or else the last. */
     let lacking = rules[Math.min(readings.length, rules.length - 1)]!.field;
@@ -355,7 +384,7 @@ export function readInfobox(box: Element, { rule, template, parameters, titles, 
       const before = fields.get(field);
       if (before === undefined) fields.set(field, got);
       // Another parameter may have filled the field. What only the template says counts for nothing beside it.
-      if (before === undefined || String(before) === String(got) || isDefault(node)) says.forEach((one) => held.add(one));
+      if (before === undefined || String(before) === String(got) || isDefault(node)) held.push(...says);
       else lacking = field;
     }
     const missing = missingFrom(itemsOf(value, names), held);
