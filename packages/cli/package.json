@@ -58,7 +58,7 @@
     "@tailwindcss/vite": "^4.3.5",
     "chokidar": "^5.0.0",
     "commander": "^13.0.0",
-    "effect": "^3.19.19",
+    "effect": "^3.22.6",
     "mdsvex": "^0.12.6",
     "svelte": "^5.58.0"
   },
