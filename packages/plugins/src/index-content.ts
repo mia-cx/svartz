@@ -24,7 +24,7 @@ import type {
 import { countWords, extractDescription, stripMarkdownToText } from "./internal/parse";
 import { normalizeDateTime, publicationOverride } from "./internal/datetime";
 import { allocateRedirects, alternateNames, markdownHref, routeHref } from "./internal/routes";
-import { folderNoteRank, isFolderNote, normalizeSlugSegment } from "./internal/slug";
+import { folderNoteRank, isFolderNote, normalizeSlugSegment, tagFromTitle } from "./internal/slug";
 import { portableMarkdown } from "./internal/agent-markdown";
 import { createAssetResolver } from "./internal/asset-references";
 import { buildSlugMap, resolveLink } from "./internal/resolve";
@@ -145,6 +145,14 @@ export const indexContent = definePlugin(() => ({
       const protectedEntries = new Map<string, IndexEntry[]>();
       const search: SearchDocument[] = [];
       const tagCounts = new Map<string, number>();
+      // How public notes' categories read, by tag. One only protected notes have stays out of the public index.
+      const categoryTitles = new Map<string, string>();
+      for (const file of ctx.files) {
+        for (const title of file.protection ? [] : file.categories ?? []) {
+          const tag = tagFromTitle(title);
+          if (tag && !categoryTitles.has(tag)) categoryTitles.set(tag, title);
+        }
+      }
       const folderMembers = new Map<string, string[]>();
       const folderNotes = new Map<string, { slug: string; rank: number; title?: string }>();
       const noteRouteSet = new Set<string>();
@@ -181,8 +189,14 @@ export const indexContent = definePlugin(() => ({
           ...(Array.isArray(frontmatter[fm.tagsField]) ? frontmatter[fm.tagsField] as unknown[] : [])
             .filter((tag): tag is string => typeof tag === "string")
             .map((tag) => tag.trim().replace(/^#/, "").toLowerCase())
-            .filter(Boolean),
+            .filter(Boolean)
+            // `Griefed artworks` typed as a tag means the category of that name, which has a hyphen in its tag.
+            .map((tag) => {
+              const hyphenated = tag.replace(/\s+/g, "-");
+              return categoryTitles.has(hyphenated) ? hyphenated : tag;
+            }),
           ...(file.inlineTags ?? []),
+          ...(file.categories ?? []).map(tagFromTitle).filter(Boolean),
         ])];
 
         const aliases = alternateNames(frontmatter, fm.aliasesField);
@@ -358,7 +372,7 @@ export const indexContent = definePlugin(() => ({
         .sort(([left], [right]) => left.localeCompare(right))
         .map(([slug, noteCount]) => ({
           slug,
-          title: slug,
+          title: categoryTitles.get(slug) ?? slug,
           noteCount,
           href: routeHref(`${routeConfig.tags}/${slug}`, mountPath),
         }));

@@ -32,6 +32,18 @@ export const fileToSlug = (filePath: string): string => {
   return slug;
 };
 
+/**
+ * A category's title as Obsidian spells a tag: `Griefed artworks` → `griefed-artworks`. A slash nests one tag in
+ * another.
+ */
+export const tagFromTitle = (title: string): string =>
+  title
+    .toLowerCase()
+    .split("/")
+    .map((part) => part.replace(/[^-_\p{L}\p{M}\p{N}\p{Extended_Pictographic}]+/gu, "-").replace(/^-+|-+$/g, ""))
+    .filter(Boolean)
+    .join("/");
+
 /** {@link folderNoteRank} of a file that isn't a folder note. */
 const NOT_FOLDER_NOTE = 3;
 
