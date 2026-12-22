@@ -624,7 +624,7 @@ describe("a report about an upload", () => {
   const row = async (site: Site, cookie: string, query = "") => (await panel(site, cookie, query))!.split('<li class="sv-moderation-report"')[1]!;
 
   // Proves what a moderator sees: who uploaded it, the pages that show it, and the picture only once asked for.
-  it("names the uploader and the pages that show it, and keeps the picture folded away", async () => {
+  it("names the uploader and the pages that show it, and the picture only once asked for", async () => {
     const { site, ada, alan, name } = await withUpload();
     expect((await report(site, ada, { kind: "media", id: name })).status).toBe(201);
 
@@ -633,10 +633,13 @@ describe("a report about an upload", () => {
     expect(html).toMatch(/Image uploaded by @grace/);
     expect(html).toContain('Used on <a href="/notes/garden/">Garden</a>');
     expect(html).not.toContain("gone");
-    const [folded] = /<details[^>]*>.*?<\/details>/s.exec(html)!;
-    expect(folded).toMatch(/^<details class="[^"]*">/);
-    expect(folded).toContain(`<img src="${MEDIA}/${name}/" alt="The reported image" loading="lazy">`);
-    expect(html.replace(folded, "")).not.toContain("<img");
+    const { report: { id } } = await (await report(site, ada, { kind: "media", id: name })).json() as { report: { id: string } };
+    // Nothing for a browser to fetch until he asks, with or without scripts.
+    expect(html).not.toContain(MEDIA);
+    expect(html).toContain(`<a href="${PANEL}?look=${id}#report-${id}">Show image</a>`);
+    const looking = await row(site, alan, `?look=${id}`);
+    expect(looking).toContain(`<img src="${MEDIA}/${name}/" alt="The reported image">`);
+    expect(looking).toContain(`<a href="${PANEL}#report-${id}">Hide image</a>`);
     // Alan may handle reports, but not remove files.
     expect(html).not.toContain("Remove image");
   });
@@ -664,8 +667,8 @@ describe("a report about an upload", () => {
     expect(open).toContain('<span class="sv-account-tag">Removed</span>');
     await post(site, alan, `${ENDPOINT}/reports/${id}/resolve/`);
     const audit = await site.page("/notes/-/dashboard/moderation/audit/", alan);
-    for (const html of [open!, (await panel(site, alan, "?view=closed"))!, "html" in audit! ? audit.html : ""]) {
-      expect(html).not.toMatch(/<img|<video|<details class="sv-moderation-preview/);
+    for (const html of [open!, (await panel(site, alan, `?look=${id}`))!, (await panel(site, alan, `?view=closed&look=${id}`))!, "html" in audit! ? audit.html : ""]) {
+      expect(html).not.toMatch(/<img|<video|Show image/);
       expect(html).not.toContain(`${MEDIA}/${name}/"`);
     }
   });
@@ -725,7 +728,19 @@ describe("a report about an upload", () => {
     const html = await row(site, alan);
 
     expect(html).toContain(`<a href="${MEDIA}/${name}/" download>Download file</a>`);
-    expect(html).not.toContain("<details");
+    expect(html).not.toContain("Show file");
+  });
+
+  it("lists the rest of the queue beside a report of a kind it doesn't know, as after a rollback", async () => {
+    const { db, site, ada, alan } = await withUpload();
+    await report(site, ada, { kind: "page", id: "garden" });
+    await fileReport(db, { vault: "notes", target: { kind: "hologram" as "page", id: "x" }, reason: "From a newer version.", reporter: "someone" });
+
+    const html = (await panel(site, alan))!;
+
+    expect(html).toContain("Couldn't show what this report is about.");
+    expect(html).toContain("From a newer version.");
+    expect(html).toContain('href="/notes/garden/"');
   });
 
   it("keeps the reports a site already has when it learns the new kind", async () => {

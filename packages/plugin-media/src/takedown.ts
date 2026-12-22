@@ -3,11 +3,11 @@
  *
  * `removed_at` on the file's row goes first, in one transaction with its audit entry. From then on every vault answers
  * 410 for it and refuses to store it, whatever its bucket still holds. Deleting the bytes comes after and may fail, or
- * belong to a vault with another bucket, which only that vault can reach. So each vault records the files its own
- * bucket is clear of, and {@link sweep} deletes what is left whenever the vault answers for uploads.
+ * belong to a vault with another bucket, which only that vault can reach. So every takedown is kept, each vault records
+ * those its own bucket is clear of, and {@link sweep} deletes what is left whenever the vault answers for uploads.
  */
 import { auditIfChanged, type AuditEntry } from "@svartz/auth/server";
-import { fileName, type MediaStorage } from "./upload";
+import { fileName, objectKey, type MediaStorage } from "./upload";
 import { findFile, type StoredFile } from "./store";
 
 /** Files one sweep deletes; the next takes the rest. */
@@ -15,15 +15,15 @@ const SWEEP_SIZE = 100;
 
 /** Delete from `vault`'s bucket the files taken down since it was last clear of them, the newest takedown first. */
 export async function sweep({ database, bucket }: MediaStorage, vault: string): Promise<void> {
-  const { results } = await database.prepare(`SELECT hash, extension, removed_at FROM media_files f WHERE removed_at IS NOT NULL
-      AND NOT EXISTS (SELECT 1 FROM media_purges p WHERE p.hash = f.hash AND p.vault = ? AND p.removed_at = f.removed_at)
+  const { results } = await database.prepare(`SELECT hash, extension, generation FROM media_removals r
+      WHERE NOT EXISTS (SELECT 1 FROM media_purges p WHERE p.vault = ? AND p.hash = r.hash AND p.generation = r.generation)
       ORDER BY removed_at DESC LIMIT ?`)
-    .bind(vault, SWEEP_SIZE).all<Pick<StoredFile, "hash" | "extension"> & { removed_at: string }>();
+    .bind(vault, SWEEP_SIZE).all<Pick<StoredFile, "hash" | "extension" | "generation">>();
   if (results.length === 0) return;
   // Deleting an object a bucket never had succeeds too, so every vault clears itself of every file.
-  await bucket.delete(results.map(fileName));
-  await database.batch(results.map(({ hash, removed_at }) =>
-    database.prepare("INSERT OR REPLACE INTO media_purges (hash, vault, removed_at) VALUES (?, ?, ?)").bind(hash, vault, removed_at)));
+  await bucket.delete(results.map(objectKey));
+  await database.batch(results.map(({ hash, generation }) =>
+    database.prepare("INSERT OR IGNORE INTO media_purges (vault, hash, generation) VALUES (?, ?, ?)").bind(vault, hash, generation)));
 }
 
 const entry = (actor: AuditEntry["actor"], verb: "remove" | "allow", file: StoredFile, vault: string): AuditEntry =>
@@ -37,8 +37,12 @@ export async function takeDown(storage: MediaStorage, vault: string, hash: strin
   const { database } = storage;
   const file = await findFile(database, hash);
   if (!file) return "missing";
+  const now = new Date().toISOString();
+  // Each statement lands only when the one before it changed something, so a second takedown changes nothing.
   await database.batch([
-    database.prepare("UPDATE media_files SET removed_at = ? WHERE hash = ? AND removed_at IS NULL").bind(new Date().toISOString(), hash),
+    database.prepare("UPDATE media_files SET removed_at = ? WHERE hash = ? AND removed_at IS NULL").bind(now, hash),
+    database.prepare(`INSERT INTO media_removals (hash, generation, extension, removed_at)
+      SELECT ?1, (SELECT COUNT(*) FROM media_removals WHERE hash = ?1), ?2, ?3 WHERE changes() > 0`).bind(hash, file.extension, now),
     auditIfChanged(database, entry(actor, "remove", file, vault)),
   ]);
   try {
@@ -51,7 +55,7 @@ export async function takeDown(storage: MediaStorage, vault: string, hash: strin
 }
 
 /**
- * Let a file that was taken down be uploaded again. Its bytes are gone, so its address answers 404 until someone does.
+ * Let a file that was taken down be uploaded again. Its bytes are gone, or soon will be, so its address answers 404 until someone does.
  * Answers `missing` for a file the site doesn't know; one that isn't taken down stays as it is.
  */
 export async function allow({ database }: MediaStorage, vault: string, hash: string, actor: AuditEntry["actor"]): Promise<"allowed" | "missing"> {

@@ -44,7 +44,7 @@ export interface UploadedFile {
   readonly removed: boolean;
   /** Whether it was taken down but its stored copy isn't deleted yet. */
   readonly pending: boolean;
-  /** The slugs of the published pages that name it. */
+  /** The slugs of the published pages that show it. */
   readonly pages: readonly string[];
 }
 

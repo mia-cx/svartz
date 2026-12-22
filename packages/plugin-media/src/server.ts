@@ -43,7 +43,7 @@ export interface MediaOptions {
 /** What the server module receives: the options with every default filled in. */
 export type MediaServerOptions = Required<MediaOptions>;
 
-/** What the build tells the server: the slugs of the pages that name each file, unpublished and protected ones left out. */
+/** What the build tells the server: the slugs of the pages that show each file, unpublished and protected ones left out. */
 export interface MediaData {
   readonly uses: Readonly<Record<string, readonly string[]>>;
 }
@@ -56,7 +56,7 @@ export interface UploadedFile {
   readonly removed: boolean;
   /** Whether it was removed but this vault's bucket still holds its bytes. */
   readonly pending: boolean;
-  /** The slugs of the published pages that name it. */
+  /** The slugs of the published pages that show it. */
   readonly pages: readonly string[];
 }
 

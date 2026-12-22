@@ -5,7 +5,7 @@
 import { MEDIA_TYPES, mediaReference, type MediaKind } from "@svartz/plugins/media";
 import { identify } from "./identify";
 import { MEGABYTE, type KindLimits } from "./limits";
-import { findFile, forgetPurges, migrate, recordFile, type Database, type StoredFile } from "./store";
+import { findFile, forgetPurges, migrate, nextGeneration, recordFile, type Database, type StoredFile } from "./store";
 
 /** The slice of Cloudflare's `R2Bucket` the plugin uses. */
 export interface Bucket {
@@ -39,7 +39,7 @@ export interface Upload {
 export interface Media {
   /** What pages write to show the file: `media:<hash>.<extension>`, with an image's size after it. */
   readonly reference: string;
-  /** `<hash>.<extension>`, its name in R2 and in its URL. */
+  /** `<hash>.<extension>`, its name in its URL. */
   readonly name: string;
   /** Its `Content-Type`. */
   readonly type: string;
@@ -73,6 +73,13 @@ const HEAD_BYTES = 512 * 1024;
 const PLURALS = { image: "images", video: "videos", file: "PDFs" } as const satisfies Record<MediaKind, string>;
 
 export const fileName = ({ hash, extension }: Pick<StoredFile, "hash" | "extension">): string => `${hash}.${extension}`;
+
+/**
+ * Where a file's bytes are in R2: its name, and once it has been taken down, how many times. A copy that a slow or
+ * failed deletion left behind is then never the one a later upload is served from, nor the other way round.
+ */
+export const objectKey = ({ generation, ...file }: Pick<StoredFile, "hash" | "extension" | "generation">): string =>
+  `${fileName(file)}${generation > 0 ? `.${generation}` : ""}`;
 
 function mediaOf(file: StoredFile): Media {
   const name = fileName(file);
@@ -142,7 +149,7 @@ export async function storeUpload({ database, bucket }: MediaStorage, upload: Up
     if (known?.removed) return takenDown();
     // A file has one row for the whole site, but vaults may keep separate buckets, and a bucket can lose an object.
     // Where this one lacks it, store it as if it were new.
-    if (known && await bucket.head(fileName(known))) return { media: mediaOf(known), created: false };
+    if (known && await bucket.head(objectKey(known))) return { media: mediaOf(known), created: false };
 
     // Node, under `svartz dev` or in a script, can't stream to R2, so there the whole file is read, and a byte more
     // would show it's longer than it claims.
@@ -159,8 +166,8 @@ export async function storeUpload({ database, bucket }: MediaStorage, upload: Up
     const Streaming = ended ? undefined : FixedLengthStream;
     if (!Streaming && head.byteLength !== bytes) return mismatch();
 
-    const file = { hash, bytes, ...identified };
-    const put = (body: ReadableStream | Uint8Array) => bucket.put(fileName(file), body, { sha256: hash, httpMetadata: { contentType: type } });
+    const file = { hash, bytes, ...identified, generation: known?.generation ?? await nextGeneration(database, hash) };
+    const put = (body: ReadableStream | Uint8Array) => bucket.put(objectKey(file), body, { sha256: hash, httpMetadata: { contentType: type } });
     try {
       await (Streaming ? putStream(Streaming, put, head, reader, bytes) : put(head));
     } catch (error) {
@@ -169,11 +176,12 @@ export async function storeUpload({ database, bucket }: MediaStorage, upload: Up
     }
 
     const created = await recordFile(database, file, upload.uploader);
-    if (!created && (await findFile(database, hash))?.removed) {
+    const current = created ? undefined : await findFile(database, hash);
+    if (!created && (!current || current.removed || current.generation !== file.generation)) {
       // Taken down while these bytes were on their way, so the put above brought them back. If deleting them fails
       // here, a sweep does it, now that nothing says the bucket is clear.
-      await forgetPurges(database, hash);
-      await bucket.delete(fileName(file));
+      await forgetPurges(database, file);
+      await bucket.delete(objectKey(file));
       return takenDown();
     }
     return { media: mediaOf({ ...file, removed: false }), created };

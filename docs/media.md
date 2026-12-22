@@ -110,9 +110,9 @@ With [`@svartz/plugin-moderation`](moderation.md) on the vault, readers report a
 - Uploading the same file is refused. Changing a single byte makes another file, so this stops a repeat, not a determined person.
 - The audit log has `media:file:remove` on `media:<hash>.<extension>`, with no picture and no link to one.
 
-The database is changed first, in one transaction with the audit entry, and the bytes are deleted from R2 after. When that fails, the takedown stands and the report says the stored copy is still being deleted. The site tries again on requests for uploads, at most once a minute, and whenever the removed file itself is asked for. A vault with a bucket of its own deletes its copy the same way, the next time it answers for uploads. Until then the copy sits in a private bucket that nothing serves.
+The database is changed first, in one transaction with the audit entry, and the bytes are deleted from R2 after. When that fails, the takedown stands and the report says the stored copy is still being deleted. The site tries again on requests for uploads, at most once a minute, and whenever the removed file itself is asked for. A vault with a bucket of its own deletes its copy the same way, the next time it answers for uploads. Until then the copy sits in a private bucket that nothing serves, and it never comes back: a file allowed and uploaded again is stored under a key of its own.
 
-A takedown can't be undone, since the bytes are gone. **Allow image again** on the report, open or closed, lifts the refusal: the file can be uploaded again, and its address answers 404 until it is. The audit log records it as `media:file:allow`.
+A takedown can't be undone, since the bytes are gone. **Allow image again** on the report, open or closed, lifts the refusal: the file can be uploaded again, and its address answers 404 until it is. Each vault still deletes the old copy it holds. The audit log records it as `media:file:allow`.
 
 Suspending an account leaves its uploads up.
 

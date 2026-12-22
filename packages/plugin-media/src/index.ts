@@ -7,8 +7,8 @@
  */
 import { fileURLToPath } from "node:url";
 import { definePlugin, getCompilerContributions, type NormalizedSvartzPlugin, type PluginContext, type SvartzPlugin } from "@svartz/core";
-import { mediaEmbeds } from "@svartz/plugins";
-import { MEDIA_TYPES, parseMediaName, rehypeMedia } from "@svartz/plugins/media";
+import { mediaEmbeds, mediaNames } from "@svartz/plugins";
+import { MEDIA_TYPES, parseMediaReference, rehypeMedia } from "@svartz/plugins/media";
 import type { BrowserOptions } from "./browser";
 import { DEFAULT_LIMITS } from "./limits";
 import { PERMISSIONS } from "./permissions";
@@ -59,18 +59,23 @@ function checkVault(vault: { readonly id: string; readonly target: { readonly ty
   if (!auth?.server || auth.disabled) fail(`vault "${vault.id}" enables media without auth; add auth({ providers: … }) to the same vault`);
 }
 
+/** Every string in a frontmatter value, however deep. */
+function* strings(value: unknown): Generator<string> {
+  if (typeof value === "string") yield value;
+  else if (typeof value === "object" && value !== null) for (const each of Object.values(value)) yield* strings(each);
+}
+
 /**
- * The slugs of the pages that name each file, in their text or a field, for a moderator deciding what to do with it.
- * Protected pages stay out: that they use a file is theirs to tell.
+ * The slugs of the pages that show each file, in their text, a field or a note they embed, for a moderator deciding
+ * what to do with it. Protected pages stay out: that they use a file is theirs to tell.
  */
 function usesOf(ctx: PluginContext): MediaData["uses"] {
-  const sources = ctx.meta.get("sourceBodies") as ReadonlyMap<string, string> | undefined;
   const uses: Record<string, string[]> = {};
-  for (const file of ctx.files) {
-    if (!NOTE.test(file.path) || file.protection) continue;
-    const text = `${JSON.stringify(file.frontmatter ?? {})}\n${sources?.get(file.path) ?? file.content}`;
-    const names = new Set([...text.matchAll(/\bmedia:([\da-f]{64}\.[a-z\d]+)/g)].map(([, name]) => name!));
-    for (const name of names) if (parseMediaName(name)) (uses[name] ??= []).push(file.slug);
+  for (const { path, slug, content, frontmatter, protection } of ctx.files) {
+    if (!NOTE.test(path) || protection) continue;
+    // By now the notes a page embeds are part of its content.
+    const fields = [...strings(frontmatter)].flatMap((value) => parseMediaReference(value.trim())?.name ?? []);
+    for (const name of new Set([...mediaNames(content), ...fields])) (uses[name] ??= []).push(slug);
   }
   return uses;
 }

@@ -7,8 +7,8 @@
  * one saved (a direct commit, a submission or its merge commit, as submissions' records name who saved it) links
  * viewers holding `moderation:accounts:write` to the Suspensions panel's form for that account. With history on the
  * vault, a report about a commit links viewers holding `history:reverts:write` on a page it changed to that page's diff for the
- * commit, where history's Revert form is. An uploaded file shows only once a moderator unfolds it, and only while its
- * report is open and the file is up; removing it asks first, at `?remove=<report id>`. Reporters are never shown.
+ * commit, where history's Revert form is. An uploaded file shows only once a moderator asks, at `?look=<report id>`, and only while
+ * its report is open and the file is up; removing it asks first, at `?remove=<report id>`. Reporters are never shown.
  *
  * A view reads what its reports are about in a fixed number of D1 calls, however many it lists: a free Worker gets 50
  * a request, and `tests/panel-cost.test.ts` counts them.
@@ -189,7 +189,7 @@ async function lookUp(context: PageContext, data: BuildData, viewer: Account | n
 }
 
 /** Says what each report is about, with what this vault knows of it now, and offers the owning plugins' actions. */
-function describer(context: PageContext, data: BuildData, known: Known, page: number) {
+function describer(context: PageContext, data: BuildData, known: Known, page: number, looking: string | null) {
   const vault = context.vault.id;
   const root = vaultPath(context);
   // Page URLs from the build are below the deployment base.
@@ -258,7 +258,7 @@ function describer(context: PageContext, data: BuildData, known: Known, page: nu
           actions.push(`<a class="sv-account-button" href="${escape(`${reportsPath(context)}?remove=${report.id}`)}" aria-describedby="${describedBy}">Remove ${noun}</a>`);
         }
         actions.push(...suspendLink(uploader, report.id, describedBy));
-        return { ...about, ...!file.removed && { look: lookAt(file.kind, url) }, actions };
+        return { ...about, ...!file.removed && { look: lookAt(context, report, file.kind, url, looking === report.id) }, actions };
       }
       case "submission": {
         const submissions = data.submissions;
@@ -287,24 +287,29 @@ function describer(context: PageContext, data: BuildData, known: Known, page: nu
           actions: open ? [...reverts, ...suspendLink(editor(known.edits.commits.get(id)), report.id, describedBy)] : [],
         };
       }
+      // Stored by a newer version of this plugin, before a rollback.
+      default:
+        return UNDESCRIBED;
     }
   };
 }
 
-/** Links to the published pages that name `file`, or `""` when none does. Pages gone since the media plugin's build are left out. */
+/** Links to the published pages that show `file`, or `""` when none does. Pages gone since the media plugin's build are left out. */
 const usedOn = (data: BuildData, file: UploadedFile, link: (slug: string) => string): string =>
   file.pages.filter((slug) => publishedPage(data, slug)).map(link).join(", ");
 
 /**
- * What lets a moderator see a file they may not want to: folded away, and not even fetched until they unfold it, which
- * `loading` and `preload` see to. A PDF opens outside the page, so it's a download.
+ * What lets a moderator see a file they may not want to: a link that shows it, at `?look=<report id>`, so a browser is
+ * never even told where it is until they ask. A PDF opens outside the page, so it's a download.
  */
-function lookAt(kind: UploadedFile["kind"], url: string): string {
+function lookAt(context: PageContext, report: Report, kind: UploadedFile["kind"], url: string, looking: boolean): string {
   if (kind === "file") return `<p class="sv-moderation-uses"><a href="${escape(url)}" download>Download file</a></p>`;
-  const shown = kind === "image"
-    ? `<img src="${escape(url)}" alt="The reported image" loading="lazy">`
-    : `<video src="${escape(url)}" controls playsinline preload="none" aria-label="The reported video"></video>`;
-  return `<details class="sv-moderation-look"><summary>Show ${FILE_LABELS[kind][1]}</summary>${shown}</details>`;
+  const noun = FILE_LABELS[kind][1];
+  const link = `${reportsPath(context)}${looking ? "" : `?look=${report.id}`}#report-${report.id}`;
+  const shown = !looking ? "" : kind === "image"
+    ? `<img src="${escape(url)}" alt="The reported image">`
+    : `<video src="${escape(url)}" controls playsinline preload="metadata" aria-label="The reported video"></video>`;
+  return `<div class="sv-moderation-look sv-moderation-uses"><a href="${escape(link)}">${looking ? "Hide" : "Show"} ${noun}</a>${shown}</div>`;
 }
 
 /**
@@ -354,7 +359,7 @@ function reportItem(report: Report, shown: Shown, context: PageContext): string 
   ];
   const actions = buttons.length === 0 ? "" : `<div class="sv-moderation-actions">${buttons.join("")}</div>`;
   return `<li class="sv-moderation-report" id="${id}">
-<p class="sv-moderation-meta"><span class="sv-moderation-kind">${KIND_LABELS[report.target.kind]}</span> <span class="sv-account-muted">reported ${time(report.createdAt)}</span></p>
+<p class="sv-moderation-meta"><span class="sv-moderation-kind">${KIND_LABELS[report.target.kind] ?? "Other"}</span> <span class="sv-account-muted">reported ${time(report.createdAt)}</span></p>
 <p class="sv-moderation-target" id="${id}-target">${shown.what}</p>
 ${shown.quote === undefined ? "" : `<blockquote class="sv-moderation-quote">${escape(shown.quote)}</blockquote>`}
 ${shown.usedOn ? `<p class="sv-moderation-uses">Used on ${shown.usedOn}</p>` : ""}
@@ -377,7 +382,7 @@ async function reportsPage(request: Request, context: PageContext, data: BuildDa
   const asking = removing === null ? undefined : await removePage(context, data, db, viewer, removing);
   if (asking) return asking;
   const listed = await listReports(db, context.vault.id, open, SHOWN, (page - 1) * SHOWN);
-  const describe = describer(context, data, await lookUp(context, data, viewer, listed.reports), page);
+  const describe = describer(context, data, await lookUp(context, data, viewer, listed.reports), page, query.get("look"));
   const items = listed.reports.map((report) => reportItem(report, describe(report, `report-${report.id}-target`), context));
   const status = STATUSES.get(query.get("status") ?? "");
   const message = status

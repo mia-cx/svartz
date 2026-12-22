@@ -26,6 +26,8 @@ export interface StoredFile {
   readonly size?: MediaReference["size"];
   /** Whether it was taken down: its address then answers 410, and the same file can't be uploaded again. */
   readonly removed: boolean;
+  /** How many times the file had been taken down when it was stored, which its key in R2 carries. */
+  readonly generation: number;
 }
 
 const MIGRATIONS_TABLE = "media_migrations";
@@ -56,13 +58,21 @@ const MIGRATIONS: readonly (readonly string[])[] = [
     )`,
   ],
   [
-    // The taken-down files each vault's bucket no longer holds. `removed_at` is the takedown's own, so a file allowed
-    // again, stored again and taken down again is deleted again.
-    `CREATE TABLE IF NOT EXISTS media_purges (
+    // Every takedown, in order for each file. They outlive the ban, so a file allowed again can't cancel a deletion a
+    // vault still owes, and each upload after one gets a storage key of its own.
+    `CREATE TABLE IF NOT EXISTS media_removals (
       hash TEXT NOT NULL,
-      vault TEXT NOT NULL,
+      generation INTEGER NOT NULL,
+      extension TEXT NOT NULL,
       removed_at TEXT NOT NULL,
-      PRIMARY KEY (hash, vault)
+      PRIMARY KEY (hash, generation)
+    )`,
+    // The takedowns each vault's bucket is clear of.
+    `CREATE TABLE IF NOT EXISTS media_purges (
+      vault TEXT NOT NULL,
+      hash TEXT NOT NULL,
+      generation INTEGER NOT NULL,
+      PRIMARY KEY (vault, hash, generation)
     )`,
   ],
 ];
@@ -116,13 +126,22 @@ export async function spendUpload(db: Database, account: string, limit: number):
   return spent!.results.length > 0 ? undefined : Math.ceil((windowStart + HOUR_MS - now) / MS_PER_SECOND);
 }
 
+/** SQL for how many times file `f` was taken down before the copy its row is about, which a takedown under way isn't. */
+const GENERATION = "(SELECT COUNT(*) FROM media_removals r WHERE r.hash = f.hash) - (f.removed_at IS NOT NULL)";
+
+/** How many times the file with this SHA-256 was taken down: the generation a new upload of it belongs to. */
+export async function nextGeneration(db: Database, hash: string): Promise<number> {
+  const { results } = await db.prepare("SELECT COUNT(*) AS taken FROM media_removals WHERE hash = ?").bind(hash).all<{ taken: number }>();
+  return results[0]!.taken;
+}
+
 /** The file with this SHA-256, taken down or not. */
 export async function findFile(db: Database, hash: string): Promise<StoredFile | undefined> {
-  const { results: [row] } = await db.prepare("SELECT extension, bytes, width, height, removed_at FROM media_files WHERE hash = ?").bind(hash)
-    .all<{ extension: MediaExtension; bytes: number; width: number | null; height: number | null; removed_at: string | null }>();
+  const { results: [row] } = await db.prepare(`SELECT extension, bytes, width, height, removed_at, ${GENERATION} AS generation FROM media_files f WHERE hash = ?`).bind(hash)
+    .all<{ extension: MediaExtension; bytes: number; width: number | null; height: number | null; removed_at: string | null; generation: number }>();
   if (!row) return undefined;
-  const { extension, bytes, width, height, removed_at } = row;
-  return { hash, extension, bytes, ...width !== null && height !== null && { size: { width, height } }, removed: removed_at !== null };
+  const { extension, bytes, width, height, removed_at, generation } = row;
+  return { hash, extension, bytes, ...width !== null && height !== null && { size: { width, height } }, removed: removed_at !== null, generation };
 }
 
 /** What a moderator is told about a file. */
@@ -135,24 +154,27 @@ export interface FileDetails extends StoredFile {
 
 /** The files with these SHA-256s that the site knows, by hash, in one query. `vault` is the one asking. */
 export async function findFiles(db: Database, hashes: readonly string[], vault: string): Promise<Map<string, FileDetails>> {
-  const { results } = await db.prepare(`SELECT hash, extension, bytes, uploader_id, removed_at, removed_at IS NOT NULL AND NOT EXISTS
-        (SELECT 1 FROM media_purges p WHERE p.hash = f.hash AND p.vault = ? AND p.removed_at = f.removed_at) AS pending
+  const { results } = await db.prepare(`SELECT hash, extension, bytes, uploader_id, removed_at, ${GENERATION} AS generation, removed_at IS NOT NULL AND NOT EXISTS
+        (SELECT 1 FROM media_purges p WHERE p.vault = ? AND p.hash = f.hash AND p.generation = ${GENERATION}) AS pending
       FROM media_files f WHERE hash IN (SELECT value FROM json_each(?))`).bind(vault, JSON.stringify(hashes))
-    .all<{ hash: string; extension: MediaExtension; bytes: number; uploader_id: string; removed_at: string | null; pending: number }>();
-  return new Map(results.map(({ hash, extension, bytes, uploader_id, removed_at, pending }) =>
-    [hash, { hash, extension, bytes, uploader: uploader_id, removed: removed_at !== null, pending: pending === 1 }]));
+    .all<{ hash: string; extension: MediaExtension; bytes: number; uploader_id: string; removed_at: string | null; generation: number; pending: number }>();
+  return new Map(results.map(({ hash, extension, bytes, uploader_id, removed_at, generation, pending }) =>
+    [hash, { hash, extension, bytes, uploader: uploader_id, removed: removed_at !== null, generation, pending: pending === 1 }]));
 }
 
-/** Record that no bucket is known to be clear of a taken-down file, so every vault deletes it again. */
-export async function forgetPurges(db: Database, hash: string): Promise<void> {
-  await db.prepare("DELETE FROM media_purges WHERE hash = ?").bind(hash).run();
+/** Record that no bucket is known to be clear of this copy of a taken-down file, so every vault deletes it again. */
+export async function forgetPurges(db: Database, { hash, generation }: Pick<StoredFile, "hash" | "generation">): Promise<void> {
+  await db.prepare("DELETE FROM media_purges WHERE hash = ? AND generation = ?").bind(hash, generation).run();
 }
 
-/** Record a file whose bytes are in R2. Answers whether this call recorded it: a file has one row, whoever sends it again. */
+/**
+ * Record a file whose bytes are in R2. Answers whether this call recorded it: a file has one row, whoever sends it
+ * again. A file taken down since its upload began isn't recorded, even once allowed: these bytes are the old copy's.
+ */
 export async function recordFile(db: Database, file: Omit<StoredFile, "removed">, uploader: string): Promise<boolean> {
   const { results } = await db.prepare(`INSERT INTO media_files (hash, extension, bytes, width, height, uploader_id, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING RETURNING hash`)
-    .bind(file.hash, file.extension, file.bytes, file.size?.width ?? null, file.size?.height ?? null, uploader, new Date().toISOString())
+      SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE (SELECT COUNT(*) FROM media_removals WHERE hash = ?1) = ?8 ON CONFLICT (hash) DO NOTHING RETURNING hash`)
+    .bind(file.hash, file.extension, file.bytes, file.size?.width ?? null, file.size?.height ?? null, uploader, new Date().toISOString(), file.generation)
     .all();
   return results.length > 0;
 }

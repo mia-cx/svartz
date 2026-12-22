@@ -59,6 +59,22 @@ export function mediaEmbeds(markdown: string): string {
   });
 }
 
+/** The names of the uploads `markdown` shows or links to, once each. Code and prose that mention one don't count. */
+export function mediaNames(markdown: string): Set<string> {
+  const names = new Set<string>();
+  if (!markdown.includes("media:")) return names;
+  const add = (reference: string) => {
+    const media = parseMediaReference(reference);
+    if (media) names.add(media.name);
+  };
+  visit(markdownParser.parse(mediaEmbeds(markdown)), (node) => {
+    if (node.type === "image" || node.type === "link" || node.type === "definition") add(node.url);
+    // A tag's attribute, quoted or not, ends its value at a quote, a space or the tag's end.
+    if (node.type === "html") for (const [reference] of node.value.matchAll(/\bmedia:[^\s"'<>]+/g)) add(reference);
+  });
+  return names;
+}
+
 function isEscaped(source: string, offset: number): boolean {
   let slashes = 0;
   for (let index = offset - 1; source[index] === "\\"; index -= 1) slashes += 1;

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { Bucket } from "../src/server";
 import { sweep, takeDown } from "../src/takedown";
 import { BLOG_MEDIA, MEDIA, ORIGIN, png, sha256, startSite } from "./harness";
 
@@ -131,6 +132,38 @@ describe("allowing a file again", () => {
     // A second takedown deletes the new bytes, though the first already cleared this bucket.
     await site.post(`${name}/remove`, moderator, { returnTo: REPORT });
     expect(await site.stored()).not.toContain(name);
+  });
+
+  it("doesn't bring back a copy another vault hasn't deleted yet, and still has it deleted", async () => {
+    const { bytes, name } = await stored();
+    await site.upload(bytes, moderator, { media: BLOG_MEDIA });
+    await site.post(`${name}/remove`, moderator, { returnTo: REPORT });
+    await site.post(`${name}/allow`, moderator, { returnTo: REPORT });
+    await site.upload(bytes, moderator);
+
+    // The blog's bucket held the old copy until now, and nobody uploaded the file there again.
+    expect((await site.fetch(`${BLOG_MEDIA}/${name}/`)).status).toBe(404);
+    await sweep({ database: site.db, bucket: site.blogBucket as unknown as Bucket }, "blog");
+    expect((await site.stored(site.blogBucket)).filter((key) => key.startsWith(name))).toEqual([]);
+    expect((await site.fetch(`${MEDIA}/${name}/`)).status).toBe(200);
+  });
+
+  it("keeps a file uploaded again while the old copy was still being deleted", async () => {
+    const { bytes, name, url } = await stored();
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failing = { ...site.bucket, delete: () => Promise.reject(new Error("R2 is down")) };
+    await takeDown({ database: site.db, bucket: failing }, "wiki", name.slice(0, 64), { id: "alan-id", handle: "alan" });
+    quiet.mockRestore();
+    // The sweep has chosen what to delete when the file is allowed and uploaded again.
+    const slow = { ...site.bucket, delete: async (keys: string | string[]) => {
+      await site.post(`${name}/allow`, moderator, { returnTo: REPORT });
+      expect((await site.upload(bytes, moderator)).status).toBe(201);
+      await site.bucket.delete(keys);
+    } };
+
+    await sweep({ database: site.db, bucket: slow }, "wiki");
+
+    expect((await site.fetch(url)).status).toBe(200);
   });
 
   it("changes nothing for a file the site still shows", async () => {

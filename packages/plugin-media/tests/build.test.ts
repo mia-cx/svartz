@@ -6,27 +6,29 @@ import { auth } from "@svartz/auth";
 import { resolveConfig } from "@svartz/config";
 import { runStages, type PluginContext } from "@svartz/core";
 import { createCorePlugins } from "@svartz/plugins";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { media, type MediaOptions } from "../src/index";
 
 const roots: string[] = [];
+afterEach(() => vi.unstubAllEnvs());
 afterEach(() => Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))));
 
 const signIn = auth({ providers: { github: { clientId: "fake-client-id", clientSecret: { env: "PRIVATE_GITHUB_SECRET" } } } });
 const BUCKET = { bucket: { env: "MEDIA" } };
 
-async function build(notes: Record<string, string>, plugins: unknown[] = [signIn, media(BUCKET)], target = "cloudflare-workers") {
+async function build(notes: Record<string, string>, plugins: unknown[] = [signIn, media(BUCKET)], target = "cloudflare-workers", options: Record<string, unknown> = {}) {
   const root = await mkdtemp(join(tmpdir(), "svartz-media-"));
   roots.push(root);
   await mkdir(join(root, "vault/deep/er"), { recursive: true });
   for (const [path, text] of Object.entries(notes)) await writeFile(join(root, "vault", path), text);
   const { vaults: [config] } = await resolveConfig({
     version: "1.0.0",
+    ...options,
     vaults: [{ id: "wiki", path: join(root, "vault"), mountPath: "/wiki", target: { type: target }, site: { title: "Wiki", url: "https://wiki.test/docs" }, plugins }],
   }, root);
   const ctx: PluginContext = {
     config: config!, plugins: [...createCorePlugins(), ...config!.plugins], files: [], artifacts: new Map(),
-    meta: new Map<string, unknown>([["svartz:protectionReady", true], ["svartz:deploymentBase", "/docs"]]),
+    meta: new Map<string, unknown>([["svartz:protectionReady", true], ["svartz:deploymentBase", "/docs"], ["svartz:protectedGroupTokens", new Map([["friends", "token"]])]]),
   };
   await runStages(ctx.plugins!, ctx);
   return { ctx, contents: (key: string) => String(ctx.artifacts.get(key)?.contents) };
@@ -110,14 +112,28 @@ describe("a note that names uploads", () => {
     expect(contents("pages/html.svelte")).not.toContain("_svartz/media");
   });
 
-  it("tells the server which published pages name each file, in their text or a field, and leaves protected ones out", async () => {
+  it("tells the server which published pages show each file, in their text, a field or a note they embed, and leaves protected ones out", async () => {
     const { ctx } = await build({
       "mural.md": `![[media:${IMAGE}.png|A mural]] ![again](media:${IMAGE}.png#640x480)\n`,
       "deep/er/field.md": `---\nimage: media:${IMAGE}.png\nbox: { map: "media:${PDF}.pdf" }\n---\n`,
       "draft.md": `---\ndraft: true\n---\n![A mural](media:${IMAGE}.png)\n`,
+      "tour.md": "![[mural]]\n",
+      "raw.md": `<img src="media:${IMAGE}.png">\n`,
+      "help.md": `Write \`![A mural](media:${IMAGE}.png)\`.\n`,
     });
 
-    expect(ctx.compiler!.serverData.get("media")).toEqual({ uses: { [`${IMAGE}.png`]: ["deep/er/field", "mural"], [`${PDF}.pdf`]: ["deep/er/field"] } });
+    expect(ctx.compiler!.serverData.get("media")).toEqual({ uses: { [`${IMAGE}.png`]: ["deep/er/field", "mural", "raw", "tour"], [`${PDF}.pdf`]: ["deep/er/field"] } });
+  });
+
+  it("doesn't tell that a protected page shows a file, even when a public page embeds it", async () => {
+    vi.stubEnv("FRIENDS_PASSWORD", "correct horse battery staple");
+    const { ctx, contents } = await build({
+      "locked.md": `---\npassword_group: friends\n---\n![A plan](media:${PDF}.pdf)\n`,
+      "open.md": `![[locked]]\n\n![A mural](media:${IMAGE}.png)\n`,
+    }, undefined, undefined, { passwordGroups: { friends: { env: "FRIENDS_PASSWORD" } } });
+
+    expect(contents("pages/open.svelte")).toContain("svartz-embed-locked");
+    expect(ctx.compiler!.serverData.get("media")).toEqual({ uses: { [`${IMAGE}.png`]: ["open"] } });
   });
 
   it("leaves anything that isn't a stored file's name alone", async () => {

@@ -309,11 +309,16 @@
 	overflow-wrap: anywhere;
 }
 
-.sv-moderation-look summary {
-	inline-size: fit-content;
-	padding-block: var(--sv-space-2, 0.5rem);
-	color: var(--sv-accent-text, LinkText);
-	cursor: pointer;
+.sv-moderation-look {
+	display: grid;
+	gap: var(--sv-space-2, 0.5rem);
+	justify-items: start;
+}
+
+.sv-moderation-look a {
+	display: inline-flex;
+	align-items: center;
+	min-block-size: 2.25rem;
 }
 
 .sv-moderation-look :is(img, video) {

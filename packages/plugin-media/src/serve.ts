@@ -8,7 +8,7 @@
  * otherwise put them in the edge cache, where a takedown can't reach. Asking costs one D1 read and answers 304.
  */
 import { MEDIA_TYPES, parseMediaName, type MediaKind } from "@svartz/plugins/media";
-import { fileName, type MediaStorage } from "./upload";
+import { objectKey, type MediaStorage } from "./upload";
 import { findFile } from "./store";
 
 const CACHE_CONTROL = "private, no-cache";
@@ -86,7 +86,7 @@ export async function serveFile(request: Request, { database, bucket }: MediaSto
   const status = range ? 206 : 200;
   if (request.method === "HEAD") return new Response(null, { status, headers });
 
-  const object = await bucket.get(fileName(file), { ...range && { range } });
+  const object = await bucket.get(objectKey(file), { ...range && { range } });
   if (!object) {
     console.error(`[media] R2 has no ${name}, though the database lists it`);
     return missing();
