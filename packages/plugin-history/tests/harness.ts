@@ -81,6 +81,7 @@ const HISTORY: HistoryData = {
     root: "content",
     credentials: { app: { id: APP_ID, privateKey: { env: "SVARTZ_GITHUB_APP_KEY" }, installation: INSTALLATION_ID } },
     database: { env: "SVARTZ_DB" },
+    rateLimit: { limit: 100, period: 60 },
   },
   claims: { routes: ROUTES, aliases: {}, aliasesField: "aliases" },
   notes: [GUIDE, SETUP, ADA_PAGE, GRACE_PAGE, ALAN_PAGE],
@@ -157,11 +158,17 @@ export const listed = (commit: TestCommit) => ({
 });
 
 /** GitHub listing the commits that changed `path`, from `from` back, page `page` of `perPage`. */
-export const historyExchange = (path: string, commits: readonly TestCommit[], { from = "main", page = 1, perPage = 100, headers = {} as Record<string, string> } = {}): Exchange => ({
-  request: { method: "GET", url: `${API}/commits?${new URLSearchParams({ sha: from, path, per_page: String(perPage), page: String(page) })}` },
+export const historyExchange = (path: string, commits: readonly TestCommit[], { from = "main", page = 1, perPage = 100, headers = {} as Record<string, string>, ifNoneMatch = undefined as string | undefined } = {}): Exchange => ({
+  request: { method: "GET", url: `${API}/commits?${new URLSearchParams({ sha: from, path, per_page: String(perPage), page: String(page) })}`, ...ifNoneMatch !== undefined && { ifNoneMatch } },
   authorization: `Bearer ${INSTALLATION_TOKEN}`,
   response: { status: 200, json: commits.map(listed), headers },
 });
+
+/** GitHub saying the list {@link historyExchange} answered with `etag` hasn't changed. */
+export const unchangedExchange = (path: string, etag: string): Exchange => {
+  const { request, authorization } = historyExchange(path, [], { ifNoneMatch: etag });
+  return { request, authorization, response: { status: 304, headers: { etag } } };
+};
 
 /** GitHub answering `GET /commits/<sha>` for `commit`, with its files, or their first page when `headers` link the next. */
 export const commitExchange = (commit: TestCommit, headers: Record<string, string> = {}): Exchange => ({
@@ -220,10 +227,14 @@ export async function disposeSites(): Promise<void> {
   for (const dispose of disposers.splice(0)) await dispose();
 }
 
-/** A wiki whose content branch is `main`, or with `defaultBranch`, the repository's default branch, unnamed in config. */
-export async function createSite({ defaultBranch = false } = {}) {
+/**
+ * A wiki whose content branch is `main`, or with `defaultBranch`, the repository's default branch, unnamed in config.
+ * An account reverts at most `revertsPerMinute` times a minute.
+ */
+export async function createSite({ defaultBranch = false, revertsPerMinute = 100 } = {}) {
   const unnamed = <T extends { branch?: string }>({ branch: _, ...rest }: T) => rest;
-  const history: HistoryData = defaultBranch ? { ...HISTORY, source: unnamed(HISTORY.source) } : HISTORY;
+  const source = { ...HISTORY.source, rateLimit: { limit: revertsPerMinute, period: 60 } };
+  const history: HistoryData = { ...HISTORY, source: defaultBranch ? unnamed(source) : source };
   const submissions = defaultBranch ? unnamed(SUBMISSIONS) : SUBMISSIONS;
   const miniflare = new Miniflare({ modules: true, script: "export default {}", d1Databases: ["SVARTZ_DB"] });
   disposers.push(() => miniflare.dispose());

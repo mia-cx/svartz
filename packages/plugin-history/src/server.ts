@@ -31,7 +31,7 @@ import {
   audit, can, canEach, findProfiles, findStanding, readAccount, readSignIn, userPageLocation, userPageOf,
   type AccountStanding,
 } from "@svartz/auth/server";
-import { commitReader, CommitsUnavailable, sourceToken, type Commit, type CommitReader } from "@svartz/plugin-submissions/commits";
+import { commitReader, CommitsUnavailable, MAX_GITHUB_READS, sourceToken, type Commit, type CommitReader, type Since } from "@svartz/plugin-submissions/commits";
 import { renderRevision, wasPublic } from "@svartz/plugin-submissions/render";
 import { restorer } from "@svartz/plugin-submissions/restore";
 import type { PreviewNote } from "@svartz/plugins/preview";
@@ -45,6 +45,8 @@ import { REVERT } from "./permissions";
 
 /** The last page of a file's history readers may page back to, counting from 1: its latest 1,000 changes. Older ones are on GitHub. */
 export const MAX_HISTORY_PAGE = 10;
+/** GitHub requests a revert's reads may take: every page of the history searched, and what any reader may make besides. */
+const REVERT_READS = MAX_HISTORY_PAGE + MAX_GITHUB_READS;
 /** The longest reason a revert takes, which its commit message carries. */
 export const MAX_REASON_LENGTH = 500;
 /** Room for a revert's form: three SHAs, a page's route and the longest reason, URL-encoded. */
@@ -54,8 +56,13 @@ const SECTION_CHANGES = 5;
 const SECTION_PAGES = 10;
 const SHA = /^[0-9a-f]{40}$/;
 const PAGE_NUMBER = /^[1-9]\d?$/;
+/** Seconds until an account may revert again, as `revert/` redirects with them. */
+const RETRY = /^[1-9]\d{0,6}$/;
 const CONTRIBUTIONS = /^contributions\/([^/]+)\/$/;
 const revisionDay = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeZone: "UTC" });
+
+/** What a revert answers for a revision its search didn't find. */
+const NOT_FOUND = { moved: "changed", absent: "not-a-change", older: "too-old" } as const satisfies Record<Exclude<Since["kind"], "found">, string>;
 
 /** A refused form post, as plain text: the reader's browser shows it as the page. */
 const refuse = (status: number, message: string) =>
@@ -180,6 +187,16 @@ const history: ServerModuleFactory<unknown, HistoryData> = (_options, data) => {
     return account !== null && await can(account, REVERT, { vault: context.vault.id, page: note.slug }, context.env);
   }
 
+  /** The SHA of `note`'s latest change, or `undefined` when GitHub can't be asked. */
+  async function latestChange(note: PreviewNote, reader: CommitReader): Promise<string | undefined> {
+    try {
+      return (await reader.history(note.path, 1)).commits[0]?.sha;
+    } catch (error) {
+      if (!(error instanceof CommitsUnavailable)) throw error;
+      return undefined;
+    }
+  }
+
   async function listPage(request: Request, note: PreviewNote, page: number, reader: CommitReader, context: PageContext): Promise<PageResult> {
     const link = urls(context);
     let commits: readonly Commit[] = [];
@@ -191,19 +208,20 @@ const history: ServerModuleFactory<unknown, HistoryData> = (_options, data) => {
       if (!(error instanceof CommitsUnavailable)) throw error;
       unavailable = true;
     }
-    reader.refresh();
     const changes = await changesOf(commits, context);
     const github = `https://github.com/${repo}/commits/${encodeURIComponent(branch ?? "HEAD")}/${encodeURI(repoPath(note.path))}`;
-    // Reverting reaches as far back as the newest page of changes, which names the page's head too.
-    const head = page === 1 ? changes[0]?.sha : undefined;
-    const reverts = head !== undefined && await mayRevert(request, note, context);
+    // Reverting reaches every change listed here; the newest page names the head it reverts from.
+    const reverts = changes.length > 0 && await mayRevert(request, note, context);
+    const head = !reverts ? undefined : page === 1 ? changes[0]!.sha : await latestChange(note, reader);
+    // Last, so the poll doesn't race this page's own requests for what is left of the hourly allowance.
+    reader.refresh();
     return historyPage({
       title: note.title,
       changes,
       unavailable,
       status: new URL(request.url).searchParams.get("status"),
       previousOf: (index) => changes[index + 1]?.sha,
-      ...reverts && { revertTo: (index: number) => (index === 0 ? undefined : `${link.history(note, { from: changes[index]!.sha, to: head })}#sv-history-revert`) },
+      ...head !== undefined && { revertTo: (index: number) => (changes[index]!.sha === head ? undefined : `${link.history(note, { from: changes[index]!.sha, to: head })}#sv-history-revert`) },
       links: {
         page: link.page(note),
         history: link.history(note),
@@ -239,26 +257,25 @@ const history: ServerModuleFactory<unknown, HistoryData> = (_options, data) => {
   }
 
   /**
-   * The form reverting `note` to `from`, read from the newest page of its changes, which names its head: only when
-   * `from` is among them and older than the head. `undefined` too when GitHub can't be asked.
+   * The form reverting `note` to `from`: only when `from` is among its latest changes and older than its head, both
+   * found in the page's history, however far back this site shows it. `"unavailable"` when GitHub can't be asked.
    */
-  async function revertForm(note: PreviewNote, from: Commit, to: Commit, reader: CommitReader, context: PageContext): Promise<RevertForm | undefined> {
+  async function revertForm(note: PreviewNote, from: Commit, to: Commit, context: PageContext): Promise<RevertForm | "unavailable" | undefined> {
     const link = urls(context);
-    let commits: readonly Commit[];
+    let since: Since;
     try {
-      ({ commits } = await reader.history(note.path, 1));
+      since = await read(context, REVERT_READS).since(note.path, from.sha, { pages: MAX_HISTORY_PAGE });
     } catch (error) {
       if (!(error instanceof CommitsUnavailable)) throw error;
-      return undefined;
+      return "unavailable";
     }
-    const undone = commits.findIndex(({ sha }) => sha === from.sha);
-    const head = commits[0]?.sha;
-    if (undone < 1 || !head) return undefined;
+    const head = since.kind === "found" ? since.newer[0] : undefined;
+    if (since.kind !== "found" || !head) return undefined;
     return {
       action: `${context.base}/revert/`,
       fields: { page: note.href, revision: from.sha, head, to: to.sha },
       at: from.committedAt,
-      undone,
+      undone: since.newer.length,
       ...to.sha !== head && { current: `${link.history(note, { from: from.sha, to: head })}#sv-history-revert` },
       maxReason: MAX_REASON_LENGTH,
     };
@@ -266,9 +283,12 @@ const history: ServerModuleFactory<unknown, HistoryData> = (_options, data) => {
 
   async function diff(request: Request, note: PreviewNote, toSha: string, fromSha: string | null, reader: CommitReader, context: PageContext): Promise<PageResult | undefined> {
     const link = urls(context);
-    const status = new URL(request.url).searchParams.get("revert");
-    const page = (revisions: Parameters<typeof diffPage>[0]["revisions"], comparison: Comparison, revert?: RevertForm) =>
-      diffPage({ title: note.title, revisions, comparison, status, links: { page: link.page(note), history: link.history(note) }, ...revert && { revert } });
+    const query = new URL(request.url).searchParams;
+    const outcome = query.get("revert");
+    const retry = RETRY.test(query.get("retry") ?? "") ? Number(query.get("retry")) : undefined;
+    // A form that couldn't be offered says why, as a revert GitHub didn't answer does.
+    const page = (revisions: Parameters<typeof diffPage>[0]["revisions"], comparison: Comparison, revert?: RevertForm | "unavailable") =>
+      diffPage({ title: note.title, revisions, comparison, status: outcome ?? (revert === "unavailable" ? "github" : null), retry, links: { page: link.page(note), history: link.history(note) }, ...revert && revert !== "unavailable" && { revert } });
     let to: Commit | undefined;
     let from: Commit | undefined;
     let comparison: Comparison;
@@ -287,7 +307,7 @@ const history: ServerModuleFactory<unknown, HistoryData> = (_options, data) => {
       if (!to || !bothRead) return page(undefined, { kind: "unavailable" });
       comparison = { kind: "unavailable" };
     }
-    const revert = from && restorable && await mayRevert(request, note, context) ? await revertForm(note, from, to, reader, context) : undefined;
+    const revert = from && restorable && await mayRevert(request, note, context) ? await revertForm(note, from, to, context) : undefined;
     const [shownTo, shownFrom] = await changesOf(from ? [to, from] : [to], context);
     return page({ from: shownFrom, to: shownTo! }, comparison, revert);
   }
@@ -297,8 +317,8 @@ const history: ServerModuleFactory<unknown, HistoryData> = (_options, data) => {
 
   /**
    * `POST revert/`, a form post from a diff page (`page`, `revision`, `head`, `to`, `reason`?): make the page read as it
-   * did at `revision`, one of its latest 100 changes, for an account holding `history:reverts:write` on it and on every
-   * page the restored frontmatter claims. Refused unless `head` is still the page's latest change on GitHub. The audit
+   * did at `revision`, one of the latest 1,000 changes its history shows, for an account holding `history:reverts:write` on it and on every
+   * page the restored frontmatter claims, within that account's limit. Refused unless `head` is still the page's latest change on GitHub. The audit
    * entry lands once the commit exists, before the branch moves; then `restore()` records the save and takes back the
    * reputation the changes since earned, or leaves that to credit's next run when it can't. Redirects to the history on success, else back to the diff with `?revert=`.
    */
@@ -320,15 +340,17 @@ const history: ServerModuleFactory<unknown, HistoryData> = (_options, data) => {
     if (!restore.commits || !await can(account, REVERT, { vault, page: note.slug }, context.env)) return refuse(403, "Your account can't revert this page.");
 
     const link = urls(context);
-    const back = (status: string) => redirect(`${link.history(note, { from: revision, to, revert: status })}#sv-history-revert`);
-    const reader = read(context);
+    const back = (status: string, extra: Record<string, string> = {}) =>
+      redirect(`${link.history(note, { from: revision, to, revert: status, ...extra })}#sv-history-revert`);
     const writer = restore.forRequest(context);
+    const limited = await writer.limit(account);
+    if (limited) return limited.retryAfter === undefined ? refuse(503, limited.message) : back("rate-limited", { retry: String(limited.retryAfter) });
+    const reader = read(context, REVERT_READS);
     try {
-      const { commits } = await reader.history(note.path, 1);
-      if (commits[0]?.sha !== head) return back("changed");
-      const index = commits.findIndex(({ sha }) => sha === revision);
-      if (index === 0) return back("unchanged");
-      if (index < 0) return back("too-old");
+      const since = await reader.since(note.path, revision, { pages: MAX_HISTORY_PAGE, head });
+      if (since.kind !== "found") return back(NOT_FOUND[since.kind]);
+      const undoes = since.newer;
+      if (undoes.length === 0) return back("unchanged");
       const restored = await reader.file(note.path, revision);
       const current = await reader.file(note.path, head);
       if (restored.kind === "missing") return back("missing");
@@ -337,8 +359,7 @@ const history: ServerModuleFactory<unknown, HistoryData> = (_options, data) => {
       if (restored.markdown === current.markdown) return back("unchanged");
       const claimed = writer.claims(note.path, restored.markdown, note.slug);
       if (!claimed || (await canEach(account, REVERT, [...claimed].map((page) => ({ vault, page })), context.env)).includes(false)) return back("route");
-      const undoes = commits.slice(0, index).map(({ sha }) => sha);
-      const named = `${revision.slice(0, 7)} (${messageDay(commits[index]!.committedAt)})`;
+      const named = `${revision.slice(0, 7)} (${messageDay(since.committedAt)})`;
       const result = await writer.restore({
         account,
         request,

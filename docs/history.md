@@ -83,18 +83,20 @@ A revert is refused, and changes nothing, when:
 
 - the page changed since the moderator opened the form: the form carries the page's latest change they saw, and the commit is made only over the file as it was then;
 - the branch's rules refuse commits from the site, such as a rule requiring pull requests: the site never opens a pull request instead;
-- the revision is older than the page's latest 100 changes, wasn't public (a draft, private or password-protected), is larger than the site reads, or is from before the page existed;
-- the page already reads as it did at that revision.
+- the revision is older than the latest 1,000 changes the page's history lists, wasn't public (a draft, private or password-protected), is larger than the site reads, or is from before the page existed;
+- the page already reads as it did at that revision;
+- the moderator's account is past its [rate limit](../packages/plugin-submissions/README.md#rate-limit) for reverts, 10 an hour unless `guard.rateLimit` says otherwise. The page says when to try again;
+- GitHub stops answering while the site looks for the revision. Nothing is guessed from the part it saw; the page says to try again.
 
 ### Reputation
 
-Reverting takes back what the changes it undoes earned. Every change to the page after the restored revision that the site recorded as an account's save (a commit it made, or the merge of a pull request it opened) gets a `reversal` entry in the [ledger](auth.md#taking-points-back), for the account the site's record names, never one git metadata names, taking back exactly what that save earned. A save whose points are still owed, such as an edit whose lines aren't counted yet, earns nothing once they are. The site also keeps the commits each revert undid, as GitHub listed them for the page, so a save it undid earns nothing whenever the mirror learns it landed: a pull request merged a moment before the revert, whose merge reaches the site only afterwards, gets a 0-point `reversal` entry instead of its points. When the site can't write the reversals as the revert lands, the revert still succeeds, and the site writes them the next time it settles reputation. Changes the site has no record of, and saves that earned nothing, such as an earlier revert, get no entry, and no save is taken back twice, however many reverts cover it. A lower score never takes away a role the account already holds.
+Reverting takes back what the changes it undoes earned. Every change to the page after the restored revision that the site recorded as an account's save (a commit it made, or the merge of a pull request it opened) gets a `reversal` entry in the [ledger](auth.md#taking-points-back), for the account the site's record names, never one git metadata names, taking back exactly what that save earned. A save whose points are still owed, such as an edit whose lines aren't counted yet, earns nothing once they are. The site also keeps the commits each revert undid, as GitHub listed them for the page, so a save it undid earns nothing whenever the mirror learns it landed: a pull request merged a moment before the revert, whose merge reaches the site only afterwards, gets a 0-point `reversal` entry instead of its points. When the site can't write the reversals as the revert lands, the revert still succeeds, and the site writes them the next time it settles reputation. It knows what to take back even when it couldn't record anything after the commit landed, since it stores what the commit undoes before the branch moves to it. Changes the site has no record of, and saves that earned nothing, such as an earlier revert, get no entry, and no save is taken back twice, however many reverts cover it. A lower score never takes away a role the account already holds.
 
 ### The audit log
 
 Each revert writes one `history:page:revert` entry to the [audit log](auth.md#the-audit-log), on `page:<vault>/<slug>`, with the revision restored, the head it replaced, the commit made and the reason. It is written once the commit exists and before the branch moves to it, so a revert never lands unrecorded; a branch whose rules refuse the commit leaves the entry without a change.
 
-Each revert reads what it needs in a fixed number of D1 queries and writes its reversals in one batch, however many changes it undoes. It makes at most four reads of GitHub through the commit reader (the page's latest changes and the two revisions' files), then the commit itself.
+Each revert writes its reversals in one batch, at most 100; the site takes back the rest each time it settles reputation. Before the commit itself, it reads the page's history from GitHub until it finds the revision, 100 changes a request and at most ten requests, then the two revisions' files. Each costs one D1 query.
 
 ## What stays out
 
@@ -118,7 +120,9 @@ History follows a file's path: a page that was moved or renamed shows its change
 
 A diff shows each changed line of the source with three lines around it. Revisions over 1 MiB, sources over 40,000 lines together, or diffs of more than 1,000 changed lines aren't computed here: the page links to the comparison on GitHub instead.
 
-Each page view makes at most seven requests to GitHub, what comparing two revisions the mirror doesn't hold takes: the default branch's name when the mirror doesn't know it yet, then for each revision a check that the content branch holds it, the commit, and the page's file at it. It asks only while the submissions plugin's shared pause allows: once GitHub says fewer than 100 of its hourly requests remain, history asks nothing more until the limit resets, keeping them for saves. The page then says GitHub isn't answering. File contents read from GitHub are kept in the worker's memory, since a commit never changes. A moderator's diff page also reads the page's latest changes within those seven, to offer the revert form; when they're spent, the form stays off.
+A page's history asks GitHub on every view, so it is never behind, but conditionally: the site keeps each list with GitHub's ETag in the mirror's database, and a list that hasn't changed answers with a 304, which GitHub doesn't count against the hourly allowance.
+
+Each page view makes at most seven requests to GitHub, what comparing two revisions the mirror doesn't hold takes: the default branch's name when the mirror doesn't know it yet, then for each revision a check that the content branch holds it, the commit, and the page's file at it. It asks only while the submissions plugin's shared pause allows: once GitHub says fewer than 100 of its hourly requests remain, history asks nothing more until the limit resets, keeping them for saves. The page then says GitHub isn't answering. File contents read from GitHub are kept in the worker's memory, since a commit never changes. A moderator's diff page also looks for the revision in the page's history, to offer the revert form: up to ten more requests, one per 100 changes. When GitHub can't be asked for them, the page says so in the form's place.
 
 ## Previous versions from git
 

@@ -36,7 +36,7 @@ For pull requests, supply a fine-grained token with read/write Contents and Pull
 | `mode` | `"permission"` (default), `"pull-request"`, or `"commit"`. |
 | `signIn.required` | Boolean, default `false`. Requires [[plugins/auth\|auth]] when enabled. |
 | `guard.turnstile` | Optional `{ siteKey: string; secret: { env: string } }`. Skipped when sign-in is required. |
-| `guard.rateLimit` | `{ limit: number; period: number }`, default 10 attempts per 3600 seconds per account or IP. |
+| `guard.rateLimit` | `{ limit: number; period: number }`, default 10 attempts per 3600 seconds per account or IP. Reviews, replies and page reverts are each limited to the same number, counted apart. |
 | `sync.database`, `sync.webhookSecret` | Optional sync settings. Both take `{ env: string }` for the D1 binding and the webhook secret name. |
 | `sync.live` | Required with sync. Use `{ workflow: string }` or `{ environment: string }`. |
 

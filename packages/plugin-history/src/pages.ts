@@ -71,16 +71,24 @@ const REVERT_STATUSES: ReadonlyMap<string, Status> = new Map([
   ["protected", { text: "The repository's rules don't let the site commit to this branch, so the page can't be reverted here.", error: true }],
   ["hidden", { text: "This revision wasn't public, so it can't be restored.", error: true }],
   ["route", { text: "This revision would take the address of a page you can't revert, so it can't be restored here.", error: true }],
-  ["too-old", { text: "Only a page's latest 100 changes can be reverted here.", error: true }],
+  ["not-a-change", { text: "This revision isn't one of the page's changes.", error: true }],
+  ["too-old", { text: "Only a page's latest 1,000 changes can be reverted here.", error: true }],
   ["missing", { text: "The page didn't exist at this revision.", error: true }],
   ["too-large", { text: "This revision is too large to restore here.", error: true }],
   ["busy", { text: "Other edits are being saved right now. Try again in a moment.", error: true }],
   ["github", { text: "GitHub isn't answering right now. Try again in a few minutes.", error: true }],
 ]);
 
-/** The message for revert's outcome `code`, linking `history` where it says to check it; `""` for no known code. */
-function revertStatus(code: string | null, history: string): string {
-  const status = code === null ? undefined : REVERT_STATUSES.get(code);
+const waits = new Intl.NumberFormat("en", { style: "unit", unit: "minute", unitDisplay: "long" });
+
+/**
+ * The message for revert's outcome `code`, linking `history` where it says to check it; `""` for no known code. `retry`
+ * is how many seconds an account past its limit waits.
+ */
+function revertStatus(code: string | null, history: string, retry = 60): string {
+  const status: Status | undefined = code === "rate-limited"
+    ? { text: `You've reverted too many pages. Try again in ${waits.format(Math.ceil(retry / 60))}.`, error: true }
+    : code === null ? undefined : REVERT_STATUSES.get(code);
   if (!status) return "";
   const text = status.history ? escape(status.text).replace("its history", `<a href="${escape(history)}">its history</a>`) : escape(status.text);
   return `<p class="sv-history-status" role="${status.error ? "alert" : "status"}"${status.error ? " data-error" : ""}>${text}</p>`;
@@ -197,7 +205,7 @@ ${status}${fields}
 
 /** The changes between two revisions of a page. */
 export function diffPage(
-  { title, revisions, comparison, links, revert, status }: {
+  { title, revisions, comparison, links, revert, status, retry }: {
     readonly title: string;
     /** The two revisions, `from` absent when `to` added the page; `undefined` when they couldn't be read. */
     readonly revisions: { readonly from: Change | undefined; readonly to: Change } | undefined;
@@ -207,6 +215,8 @@ export function diffPage(
     readonly revert?: RevertForm;
     /** The outcome of a revert, as its route redirected here. */
     readonly status?: string | null;
+    /** Seconds until an account past its limit may revert again. */
+    readonly retry?: number;
   },
 ): PluginPage {
   const revision = (label: string, change: Change | undefined) => `<div class="sv-history-revision">
@@ -242,7 +252,7 @@ ${comparison.rendered === undefined || !to ? "" : `<section class="sv-history-se
     html: `<div class="sv-history">
 <h1>Changes to <a href="${escape(links.page)}">${escape(title)}</a></h1>
 ${revisions ? `<dl class="sv-history-revisions">${revision("From", revisions.from)}${revision("To", revisions.to)}</dl>` : ""}
-${revertSection(revert, revertStatus(status ?? null, links.history))}
+${revertSection(revert, revertStatus(status ?? null, links.history, retry))}
 ${body}
 <p><a href="${escape(links.history)}">History of ${escape(title)}</a></p>
 </div>`,
