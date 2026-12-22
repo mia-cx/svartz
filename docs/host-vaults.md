@@ -197,14 +197,16 @@ This route serves the `work` vault, mounted at `/work`, inside the host's own de
 
 ```ts
 // src/routes/work/[...slug]/+page.server.ts
-import { noteStylesheets } from '@svartz/ui/runtime';
+import { error } from '@sveltejs/kit';
+import { decodeRoutePath, noteStylesheets } from '@svartz/ui/runtime';
 import { vaults } from 'virtual:svartz/host';
 import type { PageServerLoad } from './$types';
 
 const work = vaults.find((vault) => vault.id === 'work')!;
 
 export const load: PageServerLoad = async ({ url }) => {
-  const appPath = url.pathname.slice(work.basePath.length) || '/';
+  const appPath = decodeRoutePath(url.pathname.slice(work.basePath.length) || '/');
+  if (appPath === undefined) error(404);
   const pathname = appPath.endsWith('/') ? appPath : `${appPath}/`;
   return { stylesheets: await noteStylesheets(pathname) };
 };
@@ -213,7 +215,8 @@ export const load: PageServerLoad = async ({ url }) => {
 ```ts
 // src/routes/work/[...slug]/+page.ts
 import { error, redirect } from '@sveltejs/kit';
-import { prepareHostVault, vaults } from 'virtual:svartz/host';
+import { decodeRoutePath } from '@svartz/ui/runtime';
+import { prepareHostVault, routes, vaults } from 'virtual:svartz/host';
 import type { EntryGenerator, PageLoad } from './$types';
 
 export const prerender = true;
@@ -223,9 +226,11 @@ const work = vaults.find((vault) => vault.id === 'work')!;
 const { notes, redirects } = work.artifacts.index.routes;
 
 export const load: PageLoad = async ({ url, data }) => {
-  const appPath = url.pathname.slice(work.basePath.length) || '/';
+  const appPath = decodeRoutePath(url.pathname.slice(work.basePath.length) || '/');
+  if (appPath === undefined) error(404);
   const pathname = appPath.endsWith('/') ? appPath : `${appPath}/`;
-  const destination = redirects[pathname];
+  // The host's `routes` URL-encode each destination for the `Location` header; the index's own are decoded.
+  const destination = routes.redirects[pathname];
   if (destination) redirect(308, `${work.basePath}${destination}`);
   if (!notes.includes(pathname)) error(404, 'Note not found');
   const vault = await prepareHostVault(pathname);

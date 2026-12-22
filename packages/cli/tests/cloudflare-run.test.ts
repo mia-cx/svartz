@@ -109,6 +109,8 @@ describe("standalone Cloudflare builds", () => {
   it.each(["cloudflare-workers", "cloudflare-pages"])("serves a %s build in workerd", async (type) => {
     const root = await tempRoot(type);
     await writeFile(path.join(root, "package.json"), '{"type":"module"}\n');
+    await writeFile(path.join(root, "vault/常青笔记.md"), "---\naliases: [Evergreen]\n---\nEvergreen article.\n");
+    await writeFile(path.join(root, "vault/ANONYMOUS.md"), "---\naliases: [ANØNYMØUS]\n---\nAnonymous article.\n");
     await writeConfig(root, { mountPath: "", target: { type } });
     await runBuild([cli, "build", "--config", path.join(root, "svartz.config.ts")], { cwd: root, timeout: BUILD_TIMEOUT - 30_000 });
 
@@ -123,11 +125,17 @@ describe("standalone Cloudflare builds", () => {
       ["/"],
       ["/_svartz/hello/"],
       ["/other/", { accept: "text/markdown" }],
+      // Aliases to and from a non-ASCII title redirect to the page.
+      ["/evergreen/"],
+      [encodeURI("/anønymøus/")],
     ])).toEqual([
       [200, "text/html", expect.stringContaining("Prerendered welcome.")],
       [200, "application/json", JSON.stringify({ marker: HANDLER_MARKER })],
       [200, "text/markdown", expect.stringContaining("Linked page.")],
+      [200, "text/html", expect.stringContaining("Evergreen article.")],
+      [200, "text/html", expect.stringContaining("Anonymous article.")],
     ]);
+    expect(await readFile(path.join(output, "_redirects"), "utf8")).toContain(`/evergreen/ ${encodeURI("/常青笔记/")} 308`);
     // The deploy docs/server-plugins.md describes.
     if (type === "cloudflare-workers") await bundle(path.join(vaultRoot, "wrangler.json"), path.join(root, "deploy"));
   }, BUILD_TIMEOUT);

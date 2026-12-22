@@ -95,6 +95,7 @@ declare module "virtual:svartz/host" {
   export const vaults: readonly HostVaultMetadata[];
   export const routes: {
     readonly all: readonly string[];
+    /** Each alias, decoded like `all`, to its page's URL-encoded path, ready for a `Location` header. */
     readonly redirects: Readonly<Record<string, string>>;
     /** The latest version's own id to its pages, `/v2/pets/` to `/pets/`: answer these with a temporary redirect. */
     readonly temporaryRedirects: Readonly<Record<string, string>>;
