@@ -476,6 +476,48 @@ describe("nothing private in git", () => {
     expect(report).toContain("- [[Paris]], 1 link\n");
   });
 
+  it("stops before it writes anything when a note got its name before the address in it was known", async () => {
+    const edits = [edit(1, "2026-12345", 1, "<p>One</p>")];
+    const wiki = await smallWiki({ edits });
+    const repo = await repository();
+    await importInto(repo, wiki.address);
+    const before = await repo.git("rev-parse", "HEAD");
+    edits.push(edit(1, "2026-12345", 2, "<p>Two</p>", { user: "~2026-12345", temp: true }));
+    const problem = await importInto(repo, wiki.address).then(() => "", (error: Error) => error.message);
+    expect(problem).toMatch(/Rename vault\/Anonymous\.md[\s\S]*curid=1/);
+    expect(problem).not.toContain("12345");
+    expect([await repo.git("rev-parse", "HEAD"), await repo.git("for-each-ref", "refs/svartz")]).toEqual([before, ""]);
+
+    await repo.git("mv", "vault/2026-12345.md", "vault/A date.md");
+    await repo.git("commit", "-qm", "Rename");
+    expect(await importInto(repo, wiki.address)).toMatchObject({ updated: 1, changedHere: 0 });
+    expect(await repo.note("A date")).toContain("Two");
+  });
+
+  it("stops before it writes anything when the vault's folder has an editor's address in its name", async () => {
+    const wiki = await smallWiki({ edits: [edit(1, "Paris", 1, "<p>One</p>", { user: V4, anon: true })] });
+    const repo = await repository();
+    const vault = path.join(repo.root, `from ${V4}`, "vault");
+    const problem = await importInto(repo, wiki.address, { vault }).then(() => "", (error: Error) => error.message);
+    expect(problem).toContain("from Anonymous/vault");
+    expect(problem).not.toContain(V4);
+    expect(await readdir(repo.root)).toEqual([".git"]);
+    expect(await repo.git("for-each-ref")).toBe("");
+  });
+
+  it("starts over when somebody without an account edited since the interruption", async () => {
+    const edits = [edit(2, "2026-12345", 1, "<p>A date</p>"), ...[1, 2, 3].map((n) => edit(1, "Paris", n, `<p>${n} 2026-12345</p>`))];
+    let down = true;
+    const wiki = await smallWiki({ edits, intercept: ({ path: pathname }) => (down && pathname.endsWith("/revision/3/html")
+      ? { status: 503, headers: { "retry-after": "999" }, body: "" } : undefined) });
+    const repo = await repository();
+    await expect(importInto(repo, wiki.address)).rejects.toThrow("busy");
+    down = false;
+    edits.push(edit(1, "Paris", 5, "<p>5</p>", { user: "~2026-12345", temp: true }));
+    await importInto(repo, wiki.address);
+    expect(await repo.git("log", "--all", "--format=%s", "--name-only", "-p")).not.toContain("2026-12345");
+  });
+
   it("brings no page from outside the articles, though one redirects to what was asked for", async () => {
     const wiki = await smallWiki({ edits: [edit(1, "Paris", 1, "<p>One</p>")], redirects: { "User:Ada": "Paris" },
       elsewhere: [edit(9, "User:Ada", 1, "<p>About me</p>"), edit(9, "User:Ada", 2, redirectTo("Paris"))] });
@@ -567,6 +609,19 @@ describe("what isn't held", () => {
     const open = await imported(options, "[]");
     expect(await open.repo.note("Paris")).toContain(dropped[0]);
     expect(open.report).not.toContain("left out");
+  });
+
+  it.each(["/wiki/$1", "/$1", "/index.php/$1"])("takes no page for a file because of its ending, with articles at %s", async (articlePath) => {
+    const at = (title: string) => `https://small.example${articlePath.replace("$1", title)}`;
+    const files = ["https://small.example/images/a/ab/Map.png", "https://small.example/images/thumb/a/ab/Map.png/250px-Map.png?20260101"];
+    const pages = [
+      at("Secret_plan.pdf"), at("Secret_plan.pdf?20260101"), "https://small.example/Secret_plan.pdf", at("x/../Secret_plan.pdf"), at("x/%2E%2E/Secret_plan.pdf"), "https://small.example/index.php/Secret_plan.pdf", "https://small.example/INDEX.php/a/ab/Secret_plan.pdf",
+      "https://small.example/rest.php/v1/page/Secret_plan.pdf", "https://small.example/api.php/x.png", "https://small.example/api/rest_v1/page/pdf/Secret_plan.pdf",
+    ];
+    const { repo } = await imported({ articlePath, articles: {
+      "Secret plan.pdf": "<p>S</p>", Paris: `<p>${[...files, ...pages].map((address) => `<a rel="mw:ExtLink" href="${address}">x</a>`).join(" ")}</p>`,
+    } }, "[Secret plan.pdf]");
+    expect(await repo.note("Paris")).toContain(`\n${files.map((address) => `[x](${address})`).join(" ")} ${pages.map(() => "x").join(" ")}\n`);
   });
 
   it("keeps its summary though a word in it holds a held name, and counts the ones that go", async () => {
@@ -741,6 +796,22 @@ describe("reruns", () => {
     const repo = await repository();
     await importInto(repo, wiki.address);
     expect(await repo.log("%an %s", "--", "vault/New.md")).toEqual(["Ada Create New", "Maker Redirect City to New", "Mover Redirect Old to New"]);
+  });
+
+  it("credit a redirect to an article that became a redirect itself, and the edit that took it along", async () => {
+    const edits = [edit(1, "New Town", 1, "<p>N</p>"), edit(2, "Old Town", 1, "<p>O</p>"), edit(3, "Town", 2, redirectTo("Old Town"), { user: "Maker" })];
+    const wiki = await smallWiki({ edits });
+    const early = await repository(), late = await repository();
+    await importInto(early, wiki.address);
+    edits.push(edit(4, "Village", 3, redirectTo("Old Town"), { user: "Other" }), edit(2, "Old Town", 4, redirectTo("New Town"), { user: "Mover" }));
+    for (const repo of [early, late]) {
+      await importInto(repo, wiki.address);
+      expect(await repo.log("%an %s", "--", "vault/Old Town.md")).toEqual([
+        "Ada Create Old Town", "Maker Redirect Town to Old Town", "Other Redirect Village to Old Town", "Mover Redirect Old Town to New Town",
+      ]);
+      expect(await repo.log("%an", "--", "vault/New Town.md")).toEqual(["Ada", "Mover"]);
+      expect(await repo.note("New Town")).toContain('aliases:\n  - "Old Town"\n  - "Town"\n  - "Village"\n');
+    }
   });
 
   it("keep the names of redirects to redirects when only their article is imported again", async () => {

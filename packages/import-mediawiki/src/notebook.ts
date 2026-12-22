@@ -19,8 +19,11 @@ export class NoteBook {
 
   constructor(
     private readonly plan: Plan,
-    /** Each article's note, by page. Notes that changed here aren't in it, so nothing writes to them. */
-    readonly notes: Map<number, { readonly file: string; readonly content: NoteContent; readonly wikiTitle?: string }>,
+    /**
+     * What each article's note holds, by page. Notes that changed here aren't in it, so nothing writes to them. One that
+     * this import doesn't know the article of has no `note`.
+     */
+    readonly notes: Map<number, { readonly file: string; readonly content: NoteContent; readonly note?: Note }>,
     redirects: Iterable<Redirect>,
     /** Takes addresses out of a title. */
     private readonly clean: (title: string) => string,
@@ -28,23 +31,34 @@ export class NoteBook {
     this.redirects = new Map([...redirects].map((redirect) => [redirect.from, redirect]));
   }
 
-  /** The names of the redirects that lead to each article, by its title. One that quotes an address finds nothing without it. */
-  private names(): Map<string, string[]> {
-    const names = new Map<string, string[]>();
-    const articles = new Set([...this.notes.values()].map(({ wikiTitle }) => wikiTitle));
+  /** The articles there are by now, by title. Some are redirects on the wiki today. */
+  private articles(): Map<string, Note> {
+    return new Map([...this.notes.values()].flatMap(({ note }) => (note ? [[note.wikiTitle, note]] : [])));
+  }
+
+  /** The article a title leads to by now. */
+  find(title: string, articles = this.articles()): Note | undefined {
+    const end = followRedirect(this.redirects, title)?.title;
+    if (end === undefined) return undefined;
+    const target = this.plan.find(end);
+    // A title with nothing at it yet is one the article had before it was renamed.
+    return articles.get(end) ?? (target.kind === "note" ? target.note : undefined);
+  }
+
+  /** The names of the redirects that lead to each article, by its page. One that quotes an address finds nothing without it. */
+  private names(): Map<number, string[]> {
+    const names = new Map<number, string[]>();
+    const articles = this.articles();
     for (const from of [...this.redirects.keys()].filter((title) => this.clean(title) === title).sort()) {
-      let end = followRedirect(this.redirects, from)?.title;
-      // A title with nothing at it yet is one the article had before it was renamed.
-      const renamed = end === undefined || articles.has(end) ? undefined : this.plan.find(end);
-      if (renamed?.kind === "note") end = renamed.note.wikiTitle;
-      if (end !== undefined) names.set(end, [...names.get(end) ?? [], from]);
+      const page = this.find(from, articles)?.page.id;
+      if (page !== undefined) names.set(page, [...names.get(page) ?? [], from]);
     }
     return names;
   }
 
   /** A note's own title is an alias once its file has another name. */
-  private aliases(note: Note, names: ReadonlyMap<string, readonly string[]>): string[] {
-    return [...note.aliases.filter((alias) => alias === note.title), ...names.get(note.wikiTitle) ?? []];
+  private aliases(note: Note, names: ReadonlyMap<number, readonly string[]>): string[] {
+    return [...note.aliases.filter((alias) => alias === note.title), ...names.get(note.page.id) ?? []];
   }
 
   aliasesOf(note: Note): string[] {
@@ -52,7 +66,7 @@ export class NoteBook {
   }
 
   write(note: Note, content: NoteContent): NoteChange[] {
-    this.notes.set(note.page.id, { file: note.file, content, wikiTitle: note.wikiTitle });
+    this.notes.set(note.page.id, { file: note.file, content, note });
     return [{ page: note.page.id, file: note.file, content: writeNote(content) }];
   }
 
@@ -68,13 +82,12 @@ export class NoteBook {
     if (to === undefined) this.redirects.delete(from);
     else this.redirects.set(from, { from, to });
     const names = this.names();
-    return this.plan.notes.flatMap((note) => {
-      const last = this.notes.get(note.page.id);
-      if (!last) return [];
+    return [...this.notes.values()].flatMap(({ file, content, note }) => {
+      if (!note) return [];
       const aliases = this.aliases(note, names);
       // Its own title alone is no reason to write to a note, nor is another order.
       const redirected = (all: readonly string[]) => all.filter((name) => name !== note.title).sort().join("\n");
-      return redirected(aliases) === redirected(last.content.aliases) ? [] : this.write({ ...note, file: last.file }, { ...last.content, aliases });
+      return redirected(aliases) === redirected(content.aliases) ? [] : this.write({ ...note, file }, { ...content, aliases });
     });
   }
 }

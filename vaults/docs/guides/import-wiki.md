@@ -42,7 +42,7 @@ Each article's `imported-from` property links the edit it was imported from. A l
 
 ## The history
 
-Edits come over in the order they were made, across all articles. The import needs a git repository without uncommitted changes. It only adds commits to the current branch, and only once it has everything, so an interrupted import leaves your branch as it was. Run the same command again to go on from where it stopped. It starts over when the mapping file changed, or when the wiki hid something in the meantime.
+Edits come over in the order they were made, across all articles. The import needs a git repository without uncommitted changes. It only adds commits to the current branch, and only once it has everything, so an interrupted import leaves your branch as it was. Run the same command again to go on from where it stopped. It starts over when the mapping file changed, or when the wiki hid something or got new edits by people without an account in the meantime.
 
 - **Who made it.** A commit's author is the wiki name, with an address that can't receive mail, such as `7+Ada@mediawiki.noreply.wikiplace.live`. Someone who edited without an account becomes `Anonymous`. Their IP address isn't kept anywhere, titles and file names included, and an edit summary that may quote one is left out. The report counts the summaries left out.
 - **When.** Both of a commit's dates are the edit's, because Svartz and GitHub show the committer's date as the day a page last changed.

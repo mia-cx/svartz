@@ -7,21 +7,21 @@ import { createHash } from "node:crypto";
 import { isRevisionFailure, revisionReader, type PageContent } from "./articles";
 import { revisionAddress, type History, type Revision, type Wiki, type WikiContents } from "./client";
 import { categoryTag, linkCategories, unlinkTags, type Finding } from "./convert";
-import { author, commitSummary, importer, mayHoldAddress, quiet } from "./credit";
-import { WikiRequestFailed } from "./errors";
+import { ANONYMOUS, author, commitSummary, importer, mayHoldAddress, quiet } from "./credit";
+import { RepositoryUnfit, WikiRequestFailed } from "./errors";
 import { LastGate, type Caught } from "./gate";
 import { linkChecker, type Held } from "./held";
 import { commitMessage } from "./ledger";
 import type { ResolvedMapping } from "./mapping";
 import { asFiles, merged, NoteBook, type NoteChange } from "./notebook";
-import { noteTitle, readNote, tagsOf, writeNote } from "./notes";
+import { noteTitle, readNote, tagsOf, writeNote, type ImportedNotes } from "./notes";
 import { LICENCE_NOTE, planVault, type Note, type Plan } from "./plan";
 import { wikiOrigin, writeLicence, type HistoryCounts, type LocalChange } from "./report";
 import { CommitWriter, dropProgress, findProgress, finish, type FileChange, type JobName, type Repository } from "./repository";
 import { comparePages, readVault, type Vault } from "./vault";
 
-/** Part of what names an import's progress, with the mapping and what the wiki hides: under more of either, it starts over. A new number keeps commits of another format from being gone on from. */
-const FORMAT = 4;
+/** Part of what names an import's progress, with the mapping, what the wiki hides and how many addresses it knows: under more of any, it starts over. A new number keeps commits of another format from being gone on from. */
+const FORMAT = 5;
 
 export interface HistoryJob {
   readonly wiki: Wiki;
@@ -59,6 +59,22 @@ export interface HistoryResult {
 }
 
 /**
+ * Stops when a commit would have to name an editor's address: in the vault's own path, or in that of a note that got
+ * its name before the address was known. Any other name would hide from the next import what this one did.
+ */
+const requireNames = ({ wiki, repository, withoutKnown }: HistoryJob, imported: ImportedNotes) => {
+  const stop = (what: string, name: string, rest: string) => new RepositoryUnfit({
+    message: `${what} has the address of somebody who edited the wiki without an account in its name. Rename ${withoutKnown(name)}, where ${ANONYMOUS} stands for the address${rest}`,
+  });
+  if (withoutKnown(repository.prefix) !== repository.prefix) return stop("The vault's folder, or one around it,", repository.prefix.replace(/\/$/, ""), ", and import again.");
+  const file = imported.files.find((name) => withoutKnown(name) !== name);
+  if (file === undefined) return Effect.void;
+  const page = [...imported.articles].find(([, name]) => name === file)?.[0];
+  return stop("An imported note", repository.prefix + file,
+    `${page === undefined ? "" : ` (it's ${wiki.indexUrl}?curid=${page})`}, commit that, and import again. The commits you have already keep the old name.`);
+};
+
+/**
  * Imports the edits; undefined when `accept` turned them down. An interrupted import goes on from its progress, unless
  * a page in it can't be brought up to date: then it starts over without that page, so no old text reaches the branch.
  */
@@ -66,8 +82,9 @@ export const importHistory = (job: HistoryJob) =>
   Effect.gen(function* () {
     const { wiki, contents, mapping, repository, history } = job;
     const digest = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
-    const name: JobName = { vault: digest(repository.prefix), job: digest(FORMAT, wiki.indexUrl, mapping, job.only, history.hidden) };
+    const name: JobName = { vault: digest(repository.prefix), job: digest(FORMAT, wiki.indexUrl, mapping, job.only, history.hidden, history.addresses.size) };
     const before = yield* readVault(repository, wiki, repository.head);
+    yield* requireNames(job, before.imported);
     const progress = yield* findProgress(repository, name);
 
     const plan = (vault: Vault) => planVault({ ...job, imported: vault.imported, isPartial: job.only.length > 0 });
@@ -135,13 +152,14 @@ export const importHistory = (job: HistoryJob) =>
     ]);
 
     const untouched = [...vault.imported.articles].filter(([page, file]) => vault.files.get(file) === vault.ledger.notes.get(page));
-    const notes = new Map(untouched.map(([page, file]) => [page, { file, content: readNote(vault.texts.get(file)!) }]));
+    const known = new Map([...now.plan.notes, ...[...pending.values()].map(({ note }) => note)].map((note) => [note.page.id, note]));
+    const notes = new Map(untouched.map(([page, file]) => [page, { file, content: readNote(vault.texts.get(file)!), note: known.get(page) }]));
     const waiting = new Set([...pending.values()].map(({ note }) => note.wikiTitle));
-    const titles = new Map(now.plan.notes.map((note) => [note.page.id, note.wikiTitle]));
     const redirects = new Map(contents.redirects.map((redirect) => [redirect.from, redirect]));
     const book = new NoteBook(now.plan, notes, [
       // One with new edits led to the note that has its name by now. The others lead where the wiki says.
-      ...[...notes].flatMap(([page, { content }]) => content.aliases.map((from) => ({ from, to: titles.get(page) ?? from })).filter(({ from, to }) => from !== to)),
+      ...[...notes.values()].flatMap(({ content, note }) => (note ? content.aliases.map((from) => ({ from, to: note.wikiTitle })) : []))
+        .filter(({ from, to }) => from !== to),
       ...[...redirects.values()].filter(({ from }) => !waiting.has(from)),
     ], job.clean);
 
@@ -189,8 +207,8 @@ export const importHistory = (job: HistoryJob) =>
           // The wiki resolved where it leads now. Where it led before is only in the edit.
           const to = (isLast ? redirects.get(note.wikiTitle)?.to : undefined) ?? content.redirectTo;
           changes.push(...book.remove(page), ...book.setRedirect(note.wikiTitle, to));
-          const target = now.plan.find(to);
-          verb = target.kind === "note" ? `Redirect ${note.title} to ${target.note.title}` : `Redirect ${note.title}`;
+          const target = book.find(note.wikiTitle);
+          verb = target ? `Redirect ${note.title} to ${target.title}` : `Redirect ${note.title}`;
         } else {
           findings.push(...content.findings.filter(({ kind }) => isLast || kind === "held" || kind === "wiki-address").map((finding) => ({ note, finding })));
           changes.push(...book.setRedirect(note.wikiTitle, undefined), ...book.write(note, {
