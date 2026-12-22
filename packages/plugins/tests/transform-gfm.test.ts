@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { getCompilerContributions, type PluginContext } from "@svartz/core";
 import { toHtml } from "hast-util-to-html";
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
+import type { PluggableList } from "unified";
 import { markdownProcessor } from "../src/internal/markdown-processor";
 import { transformGfm } from "../src/transform-gfm";
 
@@ -53,9 +57,12 @@ describe("transformGfm", () => {
     ["two URLs with no space between", "http://a.com、https://b.com/c。", `${link("http://a.com")}、${link("https://b.com/c")}。`],
     ["a www address in full-width parentheses", "（www.a.com）好", `（${link("www.a.com", "http://www.a.com")}）好`],
     ["brackets that make no link", "[见 http://a.com:90，好]", `[见 ${link("http://a.com:90")}，好]`],
+    ["an email address starting with www", "联系 www.support@example.org，好", `联系 ${link("www.support@example.org", "mailto:www.support@example.org")}，好`],
+    ["a www address with @ in its path", "www.example.org/@support，好", `${link("www.example.org/@support", "http://www.example.org/@support")}，好`],
+    ["a footnote after an escaped bracket", "\\[http://a.com:90][^1]，好\n\n[^1]: 注", `[${link("http://a.com:90")}]<sup>`],
     ["curly quotes", "“http://localhost:9090”好", `“${link("http://localhost:9090")}”好`],
   ])("ends a bare URL at full-width punctuation: %s", async (_case, markdown, html) => {
-    expect(await render(markdown)).toBe(`<p>${html}</p>`);
+    expect(await render(markdown)).toContain(`<p>${html}`);
   });
 
   // Proves what an author marks as a link, and a non-ASCII URL without that punctuation, keep their whole destination.
@@ -66,4 +73,23 @@ describe("transformGfm", () => {
   ])("keeps the whole destination of %s", async (_case, markdown, href, label) => {
     expect(await render(markdown)).toContain(`<a href="${href}">${label}</a>`);
   });
+
+  // Proves a long paragraph parses in time that grows with its length, as remark-gfm's does: a scan or lookahead that
+  // restarts at every word or URL takes many seconds here.
+  it.each([
+    ["prose without URLs", "here we have what the web wants\n".repeat(3_000)],
+    ["many URLs", "看 http://a.com/x，和 www.b.com。\n".repeat(3_000)],
+    ["an unbroken run", "http.".repeat(20_000)],
+    ["an unbroken run of URLs in an open bracket", `[${"http://a.b/".repeat(3_000)}`],
+  ])("parses %s about as fast as remark-gfm", (_case, markdown) => {
+    const ctx = makeCtx();
+    transformGfm().transformGfm!.run(ctx);
+    const time = (plugins: PluggableList) => {
+      const started = performance.now();
+      unified().use(remarkParse).use({ plugins }).parse(markdown);
+      return performance.now() - started;
+    };
+    const stock = time([remarkGfm]);
+    expect(time(getCompilerContributions(ctx).remarkPlugins)).toBeLessThan(stock * 4 + 500);
+  }, 60_000);
 });

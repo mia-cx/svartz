@@ -16,6 +16,9 @@ declare module "micromark-util-types" {
     literalAutolinkHttp: "literalAutolinkHttp";
     literalAutolinkWww: "literalAutolinkWww";
   }
+  interface Token {
+    _gfmAutolinkLiteralWalkedInto?: boolean;
+  }
 }
 
 /** Punctuation that ends a sentence, clause, bracket or quote in Chinese and Japanese, so never a bare URL's own. */
@@ -26,27 +29,71 @@ const PREFIX_LENGTH = 4;
 /** A bare URL's host, as `remark-gfm` reads it: anything but whitespace, punctuation and symbols, or one of `-._`. */
 const HOST = /^(?:https?:\/\/(?![\p{P}\p{S}])|www\.)((?:[-._]|[^\s\p{P}\p{S}])+)/iu;
 /** Punctuation GFM leaves out of a bare URL's end. A `)` there stays when it closes a `(` of the URL. */
-const TRAIL = /(?:[!"'*,.:;?\]_~]|&[a-z]+;)+$/i;
-/** URLs `remark-gfm` finds in text its tokenizer passed over: after `（`, or inside brackets that make no link. */
-const URL_IN_TEXT = new RegExp(
-  `(?<=^|[\\s\\p{P}\\p{S}])(?:https?://[-\\w]+\\.|www\\.)[^\\s<${FULL_WIDTH}]*(?=[${FULL_WIDTH}])`, "giu",
-);
+const TRAIL = "!\"'*,.:;?]_~";
+/** Whole runs of text that full-width punctuation ends, matched only from their start so each is read once. */
+const BOUNDED_RUN = new RegExp(`(?<=^|[\\s<${FULL_WIDTH}])[^\\s<${FULL_WIDTH}]+(?=[${FULL_WIDTH}])`, "gu");
+/** Where `remark-gfm` starts a URL in text its tokenizer passed over: after `（`, or inside brackets that make no link. */
+const URL_START_IN_TEXT = /(?<=^|[\s\p{P}\p{S}])(?:https?:\/\/[-\w]+\.|www\.)/giu;
 
 const count = (text: string, character: string) => text.split(character).length - 1;
 
+/** `text` without the punctuation GFM leaves out of a bare URL's end. */
+function trimTrail(text: string): string {
+  let end = text.length;
+  let unopened: number | undefined;
+  while (end > 0) {
+    const last = text[end - 1]!;
+    if (last === ")") {
+      unopened ??= count(text, ")") - count(text, "(");
+      if (unopened <= 0) break;
+      unopened -= 1;
+      end -= 1;
+    } else if (last === ";") {
+      // A character reference such as `&amp;` goes whole.
+      let start = end - 1;
+      while (/[a-z]/i.test(text[start - 1] ?? "")) start -= 1;
+      end = start < end - 1 && text[start - 1] === "&" ? start - 1 : end - 1;
+    } else if (TRAIL.includes(last)) end -= 1;
+    else break;
+  }
+  return text.slice(0, end);
+}
+
 /** The bare URL that `text`, which runs up to full-width punctuation, starts with, or `undefined` when GFM links none. */
 function bareUrl(text: string): string | undefined {
-  let url = text.replace(TRAIL, "");
-  while (url.endsWith(")") && count(url, ")") > count(url, "(")) url = url.slice(0, -1).replace(TRAIL, "");
+  // Most text that starts no URL fails here, before the rest of it is read.
+  if (!HOST.test(text)) return;
+  // `](` and `][` may close a label, so GFM ends a URL there.
+  const label = text.search(/\][([]/);
+  const url = trimTrail(label < 0 ? text : text.slice(0, label));
   const host = HOST.exec(url)?.[1];
   // GFM allows no underscore in a host's last two labels.
-  if (!host || host.split(".").slice(-2).some((label) => label.includes("_"))) return;
+  if (!host || host.split(".").slice(-2).some((part) => part.includes("_"))) return;
   return url;
 }
 
 /** Whether an open `[` precedes, which may yet become a link: GFM links no bare URL there. */
-const inOpenLabel = (context: TokenizeContext) =>
-  context.events.some(([, token]) => (token.type === "labelLink" || token.type === "labelImage") && !token._balanced);
+function inOpenLabel({ events }: TokenizeContext): boolean {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const token = events[index]![1];
+    if ((token.type === "labelLink" || token.type === "labelImage") && !token._balanced) return true;
+    // Marked by an earlier scan, `remark-gfm`'s or this one, that found no open `[` before it.
+    if (token._gfmAutolinkLiteralWalkedInto) break;
+  }
+  const last = events.at(-1);
+  if (last) last[1]._gfmAutolinkLiteralWalkedInto = true;
+  return false;
+}
+
+/** Text from `start`, where a URL seemed to begin, up to whitespace, `<` or full-width punctuation. */
+interface Run {
+  readonly start: number;
+  readonly text: string;
+  /** Whether full-width punctuation ends it. */
+  readonly bounded: boolean;
+}
+/** The last run each tokenizer read ahead, so a run with many URL starts is read once. */
+const runs = new WeakMap<TokenizeContext, Run>();
 
 /** Links a bare URL that full-width punctuation ends, and leaves any other to `remark-gfm`'s own construct. */
 function boundedAutolink(token: "literalAutolinkHttp" | "literalAutolinkWww", follows: (previous: Code) => boolean): Construct {
@@ -55,22 +102,21 @@ function boundedAutolink(token: "literalAutolinkHttp" | "literalAutolinkWww", fo
     previous: follows,
     tokenize(effects, ok, nok) {
       const context = this;
-      let url = "";
+      let offset = 0;
       let left = 0;
 
-      /** Reads ahead to the full-width punctuation. Only a check, so it consumes nothing. */
+      /** Reads the run ahead. Only a check, so it consumes nothing. */
       const lookahead: Construct = {
         partial: true,
         tokenize(ahead, found, none) {
           let text = "";
           const read: State = (code) => {
             // Micromark's line endings and tabs are below zero, and the end of the file is null.
-            if (code === null || code < 0) return none(code);
-            const character = String.fromCharCode(code);
-            if (/[\s<]/.test(character)) return none(code);
-            if (FULL_WIDTH.includes(character)) {
-              url = bareUrl(text) ?? "";
-              if (!url) return none(code);
+            const character = code === null || code < 0 ? " " : String.fromCharCode(code);
+            const bounded = FULL_WIDTH.includes(character);
+            if (bounded || /[\s<]/.test(character)) {
+              runs.set(context, { start: offset, text, bounded });
+              if (!bounded) return none(code);
               ahead.exit(token);
               return found(code);
             }
@@ -87,6 +133,9 @@ function boundedAutolink(token: "literalAutolinkHttp" | "literalAutolinkWww", fo
       };
 
       const start: State = (code) => {
+        const run = runs.get(context)!;
+        const url = run.bounded && !inOpenLabel(context) && bareUrl(run.text.slice(offset - run.start));
+        if (!url) return nok(code);
         effects.enter("literalAutolink");
         effects.enter(token);
         left = url.length;
@@ -102,9 +151,13 @@ function boundedAutolink(token: "literalAutolinkHttp" | "literalAutolinkWww", fo
         effects.consume(code);
         return take;
       };
-      return (code) => follows(context.previous) && !inOpenLabel(context)
-        ? effects.check(lookahead, start, nok)(code)
-        : nok(code);
+      return (code) => {
+        if (!follows(context.previous)) return nok(code);
+        offset = context.now().offset;
+        const run = runs.get(context);
+        const known = run && run.start <= offset && offset < run.start + run.text.length;
+        return known ? start(code) : effects.check(lookahead, start, nok)(code);
+      };
     },
   };
 }
@@ -116,23 +169,33 @@ const http = boundedAutolink("literalAutolinkHttp", after(/[^a-z]/i));
 const www = boundedAutolink("literalAutolinkWww", after(/[\s(*_[\]~]/));
 
 function linkUrlsInText(tree: Root): void {
-  findAndReplace(tree, [URL_IN_TEXT, (text: string) => {
-    const url = bareUrl(text);
-    if (!url) return false;
-    const href = /^www/i.test(url) ? `http://${url}` : url;
-    return [
-      { type: "link", title: null, url: href, children: [{ type: "text", value: url }] },
-      ...(url === text ? [] : [{ type: "text" as const, value: text.slice(url.length) }]),
-    ];
+  findAndReplace(tree, [BOUNDED_RUN, (run: string) => {
+    for (const { index } of run.matchAll(URL_START_IN_TEXT)) {
+      const url = bareUrl(run.slice(index));
+      if (!url) continue;
+      const text = (value: string) => (value ? [{ type: "text" as const, value }] : []);
+      const href = /^www/i.test(url) ? `http://${url}` : url;
+      return [
+        ...text(run.slice(0, index)),
+        { type: "link", title: null, url: href, children: text(url) },
+        ...text(run.slice(index + url.length)),
+      ];
+    }
+    return false;
   }], { ignore: ["link", "linkReference"] });
 }
 
 /** `remark-gfm`, whose bare URLs end at full-width punctuation. Takes the same options. */
 export default function gfm(this: Processor, options?: Options | null): void {
   const data = this.data();
-  // Each runs before remark-gfm's own: tree transforms run in the order given, and the last constructs given go first.
+  // Tree transforms run in the order given, so this one goes before remark-gfm's own.
   (data.fromMarkdownExtensions ??= []).push({ transforms: [linkUrlsInText] });
   remarkGfm.call(this, options);
-  // The character codes of `H`, `h`, `W` and `w`.
-  data.micromarkExtensions!.push({ text: { 72: http, 104: http, 87: www, 119: www } });
+  // The character codes of `H`, `h`, `W` and `w`, whose first construct is GFM's email addresses. Those keep precedence
+  // (`www.support@example.org`), and bounded URLs come before GFM's own.
+  const constructs = data.micromarkExtensions!.at(-1)!.text!;
+  for (const [code, construct] of [[72, http], [104, http], [87, www], [119, www]] as const) {
+    const [email, ...urls] = [constructs[code] ?? []].flat();
+    constructs[code] = [...(email ? [email] : []), construct, ...urls];
+  }
 }
