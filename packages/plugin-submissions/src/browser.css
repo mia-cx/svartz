@@ -737,6 +737,12 @@
 		margin-inline-start: var(--sv-space-1);
 	}
 
+	/* The tools share one row. */
+	.svartz-submissions-toolbar button {
+		flex: 1 1 1.75rem;
+		inline-size: auto;
+	}
+
 	.svartz-submissions-property {
 		grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
 		gap: var(--sv-space-1);

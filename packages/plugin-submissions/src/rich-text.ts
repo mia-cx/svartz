@@ -4,8 +4,8 @@
  * modes never changes a byte. Loaded the first time the reader opens it.
  *
  * Syntax hides everywhere, and the cursor never stops inside it. A toolbar formats headings, bold, italics, lists,
- * links, wikilinks and callouts by writing Markdown; the frontmatter shows as a properties panel at the top of the note
- * that edits its keys and values line by line. What the toolbar can't represent (tables, code, HTML, footnotes, math, comments) shows as
+ * links, wikilinks and callouts, a wiki's among them, by writing Markdown; the frontmatter shows as a properties panel
+ * at the top of the note that edits its keys and values line by line. What the toolbar can't represent (tables, code, HTML, footnotes, math, comments) shows as
  * raw blocks of its source, untouched.
  */
 import { startCompletion } from "@codemirror/autocomplete";
@@ -372,17 +372,23 @@ function calloutAt(state: EditorState): SyntaxNode | undefined {
   return undefined;
 }
 
+/** Put the selected lines in a callout of `type`. */
+function wrapInCallout(view: EditorView, type: string) {
+  const { state } = view;
+  const lines = selectedLines(state);
+  const changes: ChangeSpec[] = [{ from: lines[0]!.from, insert: `> [!${type}]${state.lineBreak}` }];
+  for (const line of lines) changes.push({ from: line.from, insert: "> " });
+  // Without a blank line, Markdown reads the paragraph's next line as more of the callout.
+  const last = lines.at(-1)!;
+  if (last.number < state.doc.lines && state.doc.line(last.number + 1).text.trim()) changes.push({ from: last.to, insert: state.lineBreak });
+  view.dispatch({ changes, userEvent: "input.format" });
+}
+
 /** Put the selected lines in a note callout, or take the callout the cursor is in apart into plain lines. */
 function toggleCallout(view: EditorView) {
   const { state } = view;
   const callout = calloutAt(state);
-  if (!callout) {
-    const lines = selectedLines(state);
-    const changes: ChangeSpec[] = [{ from: lines[0]!.from, insert: `> [!note]${state.lineBreak}` }];
-    for (const line of lines) changes.push({ from: line.from, insert: "> " });
-    view.dispatch({ changes, userEvent: "input.format" });
-    return;
-  }
+  if (!callout) return wrapInCallout(view, "note");
   const changes: ChangeSpec[] = [];
   for (let number = state.doc.lineAt(callout.from).number; number <= state.doc.lineAt(callout.to).number; number++) {
     const line = state.doc.line(number);
@@ -398,6 +404,65 @@ function toggleCallout(view: EditorView) {
   }
   view.dispatch({ changes, userEvent: "input.format" });
 }
+
+/** The top-level block the cursor is in or beside, or undefined on a blank line between blocks. */
+function blockAt(state: EditorState): SyntaxNode | undefined {
+  const { head } = state.selection.main;
+  for (const side of [-1, 1] as const) {
+    let node: SyntaxNode | null = syntaxTree(state).resolve(head, side);
+    while (node?.parent && node.parent.name !== "Document") node = node.parent;
+    if (node?.parent) return node;
+  }
+  return undefined;
+}
+
+/**
+ * Write `before` + `after` as a block of its own, with blank lines around it: on the cursor's line when that is blank,
+ * else below the block the cursor is in. `selected` goes between them, selected; without it, the cursor does.
+ */
+function insertBlock(view: EditorView, before: string, selected = "", after = "") {
+  const { state } = view;
+  const { doc } = state;
+  const block = blockAt(state);
+  // `openBody` starts the first line of a note that is only frontmatter.
+  const bodyless = frontmatterEnd(doc) === doc.length && doc.length > 0;
+  const line = bodyless || !block ? doc.lineAt(state.selection.main.head) : doc.lineAt(block.to);
+  const above = line.number > 1 ? doc.line(line.number - 1) : undefined;
+  const below = line.number < doc.lines ? doc.line(line.number + 1) : undefined;
+  const gap = bodyless ? "" : line.text.trim() ? "\n\n" : above?.text.trim() && above.from >= bodyStart(doc) ? "\n" : "";
+  const from = line.text.trim() ? line.to : line.from;
+  const anchor = from + gap.length + before.length;
+  view.dispatch({
+    changes: { from, to: line.to, insert: `${gap}${before}${selected}${after}${below?.text.trim() ? "\n" : ""}`.replaceAll("\n", state.lineBreak) },
+    selection: EditorSelection.range(anchor, anchor + selected.length),
+    userEvent: "input",
+    scrollIntoView: true,
+  });
+}
+
+/** Today as an ISO date, in the reader's time zone: Swedish writes dates that way. */
+const today = () => new Date().toLocaleDateString("sv-SE");
+
+/** A callout that points to pages: write it with an empty wikilink, and suggest the site's notes for that. */
+function insertHatnote(view: EditorView, type: string) {
+  insertBlock(view, `> [!${type}] [[`, "", "]]");
+  startCompletion(view);
+}
+
+/** Put the selected lines in a callout of `type`, or without a selection start an empty one. */
+function insertAround(view: EditorView, type: string) {
+  if (view.state.selection.main.empty) insertBlock(view, `> [!${type}]\n> `);
+  else wrapInCallout(view, type);
+}
+
+/** The callouts a wiki theme renders its own way, by the name readers see. Other themes show them boxed. */
+const WIKI_CALLOUTS: ReadonlyArray<{ readonly label: string; readonly insert: (view: EditorView) => void }> = [
+  { label: "Main article", insert: (view) => insertHatnote(view, "main") },
+  { label: "See also", insert: (view) => insertHatnote(view, "see") },
+  { label: "Timeline", insert: (view) => insertBlock(view, `> [!timeline]\n> - ${today()} `, "What happened") },
+  { label: "Gallery", insert: (view) => insertAround(view, "gallery") },
+  { label: "Spoiler", insert: (view) => insertAround(view, "spoiler") },
+];
 
 /** Text the toolbar wraps: the selection, else the word at the cursor, else nothing. */
 function target(state: EditorState): { from: number; to: number } {
@@ -485,6 +550,7 @@ const ICONS = {
   link: svg('<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>'),
   wikilink: svg('<path d="M7 4H3v16h4"/><path d="M11 4H7v16h4"/><path d="M13 4h4v16h-4"/><path d="M17 4h4v16h-4"/>'),
   callout: svg('<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>'),
+  callouts: svg('<circle cx="12" cy="12" r="10"/><path d="M8 12h8"/><path d="M12 8v8"/>'),
 } as const;
 
 const MAC = typeof navigator !== "undefined" && /Mac|iP(?:hone|ad|od)/.test(navigator.platform);
@@ -497,6 +563,8 @@ interface Tool {
   /** A toggle reports whether it is on where the cursor is. */
   readonly pressed?: (state: EditorState) => boolean;
   readonly run: (view: EditorView, chrome: Chrome) => void;
+  /** It opens a row below the toolbar, which takes focus. */
+  readonly opens?: true;
   /** It starts a group, set apart from the tools before it. */
   readonly group?: true;
 }
@@ -517,21 +585,23 @@ const TOOLS: readonly Tool[] = [
     pressed: (state) => listKind(prefixOf(state, state.doc.lineAt(state.selection.main.head)).marker) === "ordered",
     run: (view) => toggleList(view, "ordered"),
   },
-  { id: "link", label: "Link", key: "k", group: true, run: (_, chrome) => chrome.openLink() },
+  { id: "link", label: "Link", key: "k", group: true, opens: true, run: (_, chrome) => chrome.openLink() },
   { id: "wikilink", label: "Link to a page", run: insertWikilink },
   { id: "callout", label: "Callout", pressed: (state) => !!calloutAt(state), run: toggleCallout },
+  { id: "callouts", label: "More callouts", opens: true, run: (_, chrome) => chrome.toggleCallouts() },
 ];
 
 const shortcut = (key: string) => ({ label: `${MAC ? "⌘" : "Ctrl+"}${key.toUpperCase()}`, aria: `${MAC ? "Meta" : "Control"}+${key.toUpperCase()}` });
 
 let ids = 0;
 
-/** The toolbar and the link form, above the editor while Rich text shows. */
+/** The toolbar, the link form and the row of callouts, above the editor while Rich text shows. */
 class Chrome {
   readonly root = document.createElement("div");
   readonly buttons: Array<{ tool: Tool; button: HTMLButtonElement }>;
   readonly linkForm: HTMLElement;
   readonly linkInput: HTMLInputElement;
+  readonly callouts: HTMLElement;
   editable = true;
   destroyed = false;
 
@@ -546,7 +616,8 @@ class Chrome {
         <button type="button" class="sv-action" data-apply></button>
         <button type="button" class="sv-action" data-unlink>Remove link</button>
         <button type="button" class="sv-action" data-cancel>Cancel</button>
-      </div>`;
+      </div>
+      <div class="svartz-submissions-link" id="${id}-callouts" role="group" aria-label="More callouts" hidden></div>`;
     const toolbar = this.root.querySelector<HTMLElement>('[role="toolbar"]')!;
     this.buttons = TOOLS.map((tool, index) => {
       const button = document.createElement("button");
@@ -557,6 +628,10 @@ class Chrome {
       button.title = tool.key ? `${tool.label} (${shortcut(tool.key).label})` : tool.label;
       if (tool.key) button.setAttribute("aria-keyshortcuts", shortcut(tool.key).aria);
       if (tool.pressed) button.setAttribute("aria-pressed", "false");
+      if (tool.id === "callouts") {
+        button.setAttribute("aria-expanded", "false");
+        button.setAttribute("aria-controls", `${id}-callouts`);
+      }
       if (tool.group) button.dataset.group = "";
       button.tabIndex = index === 0 ? 0 : -1;
       // The editor keeps its selection and focus through a click.
@@ -593,6 +668,26 @@ class Chrome {
       event.stopPropagation();
     });
 
+    this.callouts = this.root.querySelector(`#${id}-callouts`)!;
+    for (const { label, insert } of WIKI_CALLOUTS) {
+      const button = Object.assign(document.createElement("button"), { type: "button", className: "sv-action", textContent: label });
+      button.addEventListener("mousedown", (event) => event.preventDefault());
+      button.addEventListener("click", () => {
+        this.showCallouts(false);
+        // Focused first: suggestions open only in a focused editor.
+        view.focus();
+        insert(view);
+      });
+      this.callouts.append(button);
+    }
+    this.callouts.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      // Escape closes the row, not the panel.
+      event.preventDefault();
+      event.stopPropagation();
+      this.showCallouts(false);
+      view.focus();
+    });
 
     this.sync();
     // Once the view is in the page: the panel goes above it, and a cursor another mode left in the frontmatter or a
@@ -612,7 +707,21 @@ class Chrome {
   run(tool: Tool) {
     if (!this.editable) return;
     tool.run(this.view, this);
-    if (tool.id !== "link") this.view.focus();
+    if (!tool.opens) this.view.focus();
+  }
+
+  showCallouts(shown: boolean) {
+    this.callouts.hidden = !shown;
+    this.buttons.find(({ tool }) => tool.id === "callouts")!.button.setAttribute("aria-expanded", String(shown));
+  }
+
+  /** Show the row of callouts and move into it, or close it. */
+  toggleCallouts() {
+    const shown = this.callouts.hidden;
+    this.linkForm.hidden = true;
+    this.showCallouts(shown);
+    if (shown) this.callouts.querySelector("button")!.focus();
+    else this.view.focus();
   }
 
   /** Show the link form, on the link the cursor is in or for the text to link. */
@@ -622,6 +731,7 @@ class Chrome {
     this.linkInput.value = link?.href ?? "";
     this.linkForm.querySelector("[data-apply]")!.textContent = link ? "Update link" : "Add link";
     this.linkForm.querySelector<HTMLElement>("[data-unlink]")!.hidden = !link;
+    this.showCallouts(false);
     this.linkForm.hidden = false;
     this.linkInput.focus();
   }
@@ -645,7 +755,10 @@ class Chrome {
       button.disabled = !this.editable;
       if (tool.pressed) button.setAttribute("aria-pressed", String(tool.pressed(state)));
     }
-    if (!this.editable) this.linkForm.hidden = true;
+    if (!this.editable) {
+      this.linkForm.hidden = true;
+      this.showCallouts(false);
+    }
   }
 
   update(update: ViewUpdate) {
