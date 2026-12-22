@@ -245,6 +245,27 @@ describe("uploads", () => {
     expect(html).toContain(`<a href="/docs/wiki/_svartz/media/${pdf}.pdf/" download>Report</a>`);
   });
 
+  it("label another link without breaking it: a PDF there is its name, not a link of its own", async () => {
+    const html = await render(`[![Report](media:${pdf}.pdf)](https://example.test/overview) [![A mural](media:${image}.png)](https://example.test/art)`);
+
+    expect(html).toContain(`<a href="https://example.test/overview"><span>Report</span></a>`);
+    expect(html).toContain(`<a href="https://example.test/art"><img src="/docs/wiki/_svartz/media/${image}.png/" alt="A mural"></a>`);
+  });
+
+  it("resolve in a srcset as whole images only, never inside another site's address", async () => {
+    const cdn = `https://cdn.test/render?layers=base,media:${image}.png`;
+    const html = await render(`<img srcset="media:${image}.png 1x, ${cdn} 2x" src="a.png">`);
+
+    expect(html).toContain(`srcset="/docs/wiki/_svartz/media/${image}.png/ 1x, ${cdn} 2x"`);
+  });
+
+  it("leave another image's unreadable descriptor as written, so a browser still skips that image", async () => {
+    const html = await render(`<img srcset="other.png 1x&nbsp;, media:${image}.png 1x">`);
+
+    // Trimmed to `1x`, the first image would take the upload's place.
+    expect(html).toMatch(new RegExp(`srcset="[^"]*other\\.png 1x(?:\u00a0|&nbsp;|&#xA0;), /docs/wiki/_svartz/media/${image}\\.png/ 1x"`));
+  });
+
   it("keep the size an author gave an image", async () => {
     const html = await render(`<img src="media:${image}.png#640x480" width="300">`);
 
