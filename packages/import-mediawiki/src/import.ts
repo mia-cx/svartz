@@ -82,8 +82,8 @@ export interface ImportResult {
   readonly failed: number;
   /** The edits that came over, for an import with history. */
   readonly edits?: HistoryCounts;
-  /** The files uploaded, how large they are together, and how many stayed on the wiki, for an import that brings files. */
-  readonly files?: { readonly brought: number; readonly bytes: number; readonly staying: number };
+  /** The files uploaded, how large they are together, how many stayed on the wiki, and how many are nowhere, for an import that brings files. */
+  readonly files?: { readonly brought: number; readonly bytes: number; readonly staying: number; readonly missing: number };
   /** The report's file. */
   readonly report: string;
 }
@@ -162,6 +162,7 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
     const files: FileJob | undefined = options.files && {
       wiki, storage: options.files, places: new FilePlaces(), held, heldContent, onFile: options.onFile,
       clean: (text) => clean(held.withoutFiles(text)),
+      withoutKnown,
       learnAddresses: (addresses) => { withoutUploaders = knownAddresses(addresses); },
     };
     const accept = (plan: Plan, edits?: number, offered?: FileOffer) => Effect.promise(() => options.accept({
@@ -180,7 +181,7 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
           written: outcome.written.length, updated: outcome.updated?.length ?? 0, existing: outcome.existing.length,
           changedHere: outcome.changedHere?.length ?? 0, withheld: (outcome.changedHere ?? []).reduce((sum, { withheld }) => sum + withheld, 0), heldHere: outcome.heldHere?.length ?? 0, nameTaken: outcome.nameTaken.length, held: outcome.plan.held.length,
           skipped: outcome.plan.skipped.length, failed: outcome.failed.length, edits: outcome.history,
-          files: outcome.files && { brought: outcome.files.brought, bytes: outcome.files.bytes, staying: outcome.files.staying.length }, report: path.join(options.vault, report),
+          files: outcome.files && { brought: outcome.files.brought, bytes: outcome.files.bytes, staying: outcome.files.staying.length, missing: outcome.files.missing.length }, report: path.join(options.vault, report),
         };
         return result;
       });
@@ -230,7 +231,11 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
 
     let move: FileMove | undefined;
     if (files) {
-      move = yield* planFiles(files, { texts: converted.map(({ note, article }) => ({ page: note.page.id, time: Infinity, text: article.markdown })), notes: [], recorded: [] });
+      move = yield* planFiles(files, {
+        texts: converted.map(({ note, article }) => ({ page: note.page.id, time: Infinity, text: article.markdown })), recorded: [], isPartial: only.length > 0,
+        // Files don't say which of the wiki's they are here, so the most this can do is notice that some are gone.
+        notes: existing.map((note) => ({ page: note.page.id, text: new Map(present).get(imported.fileOf({ id: note.page.id, title: note.wikiTitle })!)! })),
+      });
       if (!(yield* accept(plan, undefined, move.offer))) return undefined;
       for (const each of converted) each.article = { ...each.article, markdown: yield* move.fill(each.article.markdown, each.note.page.id, Infinity) };
     }
@@ -257,20 +262,20 @@ export const importWikiEffect = (options: ImportOptions): Effect.Effect<ImportRe
       yield* Effect.tryPromise({ try: () => writeFile(file, textOf(each, tagsWith(arrived))), catch: failedWrite(file) });
     }
 
-    if (!imported.own.has(LICENCE_NOTE)) yield* writeOwnNote(options.vault, LICENCE_NOTE, undefined, gate.content(writeLicence(wiki, date, false, move !== undefined), `${LICENCE_NOTE}.md`));
-    const placed = move?.placedSince([]) ?? [];
+    if (!imported.own.has(LICENCE_NOTE)) yield* writeOwnNote(options.vault, LICENCE_NOTE, undefined, gate.content(writeLicence(wiki, date, false), `${LICENCE_NOTE}.md`));
+    const placed = move?.allPlaced() ?? [];
     if (placed.length > 0) {
       const own = imported.own.get(FILE_NOTE)?.[0];
       const shownIn = (reference: string) => arrived.filter(({ article }) => article.markdown.includes(reference.replace(/#.*$/, ""))).map(({ note }) => ({ path: note.path, title: noteTitle(note) }));
-      const credits = writeFileCredits(wiki, placed, shownIn, new Map(present).get(own ?? ""));
+      const credits = writeFileCredits(wiki, placed, new Set(), shownIn, new Map(present).get(own ?? ""));
       yield* writeOwnNote(options.vault, FILE_NOTE, own, gate.content(credits, own ?? `${FILE_NOTE}.md`));
     }
+    const noteOf = (page: number) => [...arrived.map(({ note }) => note), ...existing].find((note) => note.page.id === page);
     return yield* finish({
       plan, existing, nameTaken, failed,
       files: move && {
         brought: move.brought.count, bytes: move.brought.bytes,
-        staying: [...move.staying].map(([name, { reason, pages }]) =>
-          ({ name: clean(held.withoutFiles(name)), reason, notes: arrived.map(({ note }) => note).filter((note) => pages.has(note.page.id)) })),
+        staying: move.problems(move.staying, noteOf), missing: move.problems(move.missing, noteOf),
       },
       written: arrived.map(({ note }) => note), caught: gate.caught,
       findings: converted.flatMap(({ note, article }) => article.findings.map((finding) => ({ note, finding }))),

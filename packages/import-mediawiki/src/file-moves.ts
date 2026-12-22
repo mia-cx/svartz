@@ -9,7 +9,8 @@ import { MEDIA_TYPES, mediaReference, parseMediaReference, type MediaKind } from
 import { createHash } from "node:crypto";
 import { Effect } from "effect";
 import { isPageFailure, type Wiki } from "./client";
-import { StorageFailed, type WikiRequestFailed } from "./errors";
+import { ANONYMOUS } from "./credit";
+import { RepositoryUnfit, StorageFailed, type WikiRequestFailed } from "./errors";
 import type { FilePlaces, FileUse } from "./file-places";
 import { originalFile } from "./file-places";
 import { downloadVersion, readFiles, type FileVersion, type HeldContent, type WikiFile, type WikiFiles } from "./file-source";
@@ -24,8 +25,11 @@ export interface FileStorage {
    * Which of these files, named `<sha-256>.<extension>`, need no upload: it has them, or a moderator took them down.
    */
   readonly settled: (names: readonly string[]) => Promise<ReadonlySet<string>>;
-  /** Stores a file and answers its reference, `media:<sha-256>.<extension>`, or why it won't take it. */
-  readonly store: (file: NewFile) => Promise<{ readonly reference: string } | { readonly refused: string }>;
+  /**
+   * Stores a file and answers its reference, `media:<sha-256>.<extension>`, or why it won't take it. A file that a
+   * moderator took down has a reference too, which shows that.
+   */
+  readonly store: (file: NewFile) => Promise<{ readonly reference: string; readonly removed?: true } | { readonly refused: string }>;
 }
 
 export interface NewFile {
@@ -43,6 +47,8 @@ export interface FileOffer {
   readonly bytes: number;
   /** Files it won't, which keep their address on the wiki. */
   readonly staying: readonly StayingFile[];
+  /** Files that notes name by now, and that can't be had from anywhere. */
+  readonly missing: readonly StayingFile[];
 }
 
 export interface StayingFile {
@@ -79,7 +85,7 @@ const KINDS = new Map<string, MediaKind>(Object.values(MEDIA_TYPES).map(({ type,
 /** `32.8 MB`. */
 export const megabytes = (bytes: number): string => `${(bytes / MEGABYTE).toFixed(bytes < 10 * MEGABYTE ? 1 : 0)} MB`;
 
-const MISSING = "the wiki doesn't have it";
+const UNLISTED = "the wiki doesn't have it";
 
 const versionAt = ({ versions }: WikiFile, time: number): FileVersion => versions.findLast(({ at }) => at.getTime() <= time) ?? versions[0]!;
 const versionKey = (name: string, at: Date) => `${at.toISOString()} ${name}`;
@@ -103,37 +109,50 @@ export interface FileJob {
   readonly clean: (text: string) => string;
   /** Hears the addresses of people who uploaded without an account, for `clean` and every last check. */
   readonly learnAddresses: (addresses: ReadonlySet<string>) => void;
+  /** Takes out only the addresses that such people did edit or upload from. */
+  readonly withoutKnown: (text: string) => string;
   readonly onFile?: (name: string, index: number, total: number) => void;
 }
 
 /** One import's files. Make it with {@link planFiles}. */
 export class FileMove {
   readonly offer: FileOffer;
+  /** The names of the files that come over, or did. */
+  readonly coming: readonly string[];
   private readonly placed = new Map<string, PlacedFile>();
   /** Files that stay on the wiki, by name, with the articles that show them. */
   readonly staying = new Map<string, { readonly reason: string; readonly pages: Set<number> }>();
+  /** Files that notes name and the site doesn't show, by name. */
+  readonly missing: Map<string, { readonly reason: string; readonly pages: Set<number> }>;
   /** What came over in this run. */
   readonly brought = { count: 0, bytes: 0 };
   private readonly known: Map<string, string>;
   private readonly bySha1 = new Map<string, string | undefined>();
+  private readonly takenDown = new Set<string>();
   private unrecorded: RecordedFile[] = [];
 
   constructor(
     private readonly job: FileJob, private readonly files: WikiFiles, private readonly settled: ReadonlySet<string>,
     recorded: readonly RecordedFile[], private readonly wanted: readonly { readonly file: WikiFile; readonly version: FileVersion }[],
-    readonly updates: readonly FileUpdate[], missing: readonly string[],
+    readonly updates: readonly FileUpdate[], unlisted: readonly string[],
+    lost: ReadonlyMap<string, { readonly reason: string; readonly pages: ReadonlySet<number> }>,
   ) {
+    this.missing = new Map([...lost].map(([name, { reason, pages }]) => [name, { reason, pages: new Set(pages) }]));
     this.known = new Map(recorded.map(({ name, at, reference }) => [versionKey(name, at), reference]));
     const coming = new Map<string, FileVersion>();
-    const staying = new Map(missing.map((name) => [name, MISSING]));
+    const names = new Set<string>();
+    const staying = new Map(unlisted.map((name) => [name, UNLISTED]));
     for (const { file, version } of wanted) {
       const reason = this.refusal(file, version);
+      if (reason === undefined) names.add(file.name);
       if (reason !== undefined) staying.set(file.name, reason);
       else if (!this.isSettled(file, version)) coming.set(version.sha1, version);
     }
+    this.coming = [...names];
     this.offer = {
       count: coming.size, bytes: [...coming.values()].reduce((sum, { bytes }) => sum + bytes, 0),
       staying: [...staying].map(([name, reason]) => ({ name: job.clean(name), reason })).sort((a, b) => a.name.localeCompare(b.name, "en")),
+      missing: [...lost].map(([name, { reason }]) => ({ name: job.clean(name), reason })).sort((a, b) => a.name.localeCompare(b.name, "en")),
     };
   }
 
@@ -174,6 +193,11 @@ export class FileMove {
     const { job, bySha1 } = this;
     const key = versionKey(file.name, version.at);
     const place = (reference: string) => {
+      if (this.takenDown.has(version.sha1)) {
+        const { pages } = this.missing.get(file.name) ?? { pages: new Set<number>() };
+        this.missing.set(file.name, { reason: "a moderator of the site took it down", pages });
+        if (page !== undefined) pages.add(page);
+      }
       if (!this.known.has(key)) this.unrecorded.push({ name: file.name, at: version.at, reference });
       this.known.set(key, reference);
       this.placed.set(key, { file, version, reference });
@@ -204,8 +228,11 @@ export class FileMove {
         catch: (cause) => new StorageFailed({ message: `The site's storage didn't take ${job.clean(file.name)}: ${cause instanceof Error ? cause.message : String(cause)}` }),
       });
       if ("refused" in answer) return stay(answer.refused);
-      this.brought.count++;
-      this.brought.bytes += bytes.byteLength;
+      if (answer.removed) this.takenDown.add(version.sha1);
+      else {
+        this.brought.count++;
+        this.brought.bytes += bytes.byteLength;
+      }
       bySha1.set(version.sha1, answer.reference);
       return place(answer.reference);
     });
@@ -220,7 +247,7 @@ export class FileMove {
         const file = this.fileOf(use);
         if (file === "elsewhere") continue;
         if (file === undefined) {
-          this.keep(use.name, MISSING, page);
+          this.keep(use.name, UNLISTED, page);
           continue;
         }
         const reference = yield* this.reference(file, versionAt(file, time), page);
@@ -253,10 +280,14 @@ export class FileMove {
       ({ file, version }) => this.reference(file, version), { discard: true });
   }
 
-  /** What was placed since `earlier`. */
-  placedSince(earlier: readonly RecordedFile[]): PlacedFile[] {
-    const before = new Set(earlier.map(({ name, at }) => versionKey(name, at)));
-    return [...this.placed].filter(([key]) => !before.has(key)).map(([, placed]) => placed);
+  /** What to report about `files`, fit to write down, with the notes among `noteOf`'s that name each. */
+  problems<Note>(files: ReadonlyMap<string, { readonly reason: string; readonly pages: ReadonlySet<number> }>, noteOf: (page: number) => Note | undefined) {
+    return [...files].map(([name, { reason, pages }]) => ({ name: this.job.clean(name), reason, notes: [...pages].flatMap((page) => noteOf(page) ?? []) }));
+  }
+
+  /** Every version this import or an earlier one placed. */
+  allPlaced(): PlacedFile[] {
+    return [...this.placed.values()];
   }
 
   /** The versions placed since the last call that no commit has recorded yet. */
@@ -274,16 +305,31 @@ export interface FilesInput {
   readonly notes: readonly { readonly page: number; readonly text: string }[];
   /** What earlier imports placed. */
   readonly recorded: readonly RecordedFile[];
+  /** Whether the import is only of some articles, whose files alone it may touch then. */
+  readonly isPartial: boolean;
 }
 
-/** Asks the wiki about every file that `texts` and `notes` show, and works out which versions have to come over. */
-export const planFiles = (job: FileJob, { texts, notes, recorded }: FilesInput) =>
+const MEDIA_NAMES = /media:([0-9a-f]{64}\.[a-z0-9]+)/g;
+
+/**
+ * Asks the wiki about every file that `texts` and `notes` show, and works out which versions have to come over. Nothing
+ * is written anywhere yet. It stops at a file that has somebody's address in its name: the record of it in a commit
+ * would have to go without, and the next import wouldn't find the file by it.
+ */
+export const planFiles = (job: FileJob, { texts, notes, recorded: written, isPartial }: FilesInput) =>
   Effect.gen(function* () {
     const uses = texts.map(({ text }) => job.places.in(text));
-    const files = yield* readFiles(job.wiki, [...uses.flat().map(({ name }) => name), ...recorded.map(({ name }) => name)]);
+    const files = yield* readFiles(job.wiki, [...uses.flat().map(({ name }) => name), ...written.map(({ name }) => name)]);
     job.learnAddresses(files.addresses);
+    // A file may have another name on the wiki by now.
+    const recorded = written.map((each) => ({ ...each, name: files.find(each.name)?.name ?? each.name }));
+    /** The notes that show each file by now, by its name here. */
+    const showing = new Map<string, Set<number>>();
+    for (const { page, text } of notes) {
+      for (const [, name] of text.matchAll(MEDIA_NAMES)) showing.set(name!, (showing.get(name!) ?? new Set()).add(page));
+    }
     const settled = yield* Effect.tryPromise({
-      try: () => job.storage.settled([...new Set(recorded.map(({ reference }) => mediaName(reference)))]),
+      try: () => job.storage.settled([...new Set([...recorded.map(({ reference }) => mediaName(reference)), ...showing.keys()])]),
       catch: (cause) => new StorageFailed({ message: `Couldn't read the site's storage: ${cause instanceof Error ? cause.message : String(cause)}` }),
     });
 
@@ -312,11 +358,21 @@ export const planFiles = (job: FileJob, { texts, notes, recorded }: FilesInput) 
         }
       }
     }
-    const changing = new Set(texts.map(({ page }) => page));
+    const lost = new Map<string, { reason: string; pages: Set<number> }>();
+    const lose = (name: string, reason: string, pages: Iterable<number> = []) =>
+      lost.set(name, { reason, pages: new Set([...lost.get(name)?.pages ?? [], ...pages]) });
+    for (const [name, pages] of showing) {
+      if (!settled.has(name) && !recorded.some(({ reference }) => mediaName(reference) === name)) lose(name, "the storage doesn't have it, and nothing here says which of the wiki's files it was. Import into a new vault to get it back", pages);
+    }
     for (const { name, at, reference } of recorded) {
+      const shownBy = showing.get(mediaName(reference));
+      if (isPartial && !shownBy) continue;
       const file = files.find(name);
       const version = file?.versions.find((candidate) => candidate.at.getTime() === at.getTime());
-      if (!file || !version) continue;
+      if (!file || !version) {
+        if (!settled.has(mediaName(reference))) lose(name, "the storage doesn't have it, and neither does the wiki any more", shownBy);
+        continue;
+      }
       want(file, version);
       const newer = file.versions.filter((candidate) => candidate.at > at);
       // The note may show a later one by now, or the same picture under another name, which didn't change.
@@ -324,10 +380,21 @@ export const planFiles = (job: FileJob, { texts, notes, recorded }: FilesInput) 
       const hasTwin = recorded.some((other) => other.name !== name && mediaName(other.reference) === mediaName(reference));
       if (newer.length === 0 || !isLast || hasTwin) continue;
       for (const note of notes) {
-        if (!changing.has(note.page) && note.text.includes(mediaName(reference))) for (const each of newer) update(file, each, note.page);
+        if (!note.text.includes(mediaName(reference))) continue;
+        // It stays as it is until the article's first new edit.
+        const until = nextOf.get(note.page) ?? Infinity;
+        for (const each of newer) if (each.at.getTime() < until) update(file, each, note.page);
       }
     }
-    return new FileMove(job, files, settled, recorded, [...wanted.values()],
+    const move = new FileMove(job, files, settled, recorded, [...wanted.values()],
       [...updates.values()].sort((a, b) => a.version.at.getTime() - b.version.at.getTime()),
-      [...new Set(uses.flat().filter(({ name, byAddress }) => !byAddress && !files.find(name)).map(({ name }) => name))]);
+      [...new Set(uses.flat().filter(({ name, byAddress }) => !byAddress && !files.find(name)).map(({ name }) => name))], lost);
+    const unfit = move.coming.find((name) => job.withoutKnown(name) !== name);
+    if (unfit !== undefined) {
+      return yield* new RepositoryUnfit({
+        message: `A file has the address of somebody who edited the wiki without an account in its name. Rename ${job.withoutKnown(unfit)} on the wiki, where ${ANONYMOUS} stands for the address, ` +
+          "or put it under hold in the mapping file, and import again.",
+      });
+    }
+    return move;
   });

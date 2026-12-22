@@ -4,7 +4,7 @@ import type { Finding, FindingKind } from "./convert";
 import { frontmatter, ORIGIN_FIELD } from "./frontmatter";
 import { megabytes } from "./file-moves";
 import type { Caught } from "./gate";
-import { FILE_NOTE, LICENCE_NOTE, REPORT_NOTE, type Note, type Plan } from "./plan";
+import { LICENCE_NOTE, REPORT_NOTE, type Note, type Plan } from "./plan";
 
 /** Past this many, a list of articles says how many more there are. */
 const LISTED = 10;
@@ -38,7 +38,15 @@ export interface FileOutcome {
   readonly brought: number;
   readonly bytes: number;
   /** Files that keep their address on the wiki, and the notes that show them. */
-  readonly staying: readonly { readonly name: string; readonly reason: string; readonly notes: readonly Note[] }[];
+  readonly staying: readonly FileProblem[];
+  /** Files that notes name and the site doesn't show. */
+  readonly missing: readonly FileProblem[];
+}
+
+export interface FileProblem {
+  readonly name: string;
+  readonly reason: string;
+  readonly notes: readonly Note[];
 }
 
 export interface ReportInput {
@@ -65,6 +73,7 @@ const link = (note: Note) => `[[${note.path}]]`;
 const count = (amount: number, one: string, many = `${one}s`) => `${amount} ${amount === 1 ? one : many}`;
 export const escape = (value: string) => value.replace(/[\\`*_[\]<>#$=%|~]/g, "\\$&");
 
+const problem = ({ name, reason, notes }: FileProblem) => `${escape(name)}: ${escape(reason)}${notes.length > 0 ? `, in ${articles(notes)}` : ""}`;
 const articles = (notes: readonly Note[]) =>
   notes.slice(0, LISTED).map(link).join(", ") + (notes.length > LISTED ? ` and ${notes.length - LISTED} more` : "");
 
@@ -100,7 +109,8 @@ export function writeReport({ wiki, plan, date, written, existing, nameTaken, ch
   section("Held, but here already", "An earlier import brought these over, and git keeps every version. To take them out, start again in a new repository.",
     heldHere.map(escape));
   section("Files still on the wiki", "These didn't come over, so notes show them from the wiki's address, and lose them when it closes.",
-    (files?.staying ?? []).map(({ name, reason, notes }) => `${escape(name)}: ${escape(reason)}${notes.length > 0 ? `, in ${articles(notes)}` : ""}`));
+    (files?.staying ?? []).map(problem));
+  section("Files missing here", "Notes name these, and the site has nothing to show for them.", (files?.missing ?? []).map(problem));
   // A partial import may link to something held that it didn't ask for.
   const heldTitles = [...new Set([...plan.held, ...findings.flatMap(({ finding }) => (finding.kind === "held" ? [finding.name] : []))])];
   // Which notes a held article or file was linked from says where the text may still mention it.
@@ -154,14 +164,13 @@ export function writeReport({ wiki, plan, date, written, existing, nameTaken, ch
 export const wikiOrigin = (wiki: Wiki) => wiki.indexUrl;
 
 /** The note that credits the source wiki, published with the articles because their licence asks for it. */
-export function writeLicence(wiki: Wiki, date: string, withHistory: boolean, withFiles = false): string {
+export function writeLicence(wiki: Wiki, date: string, withHistory: boolean): string {
   const { name, url } = wiki.licence;
   const source = `[${escape(wiki.name)}](${articleAddress(wiki, wiki.mainPage)})`;
   const terms = name || url
     ? `The articles imported from ${source} are available under ${url ? `[${escape(name || url)}](${url})` : `the licence ${escape(name)}`}.`
     : `The articles in this vault come from ${source}, which states no licence for them.`;
   return `${frontmatter({ title: LICENCE_NOTE, [ORIGIN_FIELD]: wikiOrigin(wiki) })}\n${terms} Each article's history on that wiki names the people who wrote it` +
-    `${withHistory ? ", and so does its history here" : ""}.` +
-    `${withFiles ? ` [[${FILE_NOTE}]] names who made the pictures and other files.` : ""}\n\n` +
+    `${withHistory ? ", and so does its history here" : ""}.\n\n` +
     `They were converted to Markdown on ${date} and may have changed since.\n`;
 }

@@ -5,6 +5,7 @@
 import { Duration, Effect, Schedule } from "effect";
 import { isAddressName } from "./credit";
 import { WikiNotFound, WikiRequestFailed } from "./errors";
+import { fetchPublic, Refused } from "./public-fetch";
 
 /** Names the software and nobody in particular. */
 const USER_AGENT = "SvartzImport (MediaWiki importer)";
@@ -19,6 +20,8 @@ const MAX_PAUSE_SECONDS = 120;
 const REQUEST_TIMEOUT = "60 seconds";
 /** A video takes longer than a page. */
 const FILE_TIMEOUT = "10 minutes";
+/** An answer in place of a file, such as one that asks to wait, may be longer than the file. */
+const LONGEST_ERROR = 64 * 1024;
 /** The most titles the API takes in one request from an anonymous client. */
 export const TITLES_PER_REQUEST = 50;
 
@@ -226,12 +229,14 @@ interface Submission {
 
 /** Reads an answer's body: as text, or a file's bytes. */
 type ReadBody<T> = (response: Response) => Promise<T>;
+/** `fetch`, or something stricter. */
+type Fetch = (url: string, init: { signal: AbortSignal; headers: Record<string, string>; method?: string; body?: string }) => Promise<Response>;
 
-const fetchOnce = <T>(url: string, read: ReadBody<T>, submission?: Submission): Effect.Effect<{ body: T; url: string }, WikiRequestFailed> =>
+const fetchOnce = <T>(send: Fetch, url: string, read: ReadBody<T>, submission?: Submission): Effect.Effect<{ body: T; url: string }, WikiRequestFailed> =>
   Effect.gen(function* () {
     const { response, body } = yield* Effect.tryPromise({
       try: async (signal) => {
-        const response = await fetch(url, {
+        const response = await send(url, {
           signal,
           headers: { "user-agent": USER_AGENT, ...(submission && { "content-type": "application/json" }) },
           ...(submission && { method: "POST", body: JSON.stringify(submission) }),
@@ -239,6 +244,7 @@ const fetchOnce = <T>(url: string, read: ReadBody<T>, submission?: Submission): 
         return { response, body: await read(response) };
       },
       catch: (cause) => {
+        if (cause instanceof Refused) return new WikiRequestFailed({ url, message: `${cause.message}.` });
         const reason = cause instanceof Error && cause.cause instanceof Error ? cause.cause.message : String(cause);
         return new Unreachable({ url, message: `Couldn't reach ${new URL(url).host}: ${reason}.` });
       },
@@ -262,8 +268,8 @@ const fetchOnce = <T>(url: string, read: ReadBody<T>, submission?: Submission): 
   });
 
 /** Waits as long as the wiki asks before trying again, and backs off by itself when it can't be reached. */
-const requestBody = <T>(url: string, read: ReadBody<T>, timeout: Duration.DurationInput, submission?: Submission) => {
-  const attempt = fetchOnce(url, read, submission).pipe(
+const requestBody = <T>(send: Fetch, url: string, read: ReadBody<T>, timeout: Duration.DurationInput, submission?: Submission) => {
+  const attempt = fetchOnce(send, url, read, submission).pipe(
     Effect.timeoutFail({
       duration: timeout,
       onTimeout: () => new Unreachable({ url, message: `${new URL(url).host} took too long to answer.` }),
@@ -286,11 +292,11 @@ const requestBody = <T>(url: string, read: ReadBody<T>, timeout: Duration.Durati
 };
 
 const request = (url: string, submission?: Submission) =>
-  requestBody(url, (response) => response.text(), REQUEST_TIMEOUT, submission).pipe(Effect.map(({ body: text, url }) => ({ text, url })));
+  requestBody(fetch, url, (response) => response.text(), REQUEST_TIMEOUT, submission).pipe(Effect.map(({ body: text, url }) => ({ text, url })));
 
-/** A file's bytes. */
-export const readBytes = (url: string) =>
-  requestBody(url, async (response) => new Uint8Array(await response.arrayBuffer()), FILE_TIMEOUT).pipe(Effect.map(({ body }) => body));
+/** A file's bytes, of which there are at most `most`, from the wiki itself or the public internet. */
+export const readBytes = (wiki: Wiki, url: string, most: number) =>
+  requestBody((address, init) => fetchPublic(address, init, new URL(wiki.api).host, Math.max(most, LONGEST_ERROR)), url, async (response) => new Uint8Array(await response.arrayBuffer()), FILE_TIMEOUT).pipe(Effect.map(({ body }) => body));
 
 const callApi = (api: string, parameters: Record<string, string>): Effect.Effect<ApiAnswer, WikiRequestFailed> =>
   Effect.gen(function* () {

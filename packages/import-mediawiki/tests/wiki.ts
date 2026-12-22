@@ -254,12 +254,14 @@ export const smallWiki = ({ articles = {}, redirects: fixedRedirects = {}, edits
       return end;
     });
     if (query.get("prop") === "imageinfo") {
-      // Two versions at a time, so listings continue.
-      const all = ends.flatMap((title) => (uploads[title.slice(5)] ?? []).map((version, index, own) => ({ title, version, index, isLast: index === own.length - 1 })).reverse());
+      // Like MediaWiki, it lists the newest 500 versions of a file, and goes on past them only for a file by itself.
+      const all = ends.flatMap((title) => (uploads[title.slice(5)] ?? []).map((version, index, own) => ({ title, version, index, isLast: index === own.length - 1 })).reverse().slice(0, ends.length > 1 ? 500 : undefined));
       const start = Number(query.get("iicontinue") ?? 0);
-      const some = all.slice(start, start + 2);
+      // Two at a time, so listings continue; more when there are many.
+      const step = all.length > 100 ? 250 : 2;
+      const some = all.slice(start, start + step);
       return json({
-        ...(start + 2 < all.length && { continue: { iicontinue: String(start + 2), continue: "||" } }),
+        ...(start + step < all.length && { continue: { iicontinue: String(start + step), continue: "||" } }),
         query: {
           normalized: asked.filter((title) => normalise(title) !== title).map((from) => ({ from, to: normalise(from) })),
           redirects: [...followed].map(([from, to]) => ({ from, to })),

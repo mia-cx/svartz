@@ -1,6 +1,5 @@
 /** What the wiki says about its files: every version of each, who uploaded it, and what else has the same bytes. */
 import { createHash } from "node:crypto";
-import { isIP } from "node:net";
 import { Effect } from "effect";
 import {
   articleAddress, callApiFully, chunks, FILE_NAMESPACE, readBytes, readRedirectsTo, TITLES_PER_REQUEST,
@@ -66,19 +65,27 @@ function versionOf(version: ApiFileVersion): FileVersion[] {
   }];
 }
 
+/** The most versions of one file a wiki lists when it's asked about several. It drops the rest without a word, and only goes on for a file by itself. */
+const MOST_VERSIONS = 500;
+
 /** Every version of the files with these names, given without their namespace. */
 export const readFiles = (wiki: Wiki, names: Iterable<string>) =>
   Effect.gen(function* () {
     const namespace = wiki.namespaces.find(({ id }) => id === FILE_NAMESPACE)?.name ?? "File";
     const titles = [...new Set(names)].filter((name) => !name.includes("|")).map((name) => `${namespace}:${name}`);
-    const answers = (yield* Effect.forEach(chunks(titles, TITLES_PER_REQUEST), (some) => callApiFully(wiki.api, {
+    const ask = (some: readonly string[]) => callApiFully(wiki.api, {
       action: "query", prop: "imageinfo", redirects: "1", titles: some.join("|"), iilimit: "max",
       iiprop: "timestamp|user|userid|comment|url|size|mime|sha1|extmetadata", iiextmetadatafilter: "LicenseShortName|LicenseUrl",
-    }))).flat();
+    });
+    const answers = (yield* Effect.forEach(chunks(titles, TITLES_PER_REQUEST), ask)).flat();
     const steps = new Map(answers.flatMap(({ query }) => [...query?.normalized ?? [], ...query?.redirects ?? []]).map(({ from, to }) => [from, to]));
     const found = new Map<string, ApiFileVersion[]>();
     // The API spreads the versions of many files over several answers.
     for (const { title, imageinfo } of answers.flatMap(({ query }) => query?.pages ?? [])) found.set(title, [...found.get(title) ?? [], ...imageinfo ?? []]);
+    for (const [title, { length }] of [...found]) {
+      if (length < MOST_VERSIONS || titles.length === 1) continue;
+      found.set(title, (yield* ask([title])).flatMap(({ query }) => query?.pages ?? []).flatMap(({ imageinfo }) => imageinfo ?? []));
+    }
     const addresses = new Set([...found.values()].flat().flatMap((version) =>
       (isAnonymous(version) && version.user !== undefined ? [version.user.replace(/^.*>/, "").toLowerCase()] : [])));
     const files = new Map([...found].flatMap(([title, all]): [string, WikiFile][] => {
@@ -123,18 +130,11 @@ export const readHeldContent = (wiki: Wiki, heldFiles: readonly string[]) =>
     return content;
   });
 
-/** A wiki names the address of each file, and may not send the importer to a machine on this network. */
-const isPublic = (address: URL, wiki: Wiki): boolean =>
-  address.host === new URL(wiki.api).host ||
-  (/^https?:$/.test(address.protocol) && address.hostname.includes(".") && isIP(address.hostname.replace(/^\[|\]$/g, "")) === 0 && !/\.(?:local|internal|localhost)$/i.test(address.hostname));
-
 /** Downloads a version, and makes sure it's the one the wiki listed. */
-export const downloadVersion = (wiki: Wiki, { url, sha1 }: FileVersion): Effect.Effect<Uint8Array, WikiRequestFailed> =>
+export const downloadVersion = (wiki: Wiki, { url, sha1, bytes: listed }: FileVersion): Effect.Effect<Uint8Array, WikiRequestFailed> =>
   Effect.gen(function* () {
-    if (!URL.canParse(url) || !isPublic(new URL(url), wiki)) {
-      return yield* new WikiRequestFailed({ url, message: `${url} isn't a public address.` });
-    }
-    const bytes = yield* readBytes(url);
+    if (!URL.canParse(url)) return yield* new WikiRequestFailed({ url, message: `${url} isn't a web address.` });
+    const bytes = yield* readBytes(wiki, url, listed);
     if (createHash("sha1").update(bytes).digest("hex") !== sha1) {
       return yield* new WikiRequestFailed({ url, message: `${url} isn't the file the wiki lists there.` });
     }

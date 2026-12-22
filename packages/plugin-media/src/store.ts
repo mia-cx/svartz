@@ -145,11 +145,17 @@ export async function findFile(db: Database, hash: string): Promise<StoredFile |
   };
 }
 
-/** Which of these SHA-256s need no upload to bucket `bucket`: it serves a copy, or the file was taken down. */
-export async function findSettled(db: Database, bucket: string, hashes: readonly string[]): Promise<Set<string>> {
-  const { results } = await db.prepare(`SELECT hash FROM media_files f WHERE hash IN (SELECT value FROM json_each(?2))
-      AND (removed_at IS NOT NULL OR EXISTS (SELECT 1 FROM media_copies c WHERE c.hash = f.hash AND c.bucket = ?1))`).bind(bucket, JSON.stringify(hashes)).all<{ hash: string }>();
-  return new Set(results.map(({ hash }) => hash));
+/**
+ * What the site has of the files with these SHA-256s: whether each was taken down, and the key bucket `bucket` serves it
+ * from. It only reads, so a database without this store's tables has nothing.
+ */
+export async function findCopies(db: Database, bucket: string | undefined, hashes: readonly string[]): Promise<{ hash: string; removed: boolean; key?: string }[]> {
+  const { results: tables } = await db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'media_copies'").all();
+  if (tables.length === 0) return [];
+  const { results } = await db.prepare(`SELECT f.hash, f.removed_at IS NOT NULL AS removed, c.key FROM media_files f
+      LEFT JOIN media_copies c ON c.hash = f.hash AND c.bucket = ?1 WHERE f.hash IN (SELECT value FROM json_each(?2))`).bind(bucket ?? "", JSON.stringify(hashes))
+    .all<{ hash: string; removed: number; key: string | null }>();
+  return results.map(({ hash, removed, key }) => ({ hash, removed: removed === 1, ...key !== null && { key } }));
 }
 
 /** What a moderator is told about a file. */

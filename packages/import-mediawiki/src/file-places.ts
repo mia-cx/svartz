@@ -2,7 +2,7 @@
  * Where articles show or link to files. An article is converted before anybody knows whether its files come over, so
  * the converter writes a place for each one, and the import fills it in right before the text is written down.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 /** A file of the wiki, where an article shows it or links to it. */
 export interface FileUse {
@@ -16,10 +16,10 @@ export interface FileUse {
   readonly width?: number;
 }
 
-const PLACE = "svartz-file:";
-const PLACES = new RegExp(`${PLACE}(\\d+)`, "g");
-
 export class FilePlaces {
+  /** New each time, and all letters, so nothing an article says can be one, nor pass for an address. */
+  private readonly place = `svartz-file-${[...randomBytes(16)].map((byte) => String.fromCharCode(97 + byte % 26)).join("")}:`;
+  private readonly places = new RegExp(`${this.place}(\\d+)`, "g");
   private readonly uses: FileUse[] = [];
   private readonly numbers = new Map<string, number>();
 
@@ -28,17 +28,17 @@ export class FilePlaces {
     const key = JSON.stringify([use.name, use.address, use.width, use.byAddress]);
     const number = this.numbers.get(key) ?? this.uses.push(use) - 1;
     this.numbers.set(key, number);
-    return PLACE + number;
+    return this.place + number;
   }
 
   /** The files a text shows or links to. */
   in(text: string): FileUse[] {
-    return [...new Set([...text.matchAll(PLACES)].map(([, number]) => Number(number)))].flatMap((number) => this.uses[number] ?? []);
+    return [...new Set([...text.matchAll(this.places)].map(([, number]) => Number(number)))].flatMap((number) => this.uses[number] ?? []);
   }
 
   /** The text with every place filled in. */
   fill(text: string, address: (use: FileUse) => string): string {
-    return text.replace(PLACES, (place, number: string) => {
+    return text.replace(this.places, (place, number: string) => {
       const use = this.uses[Number(number)];
       return use ? address(use) : place;
     });

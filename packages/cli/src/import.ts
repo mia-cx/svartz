@@ -36,12 +36,13 @@ const megabytes = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 const LISTED = 20;
 
 /** What happens to the files the articles show. `place` is where they go. */
-function describeFiles({ count: amount, bytes, staying }: Importer.FileOffer, place: string): string {
+function describeFiles({ count: amount, bytes, staying, missing }: Importer.FileOffer, place: string): string {
   const listed = staying.slice(0, LISTED).map(({ name, reason }) => `  ${name}: ${reason}`);
   return [
     amount > 0 ? `${count(amount, "file")} (${megabytes(bytes)}) to upload to ${place}.` : `No new files to upload to ${place}.`,
     ...(staying.length > 0 ? [`${count(staying.length, "file")} can't come over. Articles keep showing ${staying.length === 1 ? "it" : "them"} from the wiki:`, ...listed] : []),
     ...(staying.length > LISTED ? [`  and ${staying.length - LISTED} more`] : []),
+    ...(missing.length > 0 ? [`${count(missing.length, "file")} that notes show already can't be had from anywhere. The report lists ${missing.length === 1 ? "it" : "them"}.`] : []),
   ].join("\n");
 }
 
@@ -113,6 +114,7 @@ async function importInto(importWiki: typeof Importer.importWiki, address: strin
   }
   if (result.files && result.files.brought > 0) console.log(`Uploaded ${count(result.files.brought, "file")}, ${megabytes(result.files.bytes)}.`);
   if (result.files && result.files.staying > 0) console.error(`${count(result.files.staying, "file")} stayed on the wiki. See the report.`);
+  if (result.files && result.files.missing > 0) console.error(`${count(result.files.missing, "file")} that notes show ${result.files.missing === 1 ? "is" : "are"} missing on the site. See the report.`);
   if (result.existing > 0) console.log(`${count(result.existing, "note")} already there, left unchanged.`);
   if (result.changedHere > 0) {
     console.error(`${count(result.changedHere, "article")} changed here since the last import, left unchanged.` +

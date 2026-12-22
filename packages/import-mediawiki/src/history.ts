@@ -173,13 +173,15 @@ export const importHistory = (job: HistoryJob) =>
     const earlier = new Map<number, PageContent | undefined>();
     let move: FileMove | undefined;
     if (job.files) {
+      const asked = new Set(now.plan.notes.map((note) => note.page.id));
       for (const each of order) earlier.set(each.revision.id, yield* contentOf(each));
       move = yield* planFiles(job.files, {
         texts: order.flatMap(({ page, time, revision }) => {
           const content = earlier.get(revision.id);
           return content ? [{ page, time, text: "redirectTo" in content ? "" : content.markdown }] : [];
         }),
-        notes: untouched.map(([page, file]) => ({ page, text: vault.texts.get(file)! })), recorded: vault.ledger.files,
+        notes: untouched.filter(([page]) => job.only.length === 0 || asked.has(page)).map(([page, file]) => ({ page, text: vault.texts.get(file)! })),
+        recorded: vault.ledger.files, isPartial: job.only.length > 0,
       });
       if (!(yield* job.accept(now.plan, total, move.offer))) return undefined;
       yield* dropProgress(repository, name, from);
@@ -291,16 +293,17 @@ export const importHistory = (job: HistoryJob) =>
       const isMissingLicence = book.notes.size > 0 && !vault.imported.own.has(LICENCE_NOTE);
       if (relinked.length > 0) yield* commit("Link categories without articles on the source wiki", undefined, relinked);
       if (isMissingLicence) {
-        yield* commit("Credit the source wiki", undefined, [], [{ file: now.plan.freeFile(LICENCE_NOTE, isTaken), content: writeLicence(wiki, job.date, true, move !== undefined) }]);
+        yield* commit("Credit the source wiki", undefined, [], [{ file: now.plan.freeFile(LICENCE_NOTE, isTaken), content: writeLicence(wiki, job.date, true) }]);
       }
-      // The import that brought a file credits it, and after that the credit is whoever's who edits it.
-      const uncredited = move?.placedSince(before.ledger.files) ?? [];
-      if (uncredited.length > 0) {
+      const placed = move?.allPlaced() ?? [];
+      if (placed.length > 0) {
         const file = vault.imported.own.get(FILE_NOTE)?.[0] ?? now.plan.freeFile(FILE_NOTE, isTaken);
         const last = vault.texts.get(file);
-        const shownIn = (reference: string) => [...book.notes.values()].filter(({ content }) => content.body.includes(reference.replace(/#.*$/, "")))
+        // The branch as it was says which notes a finished import has credited. After that, a credit is whoever's who edits it.
+        const shownIn = (reference: string) => [...book.notes.values()]
+          .filter(({ file: note, content }) => content.body.includes(reference.replace(/#.*$/, "")) && !before.texts.get(note)?.includes(reference.replace(/#.*$/, "")))
           .map(({ file: note, content }) => ({ path: note.replace(/\.[^./]+$/, ""), title: content.title }));
-        const content = writeFileCredits(wiki, uncredited, shownIn, last);
+        const content = writeFileCredits(wiki, placed, new Set(before.ledger.files.map(({ reference }) => reference)), shownIn, last);
         if (content !== last) yield* commit("Credit the files' uploaders", undefined, [], [{ file, content }]);
       }
     });
@@ -326,7 +329,7 @@ export const importHistory = (job: HistoryJob) =>
       },
       files: move && {
         brought: move.brought.count, bytes: move.brought.bytes,
-        staying: [...move.staying].map(([file, { reason, pages }]) => ({ name: job.clean(file), reason, notes: [...pages].flatMap((page) => known.get(page) ?? []) })),
+        staying: move.problems(move.staying, (page) => known.get(page)), missing: move.problems(move.missing, (page) => known.get(page)),
       },
       written: arrived.filter(isNew),
       updated: arrived.filter((note) => !isNew(note)),
