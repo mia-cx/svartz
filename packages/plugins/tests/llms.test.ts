@@ -559,12 +559,44 @@ it("keeps an image in its table cell when an address beside an upload holds a pi
   expect(cells[1]).toMatch(/^<img srcset="[^"]*\/a{64}\.png\/ 1x, https:\/\/cdn\.test\/a&#124;b\.png 2x">$/);
 });
 
-// Proves one line whose source can't be lined up, here a tab in a list, doesn't cost the rest of its HTML block.
-it("rewrites addresses in an HTML block whose later line starts with a tab in a list", async () => {
-  const asset = await emit(build([
-    file("guides/art.md", `- <div><img src="media:${"a".repeat(64)}.png"><a href="../other/">Other</a>\n\t<b>Bold</b></div>`),
-  ]));
+// Proves a tab in a list, which Markdown turns into spaces, costs no line of its HTML block an address.
+it("rewrites addresses on every line of an HTML block with a tab in a list", async () => {
+  const asset = await emit(build([file("guides/art.md", [
+    `- <div><img src="media:${"a".repeat(64)}.png">`,
+    '  <a href="../before/">Before</a>',
+    '\t<a href="../tabbed/">Tabbed</a>',
+    '  <a href="../after/">After</a></div>',
+  ].join("\n"))]));
 
   expect(asset("guides/art.md")).toMatch(/<img src="[^"]*_svartz\/media\/a{64}\.png\/">/);
-  expect(asset("llms-full.txt")).toMatch(/<img src="\/docs\/_svartz\/media\/a{64}\.png\/"><a href="\/docs\/other\/">/);
+  const full = asset("llms-full.txt")!;
+  expect([...full.matchAll(/(?:src|href)="([^"]*)"/g)].map(([, url]) => url)).toEqual([
+    `/docs/_svartz/media/${"a".repeat(64)}.png/`, "/docs/before/", "/docs/tabbed/", "/docs/after/",
+  ]);
+  expect(full).toContain('\n\t<a href="/docs/tabbed/">');
+});
+
+// Proves each address in quoted HTML is rewritten in its own place. The `> ` that Markdown drops from every line puts a
+// later address where an identical earlier one sits in the source.
+it.each([
+  {
+    name: "a link repeated further down",
+    lines: ["<div>", ...Array.from({ length: 9 }, () => "<p>Item</p>"), '<a href="../">A</a>', '<a href="../">A</a>', "</div>"],
+    expected: ['<a href="/docs/">A</a>', '<a href="/docs/">A</a>'],
+  },
+  {
+    name: "an image whose data-src holds the same address",
+    lines: ["<div>", "<p>1</p>", "<p>2</p>", "<p>3</p>", "<p>4</p>", "<img data-src=a.png src=a.png>", "</div>"],
+    expected: ['<img data-src=a.png src="/docs/guides/a.png">'],
+  },
+  {
+    name: "a table's second line",
+    lines: ["<table>", '<tr><td><a href="../paris/">Paris</a></td></tr>', "</table>"],
+    expected: ['<tr><td><a href="/docs/paris/">Paris</a></td></tr>'],
+  },
+])("rebases quoted HTML in llms-full.txt without site.url: $name", async ({ lines, expected }) => {
+  const asset = await emit(build([file("guides/quote.md", lines.map((line) => `> ${line}`).join("\n"))]));
+
+  const rebased = asset("llms-full.txt")!.split("\n").filter((line) => /<(?:a|img) /.test(line));
+  expect(rebased).toEqual(expected.map((line) => `> ${line}`));
 });

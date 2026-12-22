@@ -25,7 +25,8 @@ function srcsetCandidates(value: string): { url: string; descriptors: string }[]
       if (value[at] === "(") depth++;
       else if (value[at] === ")") depth--;
     }
-    candidates.push({ url, descriptors: value.slice(descriptorsStart, at).trim() });
+    // Only HTML whitespace goes: without its nonbreaking space, a descriptor browsers reject would become valid.
+    candidates.push({ url, descriptors: value.slice(descriptorsStart, at).replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "") });
     at++;
   }
   return candidates;

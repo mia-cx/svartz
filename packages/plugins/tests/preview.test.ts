@@ -247,6 +247,13 @@ describe("uploads", () => {
     expect(html).toContain(`srcset="/docs/wiki/_svartz/media/${image}.png/ 1x, ${cdn} 2x"`);
   });
 
+  it("leave another image's unreadable descriptor as written, so a browser still skips that image", async () => {
+    const html = await render(`<img srcset="other.png 1x&nbsp;, media:${image}.png 1x">`);
+
+    // Trimmed to `1x`, the first image would take the upload's place.
+    expect(html).toMatch(new RegExp(`srcset="[^"]*other\\.png 1x(?:\u00a0|&nbsp;|&#xA0;), /docs/wiki/_svartz/media/${image}\\.png/ 1x"`));
+  });
+
   it("keep the size an author gave an image", async () => {
     const html = await render(`<img src="media:${image}.png#640x480" width="300">`);
 

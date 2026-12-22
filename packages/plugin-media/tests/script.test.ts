@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
+import sharp from "sharp";
 import { expect, it } from "vitest";
 import { storeUpload } from "../src/server";
-import sharp from "sharp";
 import { MEDIA, png, sha256, startSite } from "./harness";
 
 it("stores a file from a Node script with the site's bindings, and skips it on a rerun", async () => {

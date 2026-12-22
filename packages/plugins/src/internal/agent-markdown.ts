@@ -267,11 +267,10 @@ type HtmlNode = DefaultTreeAdapterMap["childNode"];
  * line starts with markers its value lacks. Answers `undefined` when the two don't line up.
  */
 function sourceSpan(raw: string, value: string, from: number, to: number): { start: number; end: number } | undefined {
-  // On the block's first line, or without markers, they are the same, whatever the other lines are like.
-  if (raw.slice(from, to) === value.slice(from, to)) return { start: from, end: to };
   const lines = value.split("\n");
   const rawLines = raw.split("\n");
-  if (lines.length !== rawLines.length || !lines.every((line, index) => rawLines[index]!.endsWith(line))) return undefined;
+  // Each line ends alike, but Markdown can turn a tab before its text into spaces.
+  if (lines.length !== rawLines.length || !lines.every((line, index) => rawLines[index]!.endsWith(line.trimStart()))) return undefined;
   const inSource = (offset: number) => {
     const line = value.slice(0, offset).split("\n").length - 1;
     // Every line up to this one has its own markers ahead of it.
