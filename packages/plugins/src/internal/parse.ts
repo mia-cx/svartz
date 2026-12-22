@@ -81,6 +81,10 @@ function firstParagraph(markdown: string): string {
   visit(tree, "break", (_node, index, parent) => {
     if (parent && index !== undefined) parent.children[index] = { type: "text", value: " " };
   });
+  // A mark whose footnote is missing is no footnote to the parser, and still no word.
+  visit(tree, "text", (node) => {
+    node.value = node.value.replace(/\[\^[^\]\s]+\]/g, "");
+  });
   const text = (node: Parameters<typeof toString>[0]) => toString(node, { includeHtml: false, includeImageAlt: false })
     .replace(WIKI_EMBED, "")
     .replace(/\[\[([^\]|]*?)(?:\|([^\]]*))?\]\]/g, (_match, target: string, label?: string) => label ?? target)
