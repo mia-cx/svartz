@@ -170,13 +170,16 @@ class Tray {
     this.#draw();
   }
 
-  /** Where `file` goes when it is added at `pos`: in the picture's field there, or else in the text. */
+  /**
+   * Where `file` goes when it is added at `pos`: in the picture's field there, or else in the text. A browser can't name
+   * every type, so a file without one is meant for the field until the uploader has found out what it is.
+   */
   #placeAt(file: File, pos: number): Pick<Item, "pos" | "field" | "replaces"> {
-    const field = file.type.startsWith("image/") ? this.view.state.facet(pictureFieldAt)(this.view, pos) : undefined;
+    const field = !file.type || file.type.startsWith("image/") ? this.view.state.facet(pictureFieldAt)(this.view, pos) : undefined;
     const taken = field && this.items.some((item) => JSON.stringify(item.field?.path()) === JSON.stringify(field.path()));
-    if (field && !taken) return { pos: 0, field, replaces: JSON.stringify(field.value()) };
     const line = this.view.state.doc.lineAt(pos);
-    return { pos: HEADING.test(line.text) ? line.to : pos, field: undefined, replaces: undefined };
+    const text = { pos: HEADING.test(line.text) ? line.to : pos };
+    return field && !taken ? { ...text, field, replaces: JSON.stringify(field.value()) } : { ...text, field: undefined, replaces: undefined };
   }
 
   /** Send `file` to land in a field, in place of one still on its way there. Answers its row. */
@@ -242,6 +245,8 @@ class Tray {
   #land(item: Item, media: Media): Held | undefined {
     const focused = item.upload.element.contains(document.activeElement);
     const { name } = item.upload.file;
+    // Only a picture goes in a field for one.
+    if (item.field && parseMediaReference(media.reference)?.kind !== "image") item.field = undefined;
     const { field } = item;
     const held = field?.path() && field.value();
     if (field?.path() && JSON.stringify(held) !== item.replaces) {
