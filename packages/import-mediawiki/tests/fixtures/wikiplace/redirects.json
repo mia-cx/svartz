@@ -1,0 +1,22 @@
+{
+ "query": {
+  "redirects": [
+   {
+    "from": "Nacion Polarix",
+    "to": "Nación Polarix"
+   },
+   {
+    "from": "Islas Malvinas",
+    "to": "Falkland Islands / Islas Malvinas"
+   },
+   {
+    "from": "Falkland Islands / Islas Malvinas",
+    "to": "Falkland Islands"
+   },
+   {
+    "from": "List of frames",
+    "to": "Frames"
+   }
+  ]
+ }
+}

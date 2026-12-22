@@ -1,0 +1,62 @@
+{
+ "query": {
+  "pages": [
+   {
+    "pageid": 15,
+    "ns": 0,
+    "title": "Nacion Polarix",
+    "contentmodel": "wikitext",
+    "pagelanguage": "en",
+    "pagelanguagehtmlcode": "en",
+    "pagelanguagedir": "ltr",
+    "touched": "2026-12-05T08:10:16Z",
+    "lastrevid": 29,
+    "length": 29,
+    "redirect": true,
+    "new": true
+   },
+   {
+    "pageid": 111,
+    "ns": 0,
+    "title": "Islas Malvinas",
+    "contentmodel": "wikitext",
+    "pagelanguage": "en",
+    "pagelanguagehtmlcode": "en",
+    "pagelanguagedir": "ltr",
+    "touched": "2026-11-16T23:48:23Z",
+    "lastrevid": 276,
+    "length": 47,
+    "redirect": true,
+    "new": true
+   },
+   {
+    "pageid": 126,
+    "ns": 0,
+    "title": "Falkland Islands / Islas Malvinas",
+    "contentmodel": "wikitext",
+    "pagelanguage": "en",
+    "pagelanguagehtmlcode": "en",
+    "pagelanguagedir": "ltr",
+    "touched": "2026-11-17T15:42:48Z",
+    "lastrevid": 329,
+    "length": 30,
+    "redirect": true,
+    "new": true
+   },
+   {
+    "pageid": 296,
+    "ns": 0,
+    "title": "List of frames",
+    "contentmodel": "wikitext",
+    "pagelanguage": "en",
+    "pagelanguagehtmlcode": "en",
+    "pagelanguagedir": "ltr",
+    "touched": "2026-11-30T18:27:10Z",
+    "lastrevid": 831,
+    "length": 20,
+    "redirect": true,
+    "new": true
+   }
+  ]
+ }
+}

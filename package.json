@@ -54,6 +54,7 @@
     "@svartz/auth": "workspace:^",
     "@svartz/config": "workspace:^",
     "@svartz/core": "workspace:^",
+    "@svartz/import-mediawiki": "workspace:^",
     "@svartz/plugin-annotations": "workspace:^",
     "@svartz/plugin-history": "workspace:^",
     "@svartz/plugin-moderation": "workspace:^",
