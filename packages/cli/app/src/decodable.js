@@ -149,6 +149,14 @@ function candidatesOf(srcset) {
 const written = (name, value) => `${name}="${value.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"`;
 
 /**
+ * `tag` written anew with `attrs`, and without anything that looks like a tag in it.
+ * @param {TagToken} tag
+ * @param {readonly { name: string, value: string }[]} attrs
+ */
+const wholeTag = (tag, attrs) =>
+	`<${[tag.tagName, ...attrs.map(({ name, value }) => written(name, value).replaceAll('</', '&lt;/'))].join(' ')}${tag.selfClosing ? ' /' : ''}>`;
+
+/**
  * `html`, the page at `path`, with every address in it that SvelteKit's crawler would stop at repaired, and nothing else
  * changed. `report` gets each of them as the page has it.
  * @param {string} html
@@ -286,8 +294,7 @@ export function decodable(html, path, report) {
 		});
 		if (repeated && (nameOf(tag) === 'base' || MAY_STOP.test(html.slice(startOffset, endOffset)))) {
 			// Without the later ones, which no browser reads, both see the same.
-			const text = [tag.tagName, ...repaired.map(({ name, text }) => written(name, text))].join(' ');
-			edits.push({ start: startOffset, end: endOffset, text: `<${text}${tag.selfClosing ? ' /' : ''}>` });
+			edits.push({ start: startOffset, end: endOffset, text: wholeTag(tag, repaired.map(({ name, text }) => ({ name, value: text }))) });
 		} else {
 			for (const { name, value, text } of repaired) {
 				const start = (ATTRIBUTE.lastIndex = attrs[name]?.startOffset ?? startOffset);
@@ -304,7 +311,14 @@ export function decodable(html, path, report) {
 		onStartTag(tag) {
 			if (tag.location) {
 				pass(tag.location);
-				repairTag(tag, tag.location);
+				if (['script', 'style'].includes(nameOf(tag) ?? '')) {
+					// The crawler reads neither's attributes, but takes an end tag in between for the end, as in `<script id="a"</script>`.
+					repeats = false;
+					const { startOffset } = tag.location;
+					if (/<\/s/i.test(html.slice(startOffset, end))) edits.push({ start: startOffset, end, text: wholeTag(tag, tag.attrs) });
+				} else {
+					repairTag(tag, tag.location);
+				}
 			}
 			const { tagName } = tag;
 			super.onStartTag(tag);

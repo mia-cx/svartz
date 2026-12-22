@@ -75,37 +75,44 @@ function sanitizeFrontmatterSource(frontmatterSource: string): string {
 
 /** Stands in for a TOML value, to see which line sets a property. */
 const TOML_STAND_IN = "svartz-stand-in";
-
-/**
- * The value of the property `key` as `source` writes it. The parser says which line sets it: the one where another value
- * changes what the property holds. Reading the lines here would take one in a table or in a text for it.
- */
-function writtenInToml(source: string, key: string): string | undefined {
-  const lines = source.split("\n");
-  for (const [index, line] of lines.entries()) {
-    // A quoted key may hold an equals sign too.
-    for (let at = line.indexOf("="); at >= 0; at = line.indexOf("=", at + 1)) {
-      const changed = [...lines.slice(0, index), `${line.slice(0, at + 1)} "${TOML_STAND_IN}"`, ...lines.slice(index + 1)];
-      try {
-        if (parseToml(changed.join("\n"))[key] === TOML_STAND_IN) return line.slice(at + 1).split("#", 1)[0]!.trim();
-      } catch {
-        // The line isn't one that sets a property.
-      }
-    }
-  }
-  return undefined;
-}
+/** Steps spent on finding the dates of one block: one for each date, and one for each time it is parsed again. */
+const MOST_TOML_STEPS = 50;
 
 /**
  * TOML fields, with a date that isn't a day as the text it is, as YAML keeps one: the parser makes March 2 of
  * 2026-02-30, and a day in the year 0 of a time alone.
  */
 function readToml(source: string): Record<string, unknown> {
+  const lines = source.split("\n");
+  let steps = MOST_TOML_STEPS;
+
+  /**
+   * The value of the property `key` as `source` writes it. The parser says which line sets it: the one where another
+   * value changes what the property holds. Reading the lines here would take one in a table or in a text for it.
+   */
+  const written = (key: string): string | undefined => {
+    if (steps-- <= 0) return undefined;
+    for (const [index, line] of lines.entries()) {
+      const named = line.indexOf(key);
+      // A quoted key may hold an equals sign too.
+      for (let at = named < 0 ? -1 : line.indexOf("=", named + key.length); at >= 0; at = line.indexOf("=", at + 1)) {
+        if (steps-- <= 0) return undefined;
+        const changed = [...lines.slice(0, index), `${line.slice(0, at + 1)} "${TOML_STAND_IN}"`, ...lines.slice(index + 1)];
+        try {
+          if (parseToml(changed.join("\n"))[key] === TOML_STAND_IN) return line.slice(at + 1).split("#", 1)[0]!.trim();
+        } catch {
+          // The line isn't one that sets a property.
+        }
+      }
+    }
+    return undefined;
+  };
+
   return Object.fromEntries(Object.entries(parseToml(source)).map(([key, value]) => {
     if (!(value instanceof TomlDate)) return [key, value];
     // Without the line nobody can tell, and this text is no date to anyone.
-    const written = writtenInToml(source, key) ?? "unknown date";
-    return [key, !value.isTime() && written.startsWith(value.toISOString().slice(0, "2026-01-01".length)) ? value : written];
+    const text = written(key) ?? "unknown date";
+    return [key, !value.isTime() && text.startsWith(value.toISOString().slice(0, "2026-01-01".length)) ? value : text];
   }));
 }
 
