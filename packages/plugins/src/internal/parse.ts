@@ -19,6 +19,25 @@ const markdownParser = unified().use(remarkParse);
 
 export { extractRawLinks, findLinkSpans, findRawLinkSpans, findWikilinkSpans, type PositionedLink } from "./link-spans";
 
+const newlines = (text: string): number => text.split("\n").length - 1;
+
+/**
+ * The line of a note, from 1, that its frontmatter's parser stopped at; undefined for an error that names none. YAML
+ * counts from 0 and TOML from 1, both below the opening fence and the blank lines after it. YAML doesn't see the lines
+ * a Templater tag takes, either.
+ */
+export function frontmatterErrorLine(content: string, error: unknown): number | undefined {
+  const { mark, line } = error as { readonly mark?: { readonly line: number }; readonly line?: number };
+  const block = FRONTMATTER_BLOCK_REGEX.exec(content);
+  if (!block || (!mark && line === undefined)) return undefined;
+  const source = block[2]!;
+  let below = mark ? mark.line : line! - 1;
+  for (const tag of mark ? source.matchAll(TEMPLATER_TAG_REGEX) : []) {
+    if (newlines(source.slice(0, tag.index)) < below) below += newlines(tag[0]);
+  }
+  return newlines(FRONTMATTER_OPEN_REGEX.exec(content)![0]) + below + 1;
+}
+
 function sanitizeFrontmatterSource(frontmatterSource: string): string {
   return frontmatterSource.replace(TEMPLATER_TAG_REGEX, "svartz-templater");
 }
