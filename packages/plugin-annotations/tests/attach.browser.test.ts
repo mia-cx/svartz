@@ -70,6 +70,10 @@ async function attached(root = render()) {
   return [...document.querySelectorAll<HTMLButtonElement>(".sv-annotations-marker")];
 }
 
+/** Whether a card, the toolbar or the composer shows, in a browser with popovers or without. */
+const isShown = (node: HTMLElement) => node.getClientRects().length > 0;
+const cardOf = (marker: HTMLElement) => document.getElementById(marker.getAttribute("popovertarget")!)!;
+
 const highlighted = () => [...CSS.highlights.get(HIGHLIGHT) ?? []].map((range) => range.toString());
 
 describe("a page with comments, read signed out", () => {
@@ -137,7 +141,7 @@ describe("a page with comments, read signed out", () => {
     await userEvent.keyboard("{Enter}");
 
     const ada = document.getElementById(dewPoint!.getAttribute("popovertarget")!)!;
-    expect(ada.matches(":popover-open")).toBe(true);
+    expect(isShown(ada)).toBe(true);
     expect(ada.getAttribute("aria-label")).toBe("Comment by Ada Lovelace");
     expect(ada.closest("[data-print-hide]")).not.toBeNull();
     // Beside the marker, in the margin.
@@ -149,7 +153,7 @@ describe("a page with comments, read signed out", () => {
     expect([link.href, link.textContent]).toEqual(["https://en.wikipedia.org/wiki/Dew_point", "https://en.wikipedia.org/wiki/Dew_point"]);
 
     await userEvent.keyboard("{Escape}");
-    expect(ada.matches(":popover-open")).toBe(false);
+    expect(isShown(ada)).toBe(false);
     expect(document.activeElement).toBe(dewPoint);
 
     pressure!.focus();
@@ -229,6 +233,58 @@ describe("a page with comments, read signed out", () => {
   });
 });
 
+// These run in a browser with popovers and in one without: a reader can't tell which they have.
+describe("a comment's card", () => {
+  it("closes on its marker, on a click outside it and when another opens, and stays on a click inside", async () => {
+    const [dewPoint, pressure] = await attached();
+    const [ada, grace] = [cardOf(dewPoint!), cardOf(pressure!)];
+
+    await userEvent.click(dewPoint!);
+    await userEvent.click(ada!.querySelector(".sv-annotations-byline")!);
+    expect(isShown(ada!)).toBe(true);
+    await userEvent.click(dewPoint!);
+    expect(isShown(ada!)).toBe(false);
+
+    await userEvent.click(dewPoint!);
+    await userEvent.click(pressure!);
+    expect([isShown(ada!), isShown(grace!)]).toEqual([false, true]);
+
+    await userEvent.click(document.querySelector("article h2")!);
+    expect(isShown(grace!)).toBe(false);
+  });
+
+  it("comes next for Tab, and hands focus back to its marker on Escape", async () => {
+    const [dewPoint] = await attached();
+    dewPoint!.focus();
+    await userEvent.keyboard("{Enter}{Tab}");
+    expect(cardOf(dewPoint!).contains(document.activeElement)).toBe(true);
+
+    await userEvent.keyboard("{Escape}");
+    expect(isShown(cardOf(dewPoint!))).toBe(false);
+    expect(document.activeElement).toBe(dewPoint);
+  });
+
+  it("shows over the page beside its marker, wherever the note sits and however far it scrolled", async () => {
+    document.body.innerHTML = `<div style="block-size: 40rem"></div><div style="position: relative; inline-size: 42rem; margin: 3rem 0 60rem 5rem; border: 7px solid">${note}</div><div style="position: relative; z-index: 10; margin-block-start: -90rem; block-size: 90rem"></div>`;
+    detach = attach(document.querySelector("article")!, { endpoint: ENDPOINT, page: "hardware/sensors" });
+    await expect.poll(() => document.querySelectorAll(".sv-annotations-marker").length).toBe(2);
+    const marker = document.querySelector<HTMLElement>(".sv-annotations-marker")!;
+    scrollTo(0, 300);
+    marker.click();
+    const card = cardOf(marker);
+    const gap = () => {
+      const [from, to] = [marker.getBoundingClientRect(), card.getBoundingClientRect()];
+      return [Math.round(to.left - from.right), Math.round(to.top - from.top)];
+    };
+    await expect.poll(gap).toEqual([marker.offsetWidth / 4, 0]);
+
+    scrollTo(0, 420);
+    expect(gap()).toEqual([marker.offsetWidth / 4, 0]);
+    const { left, top } = card.getBoundingClientRect();
+    expect(card.contains(document.elementFromPoint(left + 20, top + 20))).toBe(true);
+  });
+});
+
 describe("a comment whose passage is gone from the note", () => {
   it("is listed after the note with its author and quote, reached from the keyboard", async () => {
     const markers = await attached();
@@ -242,7 +298,7 @@ describe("a comment whose passage is gone from the note", () => {
 
     const items = [...summary.parentElement!.querySelectorAll("li")];
     expect(items).toHaveLength(1);
-    expect(items[0]!.checkVisibility()).toBe(true);
+    await expect.element(items[0]!).toBeVisible();
     expect(items[0]!.querySelector(".sv-annotations-name")?.textContent).toBe("Grace Hopper");
     expect(items[0]!.querySelector("blockquote")?.textContent).toBe("anemometer on the roof");
     expect(items[0]!.querySelector(".sv-annotations-body")?.textContent).toBe("Which roof?");
@@ -365,7 +421,7 @@ describe("commenting on a selection", () => {
   async function select(range: Range) {
     getSelection()!.removeAllRanges();
     getSelection()!.addRange(range);
-    await expect.poll(() => document.querySelector(".sv-annotations-toolbar:popover-open")).not.toBeNull();
+    await expect.poll(() => document.querySelector(".sv-annotations-toolbar[data-open]")).not.toBeNull();
     return document.querySelector<HTMLElement>(".sv-annotations-toolbar")!;
   }
 
@@ -389,7 +445,7 @@ describe("commenting on a selection", () => {
     await userEvent.keyboard("{Tab}");
     expect(document.activeElement?.textContent).toBe("Comment");
     await userEvent.keyboard("{Enter}");
-    expect(composer().matches(":popover-open")).toBe(true);
+    expect(isShown(composer())).toBe(true);
     expect(composer().getAttribute("aria-label")).toBe(`Comment on “${SHADE}”`);
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Comment");
     expect(active()).toEqual([SHADE]);
@@ -406,14 +462,14 @@ describe("commenting on a selection", () => {
     detach!();
     root = render();
     detach = attach(root, { endpoint: ENDPOINT, page: "hardware/sensors" });
-    expect(composer().matches(":popover-open")).toBe(true);
+    expect(isShown(composer())).toBe(true);
     expect(composer().querySelector("textarea")!.value).toBe("Mine sits under the eaves.");
     expect(active()).toEqual([SHADE]);
 
     await userEvent.click(composer().querySelector<HTMLButtonElement>("button[type=submit]")!);
 
     await expect.poll(() => document.querySelectorAll(".sv-annotations-marker").length).toBe(3);
-    expect(composer().matches(":popover-open")).toBe(false);
+    expect(isShown(composer())).toBe(false);
     expect(highlighted()).toContain(SHADE);
     const posted = document.activeElement as HTMLButtonElement;
     expect(posted.getAttribute("aria-label")).toBe(`Comment by Ada Lovelace on “${SHADE}”`);
@@ -444,7 +500,7 @@ describe("commenting on a selection", () => {
 
     const problem = composer().querySelector("[role=alert]")!;
     await expect.poll(() => problem.textContent).toBe("Select up to 1,000 characters to respond to.");
-    expect(composer().matches(":popover-open")).toBe(true);
+    expect(isShown(composer())).toBe(true);
     expect(composer().querySelector("textarea")!.value).toBe("All of it.");
     expect(document.querySelectorAll(".sv-annotations-marker")).toHaveLength(2);
   });
@@ -483,7 +539,7 @@ describe("commenting on a selection", () => {
     // The budget runs to the end of the real clock hour, so the wait is whatever is left of it.
     const message = /^You've sent too many annotations\. Try again in (1 hour|\d+ minutes?|\d+ seconds?)\.$/;
     await expect.poll(() => composer().querySelector("[role=alert]")?.textContent).toMatch(message);
-    expect(composer().matches(":popover-open")).toBe(true);
+    expect(isShown(composer())).toBe(true);
     expect(composer().querySelector("textarea")!.value).toBe("Mine sits under the eaves.");
     expect(composer().querySelector("textarea")!.readOnly).toBe(false);
     dewPoint!.focus();
@@ -496,7 +552,7 @@ describe("commenting on a selection", () => {
     await userEvent.click(card.querySelector<HTMLButtonElement>(".sv-annotations-danger")!);
     await expect.poll(() => card.querySelector(".sv-annotations-confirm")?.getAttribute("aria-busy")).toBeNull();
     expect(card.querySelector("[role=alert]")?.textContent).toMatch(message);
-    expect(card.matches(":popover-open")).toBe(true);
+    expect(isShown(card)).toBe(true);
     expect(composer().querySelector("textarea")!.value).toBe("Mine sits under the eaves.");
     expect(document.querySelectorAll(".sv-annotations-marker")).toHaveLength(2);
   });
@@ -527,16 +583,16 @@ describe("commenting on a selection", () => {
       expect(input.value).toBe("Mine sits under the eaves.");
       composer().querySelector<HTMLButtonElement>("button[type=button]")!.click();
       await userEvent.keyboard("{Escape}");
-      expect(composer().matches(":popover-open")).toBe(true);
+      expect(isShown(composer())).toBe(true);
       const other = root.textContent!.indexOf(PRESSURE);
       getSelection()!.removeAllRanges();
       getSelection()!.addRange(rangeOf(root, { start: other, end: other + PRESSURE.length }));
       await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(document.querySelector(".sv-annotations-toolbar:popover-open")).toBeNull();
+      expect(document.querySelector(".sv-annotations-toolbar[data-open]")).toBeNull();
 
       release();
       await expect.poll(() => document.querySelectorAll(".sv-annotations-marker").length).toBe(3);
-      expect(composer().matches(":popover-open")).toBe(false);
+      expect(isShown(composer())).toBe(false);
       expect(input.readOnly).toBe(false);
     } finally {
       globalThis.fetch = realFetch;
@@ -636,8 +692,8 @@ describe("agreeing with a comment", () => {
     detach!();
     detach = attach(render(), { endpoint: ENDPOINT, page: "hardware/sensors" });
 
-    await expect.poll(() => document.querySelector(".sv-annotations-card:popover-open .sv-annotations-agree[aria-pressed=true]")).not.toBeNull();
-    const card = document.querySelector<HTMLElement>(".sv-annotations-card:popover-open")!;
+    await expect.poll(() => document.querySelector(".sv-annotations-card[data-open] .sv-annotations-agree[aria-pressed=true]")).not.toBeNull();
+    const card = document.querySelector<HTMLElement>(".sv-annotations-card[data-open]")!;
     expect(card.getAttribute("aria-label")).toBe("Comment by Grace Hopper");
     expect(document.activeElement).toBe(card.querySelector(".sv-annotations-agree"));
     expect(card.querySelector(".sv-annotations-names")!.textContent).toBe("You and Grace Hopper agree");
@@ -653,7 +709,7 @@ describe("agreeing with a comment", () => {
     await userEvent.keyboard("{Escape}");
 
     expect(document.querySelector("dialog.sv-auth")).toBeNull();
-    expect(card.matches(":popover-open")).toBe(true);
+    expect(isShown(card)).toBe(true);
     expect(document.activeElement).toBe(toggle);
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
   });

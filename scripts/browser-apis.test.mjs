@@ -8,11 +8,13 @@ const ROOT = resolve(import.meta.dirname, '..');
 /**
  * Calls that throw in Safari 16, the oldest browser Vite builds for by default: Vite rewrites newer syntax, and leaves
  * a missing method to fail in the browser. Add one here when it slips through. Asking first, as in
- * `document.startViewTransition?.(…)`, is fine and doesn't match. Popovers (Safari 17) belong here once
- * https://github.com/mia-cx/svartz/issues/532 is fixed.
+ * `document.startViewTransition?.(…)`, is fine and doesn't match.
  */
 const TOO_NEW = [
 	'checkVisibility', // Safari 17.4
+	'showPopover', // 17
+	'hidePopover', // 17
+	'togglePopover', // 17
 	'URL.canParse', // 17
 	'URL.parse', // 18
 	'Object.groupBy', // 17.4

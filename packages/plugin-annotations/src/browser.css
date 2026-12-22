@@ -58,7 +58,7 @@
 }
 
 .sv-annotations-marker:hover,
-.sv-annotations-marker:has(+ :popover-open) {
+.sv-annotations-marker:has(+ [data-open]) {
 	border-color: currentColor;
 	background: var(--sv-surface, color-mix(in oklch, CanvasText 6%, Canvas));
 }
@@ -70,10 +70,14 @@
 	outline-offset: var(--sv-focus-offset, 2px);
 }
 
-/* A popover in the top layer, placed against the document by script. */
+/*
+ * A popover, placed by script. An open one has `data-open`, never matched with `:popover-open`: a browser without
+ * popovers, such as Safari 16, drops every rule that names it. There it sits in the page, over the rest by its z-index.
+ */
 .sv-annotations-card {
 	position: absolute;
 	inset: auto;
+	z-index: var(--sv-z-popover, 60);
 	box-sizing: border-box;
 	inline-size: min(var(--sv-annotations-card-width), calc(100vw - 2rem));
 	margin: 0;
@@ -88,7 +92,7 @@
 	line-height: var(--sv-leading, 1.5);
 }
 
-.sv-annotations-card:popover-open {
+.sv-annotations-card[data-open] {
 	animation: sv-annotations-in var(--sv-duration-fast, 120ms) var(--sv-ease, ease-out);
 }
 
@@ -100,9 +104,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.sv-annotations-card:popover-open,
-	.sv-annotations-toolbar:popover-open,
-	.sv-annotations-composer:popover-open {
+	.sv-annotations-card[data-open],
+	.sv-annotations-toolbar[data-open],
+	.sv-annotations-composer[data-open] {
 		animation: none;
 	}
 }
@@ -324,6 +328,7 @@ a.sv-annotations-name:hover {
 .sv-annotations-composer {
 	position: absolute;
 	inset: auto;
+	z-index: var(--sv-z-popover, 60);
 	box-sizing: border-box;
 	margin: 0;
 	border: var(--sv-rule-width, 1px) solid var(--sv-rule, color-mix(in oklch, CanvasText 15%, Canvas));
@@ -337,12 +342,13 @@ a.sv-annotations-name:hover {
 
 .sv-annotations-toolbar {
 	display: flex;
+	inline-size: max-content;
 	padding: var(--sv-space-1, 0.25rem);
 	border-radius: var(--sv-radius-pill, 999px);
 }
 
-.sv-annotations-toolbar:popover-open,
-.sv-annotations-composer:popover-open {
+.sv-annotations-toolbar[data-open],
+.sv-annotations-composer[data-open] {
 	animation: sv-annotations-in var(--sv-duration-fast, 120ms) var(--sv-ease, ease-out);
 }
 
@@ -391,9 +397,10 @@ a.sv-annotations-name:hover {
 	border-radius: var(--sv-radius-l, 10px);
 }
 
-/* Their own `display` would otherwise override the hidden popover's. */
-.sv-annotations-toolbar:not(:popover-open),
-.sv-annotations-composer:not(:popover-open) {
+/* The browser hides a closed popover of its own, unless a `display` above overrides it. */
+.sv-annotations-card:not([data-open]),
+.sv-annotations-toolbar:not([data-open]),
+.sv-annotations-composer:not([data-open]) {
 	display: none;
 }
 
