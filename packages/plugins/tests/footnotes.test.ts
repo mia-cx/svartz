@@ -78,3 +78,23 @@ it("numbers and names footnotes alike in a feed and an older version", async () 
   const version = await compileNoteVersion(ctx, { slug: "report", path: "Report.md", href: "/report/" }, { path: "Report.md", markdown: report }, { attachments: [], prefix: "../../", published: () => true });
   expect(marks(version.markup)).toEqual(built);
 });
+
+// Proves an embedded section tells nobody what its note keeps in a comment.
+it("never brings a footnote or an address from a comment", async () => {
+  const hidden = ["%%\n[^a]: Our secret.\n\n[doc]: https://example.com/secret\n%%", "<!--\n[^a]: Our secret.\n\n[doc]: https://example.com/secret\n-->"];
+  for (const comment of hidden) {
+    const { ctx, elements } = await build([note("Report.md", "![[Other#Costs]]"), note("Other.md", `## Costs\n\nIt cost.[^a] See [the list][doc].\n\n## Later\n\n${comment}\n\n[doc]: https://example.com/public`)]);
+    expect(ctx.files[0]!.content).not.toContain("secret");
+    expect((await elements("Report.md")).flatMap(({ properties }) => properties.href ?? [])).toContain("https://example.com/public");
+  }
+});
+
+// Proves a mark in an HTML table, as the wiki importer writes a table with merged cells, leads to its own note's footnote.
+it("leads the marks in an embedded HTML table to that note's footnotes, under their numbers", async () => {
+  const table = '<table><tbody>\n<tr><td>9<sup><a href="#user-content-fn-1">[1]</a></sup></td></tr></tbody>\n</table>\n\nNotes: [^1]\n\n[^1]: Why';
+  const { elements } = await build([note("Report.md", `![[Middle]]\n\n![[Other]]\n\n${table.replace("Why", "Ours")}`), note("Middle.md", "![[Other]]"), note("Other.md", table)]);
+  const page = await elements("Report.md");
+  const marks = page.filter(({ tagName, children }) => tagName === "a" && /^\[\d+\]$/.test(toText({ type: "element", tagName, properties: {}, children })));
+  const text = (href: unknown) => toText(page.find(({ properties }) => `#${properties.id}` === href)!).trim();
+  expect(marks.map((mark) => `${toText(mark)} ${text(mark.properties.href)}`)).toEqual(["[2] Why ↩", "[3] Why ↩", "[1] Ours ↩"]);
+});

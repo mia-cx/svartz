@@ -371,6 +371,8 @@ export function rebaseLinks(markdown: string, from: URL, format: (url: URL) => s
 const DEFINITION_LABEL = /^\[\^?(?:\\.|[^\\\]])+\]/;
 /** A footnote's mark that the parser left as text. */
 const LOOSE_MARK = /(?<!\\)\[\^[^\]\s]+\]/g;
+/** A link to a footnote in raw HTML, as in an imported table with merged cells. */
+const HTML_MARK = /\shref=["']#user-content-fn-([^"'\s>]+)/g;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
 /** Where the `[label]` ending at `end` opens: its last `[` that no backslash escapes, since a label holds no other. */
@@ -391,6 +393,8 @@ function labelStart(markdown: string, end: number): number {
 export function selfContained(markdown: string, scope: string): string {
   const tree = gfmParser.parse(markdown);
   const label = (identifier: string) => `${scope}:${identifier}`;
+  const footnotes = new Set<string>();
+  visit(tree, "footnoteDefinition", ({ identifier }) => void footnotes.add(identifier));
   const replacements: Replacement[] = [];
   visit(tree, (node) => {
     const start = node.position?.start.offset;
@@ -405,6 +409,11 @@ export function selfContained(markdown: string, scope: string): string {
     } else if (node.type === "definition" || node.type === "footnoteDefinition") {
       const own = DEFINITION_LABEL.exec(markdown.slice(start))?.[0];
       if (own) replacements.push({ start, end: start + own.length, text: node.type === "definition" ? `[${label(node.identifier)}]` : `[^${label(node.identifier)}]` });
+    } else if (node.type === "html") {
+      for (const { index, 0: before, 1: identifier } of markdown.slice(start, end).matchAll(HTML_MARK)) {
+        const at = start + index + before.length - identifier!.length;
+        if (footnotes.has(identifier!)) replacements.push({ start: at, end: at, text: label("") });
+      }
     } else if (node.type === "text") {
       for (const { index } of markdown.slice(start, end).matchAll(LOOSE_MARK)) replacements.push({ start: start + index, end: start + index, text: "\\" });
     }

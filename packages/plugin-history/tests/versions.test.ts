@@ -442,6 +442,22 @@ describe("the version cache", () => {
     }
   });
 
+  // Proves an older version's link to a heading follows the heading, whose id only the other note's text says.
+  it("compiles a version again when the note whose heading it links changes", async () => {
+    const repo = await repository();
+    await repo.write("posts/other.md", "---\ntitle: Other\n---\n\n## Costs\n");
+    for (const wording of ["One, see [[other]].", "Two, see [[other#Costs]].", "Three."]) {
+      await repo.write("posts/hello.md", post(wording));
+      await repo.commit(`Say ${wording}`);
+    }
+    await build(repo.vault);
+    await repo.write("posts/other.md", "---\ntitle: Other\n---\n\n## Costs ![A chart](https://example.com/chart.svg)\n");
+
+    const changed = await build(repo.vault);
+    expect(changed.cache).toEqual({ compiled: 1, reused: 2 });
+    expect([...changed.ctx.artifacts.values()].map(({ contents }) => String(contents)).join("")).toContain("other/#costs-\"");
+  });
+
   // Proves visibility is decided before the cache is read: a version the vault excludes since never shows, though
   // its compiled page was cached, and the cache keeps only versions that show.
   it("never serves a version hidden since, and keeps only versions that show", async () => {

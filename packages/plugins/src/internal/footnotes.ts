@@ -1,5 +1,6 @@
 /** The numbers of a page's footnotes when it embeds notes that have footnotes too. */
 import type { Element, Root } from "hast";
+import { toString } from "hast-util-to-string";
 import { visit } from "unist-util-visit";
 
 /** What an embedded note's reference and footnote labels start with. `embed` counts the page's embeds. */
@@ -13,9 +14,12 @@ const EMBEDDED = /^user-content-fn-embed-\d+:/;
 export function rehypeFootnoteNumbers() {
   return (tree: Root): void => {
     const marks: Element[] = [];
+    /** Marks in raw HTML, as in an imported table with merged cells: `[1]`, and a link of the table's own. */
+    const written: Element[] = [];
     let list: Element | undefined;
     visit(tree, "element", (node) => {
       if (node.properties.dataFootnoteRef !== undefined) marks.push(node);
+      else if (EMBEDDED.test(String(node.properties.href).slice(1)) && /^\[\d+\]$/.test(toString(node))) written.push(node);
       if (node.tagName === "section" && node.properties.dataFootnotes !== undefined) list = node.children.find((child): child is Element => child.type === "element" && child.tagName === "ol");
     });
     const notes = list?.children.filter((child): child is Element => child.type === "element") ?? [];
@@ -26,6 +30,10 @@ export function rehypeFootnoteNumbers() {
     list.children = ordered.flatMap((item) => [item, { type: "text", value: "\n" }]);
     const numbers = new Map(ordered.map(({ properties }, index) => [`#${properties.id}`, String(index + 1)]));
     for (const mark of marks) mark.children = [{ type: "text", value: numbers.get(String(mark.properties.href))! }];
+    for (const mark of written) {
+      const number = numbers.get(String(mark.properties.href));
+      if (number) mark.children = [{ type: "text", value: `[${number}]` }];
+    }
     ordered.forEach((item, index) => visit(item, "element", ({ properties }) => {
       if (properties.dataFootnoteBackref !== undefined) properties.ariaLabel = String(properties.ariaLabel).replace(/\d+/, String(index + 1));
     }));

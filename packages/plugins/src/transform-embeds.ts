@@ -96,13 +96,35 @@ export const transformEmbeds = definePlugin(() => ({
 
         const heading = section ? find.heading(targetSlug, { type: "wikilink", section }, from) : undefined;
 
-        // Seen from the page that shows it, before a nested embed adds links of its own.
-        const placed = replaceHtmlNoteLinks(heading ? sectionMarkdown(targetSource, find.headings(targetSlug), heading) : targetSource, (link) => {
+        // Seen from the page that shows it.
+        const placed = replaceHtmlNoteLinks(heading ? sectionMarkdown(targetSource, find.headings(targetSlug), heading, from.extension === ".svx") : targetSource, (link) => {
           const resolved = find.note({ raw: "", target: link.target, type: "html" }, from);
           return resolved === null ? undefined : relativeNoteHref(sourceSlug, resolved, find.anchor(resolved, { type: "html", section: link.section }, from));
         });
 
-        const expanded = replaceEmbeds(placed, (_raw, inner) => {
+        // The target's raw source skipped link resolution and the OFM transforms; apply both here.
+        // Spans come from parsed Markdown, so code, escapes, and raw HTML keep their wikilink text.
+        /** Where `link` leads from the page that shows it, or nothing when that is nowhere. */
+        const linkHref = (link: PositionedLink): string | undefined => {
+          if (isOwnSection(link)) return find.heading(targetSlug, link, from) && relativeNoteHref(sourceSlug, targetSlug, find.anchor(targetSlug, link, from));
+          // A Markdown link to a place on its own page names the id itself.
+          if (!link.target) return link.section && relativeNoteHref(sourceSlug, targetSlug, link.section);
+          const assetPath = find.asset(from, link.target);
+          if (assetPath) return relativeHref(sourceSlug, `/${assetPath}`) + urlSuffix(link.section ? `${link.target}#${link.section}` : link.target);
+          const resolved = find.note(link, from);
+          return resolved ? relativeNoteHref(sourceSlug, resolved, find.anchor(resolved, link, from)) : undefined;
+        };
+        const linked = findLinkSpans(placed).reduceRight((markdown, link) => {
+          const href = linkHref(link);
+          const replace = ({ start, end }: { start: number; end: number }, text: string) => markdown.slice(0, start) + text + markdown.slice(end);
+          // A Markdown link keeps its label and title.
+          if (link.type === "markdown") return href && link.destination ? replace(link.destination, href.replace(/[\s()<>]/g, (character) => `%${character.charCodeAt(0).toString(16).padStart(2, "0")}`)) : markdown;
+          const label = find.label(link, from);
+          return replace(link, href ? `<a href="${href}">${label}</a>` : label);
+        }, placed);
+
+        // After the links, since those of a nested embed already lead where their own note says.
+        const expanded = replaceEmbeds(linked, (_raw, inner) => {
           const embed = find.embed(inner, from);
           if (embed.asset) return embedAsset(sourceSlug, embed.asset, embed.alias);
           if (!embed.note) return missingEmbed(embed);
@@ -118,28 +140,7 @@ export const transformEmbeds = definePlugin(() => ({
             scoped,
           );
         });
-
-        // The target's raw source skipped link resolution and the OFM transforms; apply both here.
-        // Spans come from parsed Markdown, so code, escapes, and raw HTML keep their wikilink text.
-        /** Where `link` leads from the page that shows it, or nothing when that is nowhere. */
-        const linkHref = (link: PositionedLink): string | undefined => {
-          if (isOwnSection(link)) return find.heading(targetSlug, link, from) && relativeNoteHref(sourceSlug, targetSlug, find.anchor(targetSlug, link, from));
-          // A Markdown link to a place on its own page names the id itself.
-          if (!link.target) return link.section && relativeNoteHref(sourceSlug, targetSlug, link.section);
-          const assetPath = find.asset(from, link.target);
-          if (assetPath) return relativeHref(sourceSlug, `/${assetPath}`) + urlSuffix(link.section ? `${link.target}#${link.section}` : link.target);
-          const resolved = find.note(link, from);
-          return resolved ? relativeNoteHref(sourceSlug, resolved, find.anchor(resolved, link, from)) : undefined;
-        };
-        const linked = findLinkSpans(expanded).reduceRight((markdown, link) => {
-          const href = linkHref(link);
-          const replace = ({ start, end }: { start: number; end: number }, text: string) => markdown.slice(0, start) + text + markdown.slice(end);
-          // A Markdown link keeps its label and title.
-          if (link.type === "markdown") return href && link.destination ? replace(link.destination, href.replace(/[\s()<>]/g, (character) => `%${character.charCodeAt(0).toString(16).padStart(2, "0")}`)) : markdown;
-          const label = find.label(link, from);
-          return replace(link, href ? `<a href="${href}">${label}</a>` : label);
-        }, expanded);
-        const tagged = transformMarkdown(linked, sourceSlug, tagsRoute, false, hidden);
+        const tagged = transformMarkdown(expanded, sourceSlug, tagsRoute, false, hidden);
         for (const tag of tagged.tags) hostTags.add(tag);
 
         return [

@@ -15,7 +15,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { getCompilerContributions, matchThemeRoute, PluginAggregateError, type IndexEntry, type PluginContext, type ProcessedFile, type SvartzTheme } from "@svartz/core";
-import { buildFingerprint, fileFingerprints, mayEmbed, VersionCache, versionKey } from "./cache";
+import { buildFingerprint, fileFingerprints, mayReadNotes, VersionCache, versionKey } from "./cache";
 import { compileNoteVersion, keepsAttachment, publishedAttachments, publishesNote } from "@svartz/plugins";
 import { extractFrontmatter } from "@svartz/plugins/routes";
 import { diffLines } from "./diff";
@@ -259,7 +259,7 @@ async function buildVersions(ctx: PluginContext, maxVersions: number, cache: Ver
       const key = versionKey(build, files, { slug: note.slug, path: note.path, href: note.href }, {
         sha: version.commit.sha,
         path: version.path,
-        embeds: mayEmbed(version.markdown),
+        readsNotes: mayReadNotes(version.markdown),
       });
       let compiled = await cache.get(key);
       if (compiled) {

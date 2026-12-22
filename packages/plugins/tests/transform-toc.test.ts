@@ -232,3 +232,13 @@ it("leads a Markdown or HTML link that names an id to that id, and a wikilink to
     expect(ids).toEqual(["costs-chart", "costs-chart", "costs-"]);
   }
 });
+
+// Proves a link leads where its own note says, however many notes embed that note, when another folder has a like path.
+it("leads a link in a nested embed to the file beside its own note", async () => {
+  const { elements } = await build([
+    note("index.md", "![[guides/Middle]]"), note("guides/Middle.md", "[Middle](deep/map.pdf)\n\n![[deep/Inner]]"), note("deep/Inner.md", "![[Leaf]]\n\n[Inner](map.pdf)"), note("Leaf.md", "A leaf."),
+    asset("deep/map.pdf"), asset("guides/deep/map.pdf"),
+  ]);
+  const files = (await elements("index.md")).flatMap(({ properties }) => (String(properties.href).endsWith(".pdf") ? [properties.href] : []));
+  expect(files).toEqual(["guides/deep/map.pdf", "deep/map.pdf"]);
+});

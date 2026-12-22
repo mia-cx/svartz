@@ -259,19 +259,21 @@ export const linkedHeading = (headings: readonly NoteHeading[], { type, section 
 
 /**
  * The section of a note's source under `heading`, one of its `headings`, up to the next heading as high or higher. The
- * footnotes and link addresses it uses from elsewhere in the note follow it.
+ * footnotes and link addresses it uses from elsewhere in the note follow it, never one from a hidden comment. An
+ * `executable` note is `.svx`, as in {@link noteHeadings}.
  */
-export function sectionMarkdown(markdown: string, headings: readonly NoteHeading[], heading: NoteHeading): string {
+export function sectionMarkdown(markdown: string, headings: readonly NoteHeading[], heading: NoteHeading, executable = false): string {
   const end = headings.find(({ line, depth }) => line > heading.line && depth <= heading.depth)?.line;
   const section = markdown.split("\n").slice(heading.line, end).join("\n").trim();
 
   const definitions = new Map<string, string>();
-  visit(gfmParser.parse(markdown), (node) => {
+  const visible = maskHiddenComments(markdown, executable);
+  visit(gfmParser.parse(visible), (node) => {
     if (node.type !== "definition" && node.type !== "footnoteDefinition") return;
     const { start, end: until } = node.position!;
     const inside = start.line > heading.line && (end === undefined || start.line <= end);
     const key = `${node.type}:${node.identifier}`;
-    if (!inside && !definitions.has(key)) definitions.set(key, markdown.slice(start.offset, until.offset));
+    if (!inside && !definitions.has(key)) definitions.set(key, visible.slice(start.offset, until.offset));
   });
 
   // Each round adds what the text so far refers to, since a footnote can cite another.
