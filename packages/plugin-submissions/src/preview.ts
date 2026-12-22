@@ -71,8 +71,9 @@ export async function createPreview(
 
   // Links open beside the editor, and a heading's anchor scrolls the preview, so following one never leaves the page.
   function follow(event: MouseEvent) {
-    const link = (event.target as Element).closest<HTMLAnchorElement>("a[href]");
-    if (!link) return;
+    const link = (event.target as Element).closest<HTMLElement>("a[href], button");
+    // A button inside a link, such as a gallery's thumbnail, does its own work.
+    if (!(link instanceof HTMLAnchorElement)) return;
     event.preventDefault();
     const href = link.getAttribute("href")!;
     if (href.startsWith("#")) pane.querySelector(`[id="${CSS.escape(href.slice(1))}"]`)?.scrollIntoView();

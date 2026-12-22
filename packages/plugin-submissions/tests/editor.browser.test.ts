@@ -1122,6 +1122,26 @@ describe("Split", () => {
     expect(preview.getByRole("link", { name: "Ada Lovelace" }).element().classList).toContain("sv-link-internal");
   });
 
+  // Proves a button drawn inside a link keeps its click, as a gallery's thumbnail does: it opens the lightbox and no tab.
+  it("follows a link, but not a button inside one", async () => {
+    let pane!: HTMLElement;
+    const view = { render: () => void (pane.innerHTML = '<a href="/docs/map.png">Map <button type="button">Enlarge</button></a>'), destroy: () => {} };
+    serve(() => Response.json({}), () => Response.json({ markdown: GUIDE }));
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    unmount = mount("/docs/wiki/guide/", OPTIONS, { base: "/docs", mountContent: async (target: HTMLElement) => (pane = target, view) });
+    await page.getByRole("button", { name: "Edit" }).click();
+    await page.getByRole("radio", { name: "Split" }).click();
+    const enlarge = page.getByRole("button", { name: "Enlarge" });
+    await expect.element(enlarge).toBeVisible();
+    enlarge.element().addEventListener("click", (event) => event.preventDefault());
+
+    (enlarge.element() as HTMLElement).click();
+    expect(open).not.toHaveBeenCalled();
+    (pane.querySelector("a") as HTMLElement).click();
+    expect(open).toHaveBeenCalledOnce();
+    open.mockRestore();
+  });
+
   // Proves a content component that names its page, as a wiki's notices do, names the previewed one and not the one behind the editor.
   it("titles the preview as the page it shows: the published page's title, or a new page's own", async () => {
     const titles: Array<string | undefined> = [];
