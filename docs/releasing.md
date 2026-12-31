@@ -2,7 +2,7 @@
 
 Svartz ships seventeen public npm packages in one fixed Changesets version group.
 Private workspace packages receive no version bumps or release tags.
-All public archives include the repository LICENSE and use MCX v1.0.
+All public archives include the repository LICENSE and use MPL-2.0.
 
 Publish in this dependency order:
 
@@ -132,7 +132,7 @@ Before merging the release PR that first ships it, a maintainer creates the pack
 ```sh
 mkdir placeholder && cd placeholder
 cp ../svartz/LICENSE .
-echo '{ "name": "@svartz/theme-mcp-docs", "version": "0.0.0", "license": "SEE LICENSE IN LICENSE" }' > package.json
+echo '{ "name": "@svartz/theme-mcp-docs", "version": "0.0.0", "license": "MPL-2.0" }' > package.json
 npm publish --access public
 npm deprecate @svartz/theme-mcp-docs@0.0.0 "Placeholder. Install 1.x."
 ```

@@ -24,7 +24,7 @@
     "url": "https://github.com/mia-cx/svartz.git",
     "directory": "packages/core"
   },
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MPL-2.0",
   "devDependencies": {
     "@vitest/coverage-v8": "^4.1.12",
     "tsup": "^8.0.0",

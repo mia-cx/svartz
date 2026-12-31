@@ -6,7 +6,7 @@ Both are integrated into `main`.
 
 The backend includes publication filtering, Markdown plugins, canonical routes, multi-vault hosts, and `npx svartz init`.
 It includes discovery outputs, content overrides, analytics, encrypted SVX, and lazy theme pages.
-The shared UI and five first-party themes ship with eleven public MCX v1.0 archives.
+The shared UI and five first-party themes ship with eleven public MPL-2.0 archives.
 No v1 package has been published to npm.
 
 ## Still required for v1

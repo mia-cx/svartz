@@ -34,7 +34,7 @@
     "obsidian",
     "schema"
   ],
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MPL-2.0",
   "devDependencies": {
     "@types/node": "^22.0.0",
     "@types/semver": "^7.7.1",
