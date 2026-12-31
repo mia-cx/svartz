@@ -1,7 +1,7 @@
 {
 	"name": "@svartz/ui",
 	"version": "2.7.0",
-	"license": "SEE LICENSE IN LICENSE",
+	"license": "MPL-2.0",
 	"publishConfig": {
 		"access": "public"
 	},

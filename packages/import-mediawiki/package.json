@@ -30,7 +30,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MPL-2.0",
   "dependencies": {
     "@svartz/plugins": "workspace:*",
     "effect": "^3.22.6",

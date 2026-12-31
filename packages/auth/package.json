@@ -44,7 +44,7 @@
     "url": "https://github.com/mia-cx/svartz.git",
     "directory": "packages/auth"
   },
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MPL-2.0",
   "dependencies": {
     "@svartz/core": "workspace:*",
     "arctic": "^3.7.0"
