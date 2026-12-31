@@ -1,5 +1,66 @@
 # @svartz/core
 
+## 2.8.0
+
+### Minor Changes
+
+- 4c07d2f: On a site with uploads, people drop, paste or pick images and other files while they write, in every editor mode and in a page type's image field. Progress shows where the file will land, and one that fails can be tried again there. Photos lose their location and camera details before they leave the browser, with no loss of quality. `@svartz/plugin-media`, which stores the files, ships in a later release.
+
+  An uploaded picture in a wiki's infobox holds its space while it loads.
+
+  A plugin's browser script can offer functions to the vault's other scripts as `provides`, which they read with `context.provided(id)`.
+
+- a4280f5: The build warns about a page with `encrypted: true` and no `password_group`. Everyone can read such a page: `encrypted` only keeps it out of feeds, sitemaps and `llms.txt`. Use `password_group` to protect a page, or `private: true` to keep it out of the site. What `encrypted` does hasn't changed.
+- 2cb56ca: The on-site editor shows a page's type as a form. New page offers the wiki's page types, and each field gets an input that fits it: a date, a list of options, a colour, a search over the site's pages, or entries that people add and remove. Mistakes show at their field before saving. A save rewrites only the lines someone changed, so comments, quotes and order stay as they were. On a site with page types, the editor opens in Rich text until the reader picks another mode.
+
+  A plugin's field kind can bring an `input` component for the form, which readers never download.
+
+  Theme authors: an extension's `pageForms` gives the editor the fields of the theme's page types.
+
+- 6a98d3d: A wiki's page types can build on each other. `extends: item` starts a type from another one's fields; it can add fields and narrow choices, and its pages count as items too. The new `records` kind holds repeated groups, such as an artwork's restorations, and shows each as a group in the infobox. `category: "{value} artworks"` on a field files pages into a category by what they set, and `required: true` warns about pages that leave a field blank. Types that extend each other in a circle give a warning.
+
+  In a wiki whose page types give categories, a tag written with spaces, such as `Griefed artworks`, is read as a category's title and gets the address `griefed-artworks`. Other vaults' tag addresses stay as they are.
+
+  Plugin authors: titles in a file's `categories` become tags in the index.
+
+- 5b9f083: Plugins can add field kinds to the wiki's page types. A plugin's `fieldKinds` names a file that reads the value and a Svelte component that shows it, and both can live in the site's own repository. Two plugins that register one kind, or one that takes a built-in kind's name, fail the build by name.
+
+  A build that fails in a plugin now prints each plugin's error, not only the stage it failed in. A build also fails when browser code imports a plugin's server module.
+
+- 1a10fbb: **Check your private pages.** Until now only a plain `private: true` kept a page out. Pages with `private: yes`, `private: "true"`, `on`, `1` or a property name written another way, such as `Private: true`, were public. So were drafts marked like that, and pages with `publish: false`, which Svartz didn't read. If a page of yours says any of these, people may have seen it, and search engines may still hold a copy.
+
+  From this release those pages stay out. Only `false`, `no`, `off`, `0` and a blank value leave a page public. Anything else that isn't a clear yes keeps it out too, with a warning that names the page and the value. The same goes for `hidden`, `encrypted` and `hide_locked`, and page history and the on-site editor's server judge a page the same way.
+  - `publish: false` keeps a page out, as in Obsidian Publish.
+  - `published_at` publishes a draft only for a yes or a date it can be sure of. That is `2026-04-01`, `1 April 2026`, `1 Apr 2026`, `April 1, 2026` and `Apr 1, 2026`, each with or without a time, or a date in the vault's `dateFormat`. `published_at: no`, or any other text, used to publish it. A date such as `02/03/26` no longer does, since nobody can tell which day it is.
+  - `Password-Group` or `passwordGroup` protects a page like `password_group`.
+
+  Some pages may leave your site with this release. The build log names each one whose value is unclear.
+
+  For plugin and theme authors: `pageAccess` from `@svartz/core` reads all of this from a page's properties. Use it instead of comparing `private` or `draft` with `true`.
+
+- d6b25ba: Readers can report an uploaded image, video or PDF from **Report** on the page that shows it, on a vault with `@svartz/plugin-media`, which ships in a later release. Moderators see who uploaded it and which pages use it, look at it only if they choose to, and remove it from the whole site at once. A removed file can be allowed again from the same report.
+
+  A server plugin can offer functions to the vault's other plugins as `provides`, which they read with `context.provided(id)`, so neither has to depend on the other. `sameSitePath` in `@svartz/core` checks a form's `returnTo`.
+
+- 7621cb5: Wiki pages carry notices. `notices: [stub]` in a page's frontmatter shows a compact banner above the article, and `> [!stub]` flags one section. Stub, outdated, disputed, needs sources and ongoing work without setup, and a note in the vault's `notices/` folder replaces one or adds another. Each notice has a page that lists what carries it, and the moderation plugin's new Page notices panel links them from the dashboard.
+
+  A hidden password-protected note always keeps its address: no list, alias, version or other vault's redirect takes it, and the sitemap no longer names it. In the editor's Split preview, clicking a linked image in a gallery opens only the lightbox.
+
+  Theme authors: an extension's `routes` add pages at addresses of the theme's own, and `getContentPage()` from `@svartz/ui` gives a content component the site and the title of the page it's on. A plugin's browser script names that page with `render(html, { title })`.
+
+- 62a4843: On a vault with live history, the wiki theme's **Recent changes** link opens the page of every edit, `/-/changes/`, instead of the theme's own list. Themes can read which pages a vault's server plugins render from `vault.routes.pluginPages`.
+
+### Patch Changes
+
+- 8b8c070: Svartz asks for newer releases of the packages it builds on, which close their published security advisories: `effect`, `hast-util-from-html`, `js-yaml`, `minimatch`, `moment`, `semver` and `sharp`. Update Svartz and reinstall to get them. Nothing about your site changes.
+- 00524b9: Wikis get page types. A note in `types/` defines a type's fields, and a page that sets `type:` gets its infobox from them, with links that count as backlinks, choices as badges and colours as swatches. A type's own page lists its fields. Mistakes print build warnings and never fail the build. Nested `infobox:` blocks still work.
+
+  Attachments with `#`, spaces or other special characters in their names load in infoboxes and blog covers. Dates in a protected note's frontmatter are still dates after it's unlocked. API docs' browser snippets work in Safari 16 and Chrome before 120.
+
+  Theme authors: a page renderer's `detect` receives the site's entries, metadata keys and theme settings as a third argument.
+
+- 4986b9c: A wiki article with a page type, an infobox or a hatnote shows a description above its text only when somebody wrote one, so it no longer repeats its first paragraph. The description the build makes for search results and link previews has no footnote marks or table syntax in it any more. A theme can tell the two apart: `isDescriptionGenerated` is set on an index entry whose description the build made.
+
 ## 2.7.0
 
 ### Minor Changes

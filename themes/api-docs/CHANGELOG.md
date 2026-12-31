@@ -1,5 +1,39 @@
 # @svartz/theme-api-docs
 
+## 2.8.0
+
+### Patch Changes
+
+- 00524b9: Wikis get page types. A note in `types/` defines a type's fields, and a page that sets `type:` gets its infobox from them, with links that count as backlinks, choices as badges and colours as swatches. A type's own page lists its fields. Mistakes print build warnings and never fail the build. Nested `infobox:` blocks still work.
+
+  Attachments with `#`, spaces or other special characters in their names load in infoboxes and blog covers. Dates in a protected note's frontmatter are still dates after it's unlocked. API docs' browser snippets work in Safari 16 and Chrome before 120.
+
+  Theme authors: a page renderer's `detect` receives the site's entries, metadata keys and theme settings as a third argument.
+
+- Updated dependencies [1918a88]
+- Updated dependencies [8b8c070]
+- Updated dependencies [95b8990]
+- Updated dependencies [4c07d2f]
+- Updated dependencies [a4280f5]
+- Updated dependencies [eee55fc]
+- Updated dependencies [b09c085]
+- Updated dependencies [2cb56ca]
+- Updated dependencies [6a98d3d]
+- Updated dependencies [84bff16]
+- Updated dependencies [5b9f083]
+- Updated dependencies [1a10fbb]
+- Updated dependencies [ccd6cec]
+- Updated dependencies [d6b25ba]
+- Updated dependencies [4955ebd]
+- Updated dependencies [2cba00c]
+- Updated dependencies [7621cb5]
+- Updated dependencies [00524b9]
+- Updated dependencies [62a4843]
+- Updated dependencies [4986b9c]
+  - @svartz/theme-minimal@2.8.0
+  - @svartz/core@2.8.0
+  - @svartz/ui@2.8.0
+
 ## 2.7.0
 
 ### Minor Changes

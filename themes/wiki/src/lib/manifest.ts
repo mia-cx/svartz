@@ -12,5 +12,5 @@ export const wikiIdentity = {
 	name: 'wiki',
 	displayName: 'Svartz Wiki',
 	description: 'A wiki: infoboxes, categories, recent changes, and references.',
-	version: '2.7.0',
+	version: '2.8.0',
 } as const;

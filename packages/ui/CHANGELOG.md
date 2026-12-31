@@ -1,5 +1,76 @@
 # @svartz/ui
 
+## 2.8.0
+
+### Minor Changes
+
+- eee55fc: Lists on wiki pages drop fewer pages and say more about mistakes. A filter works when another page type uses the same field name for links, and sorting uses the words a plugin gives its field. The build warns about a blank `where`, a list from a page type that doesn't exist, and a notice's list that hides a category.
+
+  A notice on a section keeps the title of the note that defines it, and one that holds only an image stays as written. The line number in a frontmatter error is right after blank lines and Templater tags.
+
+  Nothing links to a category or feed whose address a hidden password-protected note has. In a vault mounted inside another one, an alias works even where the outer vault has a note at that address.
+
+  Theme authors: the new `tagPageHref` gives `undefined` for a tag without a page, and `listingHref` does the same for a feed or other listing, so leave the link out. `tagHrefFor` still gives every tag an address, and is deprecated. Callout components get `untitled` and `bodiless`, which say whether the author wrote a title and a body.
+
+- 2cb56ca: The on-site editor shows a page's type as a form. New page offers the wiki's page types, and each field gets an input that fits it: a date, a list of options, a colour, a search over the site's pages, or entries that people add and remove. Mistakes show at their field before saving. A save rewrites only the lines someone changed, so comments, quotes and order stay as they were. On a site with page types, the editor opens in Rich text until the reader picks another mode.
+
+  A plugin's field kind can bring an `input` component for the form, which readers never download.
+
+  Theme authors: an extension's `pageForms` gives the editor the fields of the theme's page types.
+
+- 4955ebd: Notes can show uploaded files as `media:<hash>.<ext>`, ahead of `@svartz/plugin-media`, which stores them in R2 and ships in a later release. The Split preview, Live Preview and Rich text show uploads as the site does: images in the space they take, videos in a player, PDFs as downloads. `@svartz/plugins/media` reads references for themes and plugins, and `assetHref` resolves them, so theme-wiki's infobox images and page types' `media` fields take uploads too. A vault with a `mountPath` no longer fails to build when a page links to a plugin's URL.
+- 7621cb5: Wiki pages carry notices. `notices: [stub]` in a page's frontmatter shows a compact banner above the article, and `> [!stub]` flags one section. Stub, outdated, disputed, needs sources and ongoing work without setup, and a note in the vault's `notices/` folder replaces one or adds another. Each notice has a page that lists what carries it, and the moderation plugin's new Page notices panel links them from the dashboard.
+
+  A hidden password-protected note always keeps its address: no list, alias, version or other vault's redirect takes it, and the sitemap no longer names it. In the editor's Split preview, clicking a linked image in a gallery opens only the lightbox.
+
+  Theme authors: an extension's `routes` add pages at addresses of the theme's own, and `getContentPage()` from `@svartz/ui` gives a content component the site and the title of the page it's on. A plugin's browser script names that page with `render(html, { title })`.
+
+### Patch Changes
+
+- 95b8990: Docs' search bar lines up with the page column, as it already does on API docs. API and MCP reference pages narrow to a 40rem reading width, which leaves their request and response examples about 454px, enough to fit a typical curl request on one line.
+- b09c085: Vaults with non-ASCII titles and bare URLs in Chinese or Japanese prose now build. An alias of a page such as `常青笔记` redirects to its encoded URL instead of failing the build. A bare URL followed by full-width punctuation, as in `http://localhost:9090，然后`, links to the URL alone.
+- 2cba00c: The wiki theme renders five callouts its own way: `main` and `see` as "Main article" and "See also" lines, `timeline` as a vertical timeline over a dated list, `gallery` as a captioned grid with a lightbox, and `spoiler` hidden behind a blur until opened. Other themes show them as ordinary callouts. Rich text's toolbar inserts each one from More callouts.
+
+  A plain quote that contains a callout stays a quote, in every theme. Formatting several lines in Rich text no longer includes a line the selection only reaches the start of.
+
+- 00524b9: Wikis get page types. A note in `types/` defines a type's fields, and a page that sets `type:` gets its infobox from them, with links that count as backlinks, choices as badges and colours as swatches. A type's own page lists its fields. Mistakes print build warnings and never fail the build. Nested `infobox:` blocks still work.
+
+  Attachments with `#`, spaces or other special characters in their names load in infoboxes and blog covers. Dates in a protected note's frontmatter are still dates after it's unlocked. API docs' browser snippets work in Safari 16 and Chrome before 120.
+
+  Theme authors: a page renderer's `detect` receives the site's entries, metadata keys and theme settings as a third argument.
+
+- Updated dependencies [1918a88]
+- Updated dependencies [d137c69]
+- Updated dependencies [8b8c070]
+- Updated dependencies [4c07d2f]
+- Updated dependencies [af1a4d2]
+- Updated dependencies [bf6292f]
+- Updated dependencies [a4280f5]
+- Updated dependencies [b72eee9]
+- Updated dependencies [7629825]
+- Updated dependencies [df64d04]
+- Updated dependencies [c6e4e97]
+- Updated dependencies [2fb3674]
+- Updated dependencies [eee55fc]
+- Updated dependencies [62aa3d0]
+- Updated dependencies [1c80f13]
+- Updated dependencies [b09c085]
+- Updated dependencies [2b5c31a]
+- Updated dependencies [2cb56ca]
+- Updated dependencies [6a98d3d]
+- Updated dependencies [5b9f083]
+- Updated dependencies [1a10fbb]
+- Updated dependencies [ccd6cec]
+- Updated dependencies [d6b25ba]
+- Updated dependencies [4955ebd]
+- Updated dependencies [2cba00c]
+- Updated dependencies [7621cb5]
+- Updated dependencies [00524b9]
+- Updated dependencies [62a4843]
+- Updated dependencies [4986b9c]
+  - @svartz/plugins@2.8.0
+  - @svartz/core@2.8.0
+
 ## 2.7.0
 
 ### Minor Changes
