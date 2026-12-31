@@ -1,5 +1,118 @@
 # @svartz/plugins
 
+## 2.8.0
+
+### Minor Changes
+
+- a4280f5: The build warns about a page with `encrypted: true` and no `password_group`. Everyone can read such a page: `encrypted` only keeps it out of feeds, sitemaps and `llms.txt`. Use `password_group` to protect a page, or `private: true` to keep it out of the site. What `encrypted` does hasn't changed.
+- 2fb3674: A link to a note's file in raw HTML, `<a href="Paris.md">`, now leads to the note's page, in the build, in embeds and Markdown copies, and in the editor's preview. It finds the note as a wikilink does. HTML tables can link notes without spelling out addresses that break when a note moves.
+- 2b5c31a: A mistake in one page no longer keeps the whole site from being published. These give a warning in the build log:
+  - a dead link or an address that isn't one, which leads to the site's "not found" page
+  - `image`, `cover` or `socialImage` naming a missing file; the page gets the generated preview or the site's image
+  - a `slug` that can't be used, or that another page has; the page keeps the address of its file name
+  - page types that extend each other in a circle
+
+  If you relied on the build to fail on dead links, check its log for "which this site doesn't have".
+
+  What decides who may read a page still fails the build: properties that can't be read, and a `password_group` or `hide_locked` that makes no sense. The on-site editor now refuses to save those, and says what to change.
+
+  Fixes: `password_group` works on `.md` pages, where only `.svx` pages could be protected, and a title with control characters gets its preview image.
+
+- 6a98d3d: A wiki's page types can build on each other. `extends: item` starts a type from another one's fields; it can add fields and narrow choices, and its pages count as items too. The new `records` kind holds repeated groups, such as an artwork's restorations, and shows each as a group in the infobox. `category: "{value} artworks"` on a field files pages into a category by what they set, and `required: true` warns about pages that leave a field blank. Types that extend each other in a circle give a warning.
+
+  In a wiki whose page types give categories, a tag written with spaces, such as `Griefed artworks`, is read as a category's title and gets the address `griefed-artworks`. Other vaults' tag addresses stay as they are.
+
+  Plugin authors: titles in a file's `categories` become tags in the index.
+
+- 1a10fbb: **Check your private pages.** Until now only a plain `private: true` kept a page out. Pages with `private: yes`, `private: "true"`, `on`, `1` or a property name written another way, such as `Private: true`, were public. So were drafts marked like that, and pages with `publish: false`, which Svartz didn't read. If a page of yours says any of these, people may have seen it, and search engines may still hold a copy.
+
+  From this release those pages stay out. Only `false`, `no`, `off`, `0` and a blank value leave a page public. Anything else that isn't a clear yes keeps it out too, with a warning that names the page and the value. The same goes for `hidden`, `encrypted` and `hide_locked`, and page history and the on-site editor's server judge a page the same way.
+  - `publish: false` keeps a page out, as in Obsidian Publish.
+  - `published_at` publishes a draft only for a yes or a date it can be sure of. That is `2026-04-01`, `1 April 2026`, `1 Apr 2026`, `April 1, 2026` and `Apr 1, 2026`, each with or without a time, or a date in the vault's `dateFormat`. `published_at: no`, or any other text, used to publish it. A date such as `02/03/26` no longer does, since nobody can tell which day it is.
+  - `Password-Group` or `passwordGroup` protects a page like `password_group`.
+
+  Some pages may leave your site with this release. The build log names each one whose value is unclear.
+
+  For plugin and theme authors: `pageAccess` from `@svartz/core` reads all of this from a page's properties. Use it instead of comparing `private` or `draft` with `true`.
+
+- ccd6cec: Three more mistakes in one page no longer keep the site from being published. Each gives a warning that names the page:
+  - a `theme:` the site doesn't have; the page uses the next folder's theme, or the site's own
+  - a page that two renderers claim, or whose metadata one rejects, such as an API page with a broken schema; it shows as a plain note
+  - an address that can't be read, such as `/50%/` or `/\`; the link leads to the site's "not found" page
+
+  If you relied on the build to fail on broken API or tool metadata, check its log for "rejected its metadata".
+
+  A tag that an address can't hold works now: `100%` has its page at `/tags/100-percent/`, and `c#` at `/tags/c-sharp/`. The page still shows the tag as you wrote it.
+
+  `ThemeSelectionError` from `@svartz/theme-minimal/runtime` is deprecated, since nothing throws it any more.
+
+- 4955ebd: Notes can show uploaded files as `media:<hash>.<ext>`, ahead of `@svartz/plugin-media`, which stores them in R2 and ships in a later release. The Split preview, Live Preview and Rich text show uploads as the site does: images in the space they take, videos in a player, PDFs as downloads. `@svartz/plugins/media` reads references for themes and plugins, and `assetHref` resolves them, so theme-wiki's infobox images and page types' `media` fields take uploads too. A vault with a `mountPath` no longer fails to build when a page links to a plugin's URL.
+- 2cba00c: The wiki theme renders five callouts its own way: `main` and `see` as "Main article" and "See also" lines, `timeline` as a vertical timeline over a dated list, `gallery` as a captioned grid with a lightbox, and `spoiler` hidden behind a blur until opened. Other themes show them as ordinary callouts. Rich text's toolbar inserts each one from More callouts.
+
+  A plain quote that contains a callout stays a quote, in every theme. Formatting several lines in Rich text no longer includes a line the selection only reaches the start of.
+
+- 62a4843: On a vault with live history, the wiki theme's **Recent changes** link opens the page of every edit, `/-/changes/`, instead of the theme's own list. Themes can read which pages a vault's server plugins render from `vault.routes.pluginPages`.
+
+### Patch Changes
+
+- 1918a88: A date the calendar doesn't have, such as `2026-02-30`, no longer turns into another day. It stays as written, a note's own dates fall back to git or the file, and the build names the note and the field.
+
+  The table of contents shows the words of a heading with a link, highlight or picture, where it showed HTML or a file name, and its entries lead to the heading. In `.svx` notes, a web address in Chinese or Japanese text ends at the punctuation after it, as in other notes.
+
+  The phone menu moves focus to its first control in Safari 16 too.
+
+- d137c69: A page that is nested too deeply is left out with a warning, and the rest of the site is published.
+- 8b8c070: Svartz asks for newer releases of the packages it builds on, which close their published security advisories: `effect`, `hast-util-from-html`, `js-yaml`, `minimatch`, `moment`, `semver` and `sharp`. Update Svartz and reinstall to get them. Nothing about your site changes.
+- af1a4d2: An embed's label can hold inline code with a `]` in it. A page that opens with a wikilink such as `[[1. Getting Started]]` gets its generated description from that line, and a description keeps an embed that is written as code.
+- bf6292f: A footnote in an embedded note leads to that note's own text, also when the page has a footnote with the same name. The page's own footnotes come first and keep their numbers. An embedded section brings the footnotes and named links it uses from the rest of its note.
+- b72eee9: A wikilink's label can hold bold, italics, strikethrough and inline code: `[[Dawn|the *raid*]]` is a link now, with its formatting, on the page, in backlinks and the graph, in the editor's preview and in the page's Markdown copy. The same goes for an embed's label. A file that is only named that way is published too, and one named in a locked note stays locked.
+
+  The contents list shows a heading made from a download, such as `## ![[brief.zip|Brief]]`. An embedded section is found when its heading holds an embedded picture, and its link goes to that heading.
+
+- 7629825: A stray line such as `----` in a note's frontmatter now stops the build, which names the note and the line. Svartz used to ignore every field below it, so a note with `private: true` there was published. Page history no longer shows a revision whose frontmatter can't be read, and saving such a note opens a pull request instead of breaking the site's build.
+
+  `extractFrontmatter` from `@svartz/plugins/routes` throws when a note's frontmatter can't be read, where it used to answer without fields.
+
+- df64d04: The headings of a page keep their addresses whatever notes the page embeds, and each embedded heading gets an address of its own. If one of your links points at a heading that appears both on a page and in a note it embeds, it may now open the other one of the two, so check links like that.
+- c6e4e97: A link to a heading finds it the way an embedded section does, by the heading's words even with a picture beside them. `[[#Costs]]` links to a heading on the same page and shows its words. Markdown links in an embedded note lead where they lead on the note's own page.
+- eee55fc: Lists on wiki pages drop fewer pages and say more about mistakes. A filter works when another page type uses the same field name for links, and sorting uses the words a plugin gives its field. The build warns about a blank `where`, a list from a page type that doesn't exist, and a notice's list that hides a category.
+
+  A notice on a section keeps the title of the note that defines it, and one that holds only an image stays as written. The line number in a frontmatter error is right after blank lines and Templater tags.
+
+  Nothing links to a category or feed whose address a hidden password-protected note has. In a vault mounted inside another one, an alias works even where the outer vault has a note at that address.
+
+  Theme authors: the new `tagPageHref` gives `undefined` for a tag without a page, and `listingHref` does the same for a feed or other listing, so leave the link out. `tagHrefFor` still gives every tag an address, and is deprecated. Callout components get `untitled` and `bodiless`, which say whether the author wrote a title and a body.
+
+- 62aa3d0: Long pages, and pages with many links, build faster. In `[[one [[two]]`, only `two` is a link.
+- 1c80f13: A PDF that labels another link keeps that link working on the page, and a video or PDF does in the page's Markdown copy. Uploads in a `srcset` load. Uploads written as `<media:…>`, in an unquoted HTML attribute, or in a link definition whose address sits on a quoted line of its own get addresses that work. Links and images on every line of quoted or listed HTML go to the right place in `llms-full.txt`.
+- b09c085: Vaults with non-ASCII titles and bare URLs in Chinese or Japanese prose now build. An alias of a page such as `常青笔记` redirects to its encoded URL instead of failing the build. A bare URL followed by full-width punctuation, as in `http://localhost:9090，然后`, links to the URL alone.
+- 7621cb5: Wiki pages carry notices. `notices: [stub]` in a page's frontmatter shows a compact banner above the article, and `> [!stub]` flags one section. Stub, outdated, disputed, needs sources and ongoing work without setup, and a note in the vault's `notices/` folder replaces one or adds another. Each notice has a page that lists what carries it, and the moderation plugin's new Page notices panel links them from the dashboard.
+
+  A hidden password-protected note always keeps its address: no list, alias, version or other vault's redirect takes it, and the sitemap no longer names it. In the editor's Split preview, clicking a linked image in a gallery opens only the lightbox.
+
+  Theme authors: an extension's `routes` add pages at addresses of the theme's own, and `getContentPage()` from `@svartz/ui` gives a content component the site and the title of the page it's on. A plugin's browser script names that page with `render(html, { title })`.
+
+- 00524b9: Wikis get page types. A note in `types/` defines a type's fields, and a page that sets `type:` gets its infobox from them, with links that count as backlinks, choices as badges and colours as swatches. A type's own page lists its fields. Mistakes print build warnings and never fail the build. Nested `infobox:` blocks still work.
+
+  Attachments with `#`, spaces or other special characters in their names load in infoboxes and blog covers. Dates in a protected note's frontmatter are still dates after it's unlocked. API docs' browser snippets work in Safari 16 and Chrome before 120.
+
+  Theme authors: a page renderer's `detect` receives the site's entries, metadata keys and theme settings as a third argument.
+
+- 4986b9c: A wiki article with a page type, an infobox or a hatnote shows a description above its text only when somebody wrote one, so it no longer repeats its first paragraph. The description the build makes for search results and link previews has no footnote marks or table syntax in it any more. A theme can tell the two apart: `isDescriptionGenerated` is set on an index entry whose description the build made.
+- Updated dependencies [8b8c070]
+- Updated dependencies [4c07d2f]
+- Updated dependencies [a4280f5]
+- Updated dependencies [2cb56ca]
+- Updated dependencies [6a98d3d]
+- Updated dependencies [5b9f083]
+- Updated dependencies [1a10fbb]
+- Updated dependencies [d6b25ba]
+- Updated dependencies [7621cb5]
+- Updated dependencies [00524b9]
+- Updated dependencies [62a4843]
+- Updated dependencies [4986b9c]
+  - @svartz/core@2.8.0
+
 ## 2.7.0
 
 ### Minor Changes
